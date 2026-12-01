@@ -33,7 +33,7 @@ export function toServiceError(err: unknown): ServiceError {
   if (err instanceof BookmarksNotReadyError) return { code: "bookmarks_not_ready", message: err.message };
   if (err instanceof ReauthRequiredError) return { code: "reauth", message: "Sign in again to use restore points." };
   if (err instanceof ApiError) {
-    if (err.status === 426) return { code: "update_needed", message: "Update the HelixSync extension to use restore points." };
+    if (err.status === 426) return { code: "update_needed", message: "Update the Xenon Sync extension to use restore points." };
     return { code: err.code ?? `http_${err.status}`, message: err.message };
   }
   if (err instanceof TypeError) return { code: "offline", message: "Could not reach the server." };

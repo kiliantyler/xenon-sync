@@ -4,17 +4,17 @@ use std::sync::Arc;
 
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use helixsync_server::config::Config;
-use helixsync_server::housekeeping;
-use helixsync_server::middleware::rate_limit::{
-    RateLimiter, SYNC_SETTINGS_LIMIT, SYNC_STATS_LIMIT,
-};
-use helixsync_server::state::AppState;
-use helixsync_server::sync::compaction;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::housekeeping;
+use xenon_sync_server::middleware::rate_limit::{
+    RateLimiter, SYNC_SETTINGS_LIMIT, SYNC_STATS_LIMIT,
+};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::sync::compaction;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -63,10 +63,10 @@ fn state_for_config(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -77,7 +77,7 @@ fn server_for_state(state: AppState) -> TestServer {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     TestServer::new_with_config(make_service, config)
 }
 
@@ -87,7 +87,7 @@ fn server_for(pool: PgPool) -> TestServer {
 
 async fn register_and_login(server: &TestServer, email: &str) {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -103,7 +103,7 @@ async fn register_and_login(server: &TestServer, email: &str) {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (String, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -152,7 +152,7 @@ async fn duplicate_operation_upload_is_idempotent(pool: PgPool) {
     let op = sample_bookmark_op(op_id, object_id, 1, 1);
 
     let res1 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op.clone()] }))
@@ -164,7 +164,7 @@ async fn duplicate_operation_upload_is_idempotent(pool: PgPool) {
 
     // Retry the same op (as after a dropped response).
     let res2 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -197,7 +197,7 @@ async fn upload_of_another_users_operation_id_is_rejected_not_duplicate(pool: Pg
     let victim_object_id = Uuid::now_v7();
     let victim_op = sample_bookmark_op(shared_op_id, victim_object_id, 1, 1);
     let res1 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&victim_access_token)
         .json(&json!({ "operations": [victim_op] }))
@@ -209,7 +209,7 @@ async fn upload_of_another_users_operation_id_is_rejected_not_duplicate(pool: Pg
     // Attacker reuses the victim's operation id with a different object.
     let attacker_op = sample_bookmark_op(shared_op_id, Uuid::now_v7(), 1, 1);
     let res2 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&attacker_access_token)
         .json(&json!({ "operations": [attacker_op] }))
@@ -244,7 +244,7 @@ async fn empty_operations_batch_returns_current_cursor(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res1 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -255,7 +255,7 @@ async fn empty_operations_batch_returns_current_cursor(pool: PgPool) {
 
     // An empty batch succeeds and returns the current cursor.
     let res2 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [] }))
@@ -280,7 +280,7 @@ async fn duplicate_only_batch_returns_current_cursor_not_stale_max(pool: PgPool)
     // Device A uploads one op.
     let op_a = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res_a = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token_a)
         .json(&json!({ "operations": [op_a.clone()] }))
@@ -292,7 +292,7 @@ async fn duplicate_only_batch_returns_current_cursor_not_stale_max(pool: PgPool)
     // Device B uploads one, moving the account cursor further.
     let op_b = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res_b = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token_b)
         .json(&json!({ "operations": [op_b] }))
@@ -308,7 +308,7 @@ async fn duplicate_only_batch_returns_current_cursor_not_stale_max(pool: PgPool)
     // Device A retries its op. It's a duplicate, but the response must show
     // the account's current cursor (`cursor_after_b`), not the old one.
     let res_retry = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token_a)
         .json(&json!({ "operations": [op_a] }))
@@ -338,7 +338,7 @@ async fn stale_device_sequence_is_reported_duplicate(pool: PgPool) {
     let object_id = Uuid::now_v7();
     let op1 = sample_bookmark_op(Uuid::now_v7(), object_id, 5, 10);
     let res1 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op1] }))
@@ -349,7 +349,7 @@ async fn stale_device_sequence_is_reported_duplicate(pool: PgPool) {
     let mut op2 = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 5, 11);
     op2["operationType"] = json!("create");
     let res2 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op2] }))
@@ -380,7 +380,7 @@ async fn out_of_order_device_sequence_within_one_batch_is_rejected(pool: PgPool)
     let op4 = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 3, 13);
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op1, op2, op3, op4] }))
@@ -418,7 +418,7 @@ async fn per_user_require_encryption_rejects_plaintext_even_when_global_flag_is_
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1); // encryptionVersion: 0
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -440,12 +440,12 @@ async fn per_user_require_encryption_rejects_plaintext_even_when_global_flag_is_
 /// `requireEncryption` from both GET and PATCH `/sync/settings`.
 async fn reported_require_encryption(server: &TestServer, access_token: &str) -> (bool, bool) {
     let get: serde_json::Value = server
-        .get("/api/v1/sync/settings")
+        .get("/api/xenon/v1/sync/settings")
         .authorization_bearer(access_token)
         .await
         .json();
     let patch: serde_json::Value = server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(access_token)
         .json(&json!({ "syncTabs": true }))
         .await
@@ -544,7 +544,7 @@ async fn global_require_encryption_rejects_plaintext_regardless_of_per_user_sett
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1); // encryptionVersion: 0
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -565,7 +565,7 @@ async fn download_returns_operations_after_cursor(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let upload_res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -573,7 +573,7 @@ async fn download_returns_operations_after_cursor(pool: PgPool) {
     upload_res.assert_status_ok();
 
     let download_res = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(&access_token)
         .await;
     download_res.assert_status_ok();
@@ -589,7 +589,7 @@ async fn download_returns_operations_after_cursor(pool: PgPool) {
     // Re-downloading from the new cursor returns nothing further.
     let next_cursor = body["nextCursor"].as_i64().unwrap();
     let download_res2 = server
-        .get(&format!("/api/v1/sync/changes?cursor={next_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
         .authorization_bearer(&access_token)
         .await;
     download_res2.assert_status_ok();
@@ -598,7 +598,7 @@ async fn download_returns_operations_after_cursor(pool: PgPool) {
 }
 
 /// After compaction, a stale cursor gets `409` with exactly
-/// `{"error":"cursor_too_old","snapshotUrl":"/api/v1/sync/snapshot"}`
+/// `{"error":"cursor_too_old","snapshotUrl":"/api/xenon/v1/sync/snapshot"}`
 /// (docs/protocol.md §10.1).
 #[sqlx::test(migrations = "./migrations")]
 async fn cursor_too_old_returns_documented_body(pool: PgPool) {
@@ -609,7 +609,7 @@ async fn cursor_too_old_returns_documented_body(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -621,14 +621,14 @@ async fn cursor_too_old_returns_documented_body(pool: PgPool) {
     compaction::run_once(&state).await.unwrap();
 
     let res = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(&access_token)
         .await;
     res.assert_status(axum::http::StatusCode::CONFLICT);
     let body: serde_json::Value = res.json();
     assert_eq!(
         body,
-        json!({ "error": "cursor_too_old", "snapshotUrl": "/api/v1/sync/snapshot" }),
+        json!({ "error": "cursor_too_old", "snapshotUrl": "/api/xenon/v1/sync/snapshot" }),
         "409 body must match docs/protocol.md §10.1 exactly, no extra/missing keys"
     );
 }
@@ -645,7 +645,7 @@ async fn cursor_above_ceiling_returns_conflict_not_empty_page(pool: PgPool) {
     // The real max cursor is 1.
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -654,14 +654,14 @@ async fn cursor_above_ceiling_returns_conflict_not_empty_page(pool: PgPool) {
 
     // The device sends a stale cursor far above that.
     let res = server
-        .get("/api/v1/sync/changes?cursor=1500")
+        .get("/api/xenon/v1/sync/changes?cursor=1500")
         .authorization_bearer(&access_token)
         .await;
     res.assert_status(axum::http::StatusCode::CONFLICT);
     let body: serde_json::Value = res.json();
     assert_eq!(
         body,
-        json!({ "error": "cursor_invalid", "snapshotUrl": "/api/v1/sync/snapshot" }),
+        json!({ "error": "cursor_invalid", "snapshotUrl": "/api/xenon/v1/sync/snapshot" }),
         "a cursor above the allocator ceiling must force snapshot resync, not an empty page"
     );
 }
@@ -675,7 +675,7 @@ async fn delete_creates_tombstone_excluded_from_snapshot(pool: PgPool) {
     let object_id = Uuid::now_v7();
     let create_op = sample_bookmark_op(Uuid::now_v7(), object_id, 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [create_op] }))
@@ -693,7 +693,7 @@ async fn delete_creates_tombstone_excluded_from_snapshot(pool: PgPool) {
         "payload": {}
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [delete_op] }))
@@ -701,7 +701,7 @@ async fn delete_creates_tombstone_excluded_from_snapshot(pool: PgPool) {
         .assert_status_ok();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     snapshot_res.assert_status_ok();
@@ -725,7 +725,7 @@ async fn snapshot_reports_max_encryption_version_across_objects(pool: PgPool) {
     encrypted_op["encryptionVersion"] = json!(1);
 
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [plaintext_op, encrypted_op] }))
@@ -733,7 +733,7 @@ async fn snapshot_reports_max_encryption_version_across_objects(pool: PgPool) {
         .assert_status_ok();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     snapshot_res.assert_status_ok();
@@ -777,7 +777,7 @@ async fn extension_storage_entry_set_then_delete_is_accepted(pool: PgPool) {
         "payload": { "key": "theme", "value": "dark" }
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [set_op] }))
@@ -798,7 +798,7 @@ async fn extension_storage_entry_set_then_delete_is_accepted(pool: PgPool) {
         "payload": {}
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [delete_op] }))
@@ -827,7 +827,7 @@ async fn extension_meta_observe_is_accepted(pool: PgPool) {
         "payload": { "extensionVersion": "1.2.3" }
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [observe_op] }))
@@ -848,7 +848,7 @@ async fn snapshot_merges_concurrent_field_updates_independently(pool: PgPool) {
     let object_id = Uuid::now_v7();
     let create_op = sample_bookmark_op(Uuid::now_v7(), object_id, 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [create_op] }))
@@ -868,7 +868,7 @@ async fn snapshot_merges_concurrent_field_updates_independently(pool: PgPool) {
         "payload": { "title": "Updated Title" }
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [title_update] }))
@@ -886,7 +886,7 @@ async fn snapshot_merges_concurrent_field_updates_independently(pool: PgPool) {
         "payload": { "url": "https://updated.example.com" }
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_b)
         .json(&json!({ "operations": [url_update] }))
@@ -894,7 +894,7 @@ async fn snapshot_merges_concurrent_field_updates_independently(pool: PgPool) {
         .assert_status_ok();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -934,7 +934,7 @@ async fn snapshot_merge_preserves_fields_outside_field_merge(pool: PgPool) {
         }
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [create_op] }))
@@ -961,7 +961,7 @@ async fn snapshot_merge_preserves_fields_outside_field_merge(pool: PgPool) {
         }
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [title_update] }))
@@ -969,7 +969,7 @@ async fn snapshot_merge_preserves_fields_outside_field_merge(pool: PgPool) {
         .assert_status_ok();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -999,7 +999,7 @@ async fn revoked_device_is_rejected(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -1015,7 +1015,7 @@ async fn upload_from_too_old_protocol_version_is_rejected(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .authorization_bearer(&access_token)
         .add_header("x-protocol-version", "0")
         .json(&json!({ "operations": [op] }))
@@ -1047,7 +1047,7 @@ async fn batch_upload_resolves_ownership_for_object_created_earlier_in_same_batc
     });
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [create_op, update_op] }))
@@ -1058,7 +1058,7 @@ async fn batch_upload_resolves_ownership_for_object_created_earlier_in_same_batc
     assert!(body["rejected"].as_array().unwrap().is_empty());
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     let snapshot: serde_json::Value = snapshot_res.json();
@@ -1079,7 +1079,7 @@ async fn batch_upload_returns_mixed_accepted_duplicate_and_rejected(pool: PgPool
     let already_uploaded_id = Uuid::now_v7();
     let first = sample_bookmark_op(already_uploaded_id, Uuid::now_v7(), 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [first.clone()] }))
@@ -1091,7 +1091,7 @@ async fn batch_upload_returns_mixed_accepted_duplicate_and_rejected(pool: PgPool
     invalid["objectType"] = json!("not_a_real_type");
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [first, new_valid, invalid] }))
@@ -1125,7 +1125,7 @@ async fn batch_upload_rejects_once_storage_quota_exceeded(pool: PgPool) {
     // usage to (or past) the cap for the next check.
     let first = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [first] }))
@@ -1138,7 +1138,7 @@ async fn batch_upload_rejects_once_storage_quota_exceeded(pool: PgPool) {
     // its own payload is well under `MAX_PAYLOAD_BYTES`.
     let second = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 2, 2);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [second] }))
@@ -1166,7 +1166,7 @@ async fn storage_bytes_grows_on_upload_and_shrinks_on_compaction_prune(pool: PgP
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -1223,7 +1223,7 @@ async fn batch_upload_rejects_payload_too_large(pool: PgPool) {
     oversize_op["payload"] = json!({ "content": big_string });
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [oversize_op] }))
@@ -1254,7 +1254,7 @@ async fn batch_upload_rejects_dense_payload(pool: PgPool) {
         json!({ "v": 1, "bulkVersion": 1, "visitCount": 1, "segments": dense_array });
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [dense_op] }))
@@ -1292,7 +1292,7 @@ async fn batch_upload_accepts_large_sparse_payloads(pool: PgPool) {
     });
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [envelope_op, bulk_op] }))
@@ -1327,7 +1327,7 @@ async fn concurrent_uploads_from_one_device_do_not_starve_other_requests(pool: P
     let flood_futures = (1..=concurrent_uploads).map(|seq| {
         let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), seq, seq);
         let req = server
-            .post("/api/v1/sync/operations")
+            .post("/api/xenon/v1/sync/operations")
             .add_header("x-protocol-version", "1")
             .authorization_bearer(&token_a)
             .json(&json!({ "operations": [op] }));
@@ -1336,7 +1336,7 @@ async fn concurrent_uploads_from_one_device_do_not_starve_other_requests(pool: P
 
     let other_op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let other_req = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_b)
         .json(&json!({ "operations": [other_op] }));
@@ -1382,7 +1382,7 @@ async fn upload_semaphore_acquire_timeout_rejects_busy_request(pool: PgPool) {
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let started = std::time::Instant::now();
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -1434,7 +1434,7 @@ async fn route_level_timeout_cuts_off_a_slow_request(pool: PgPool) {
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     let started = std::time::Instant::now();
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -1475,7 +1475,7 @@ async fn expired_history_visit_is_excluded_from_snapshot_and_stats(pool: PgPool)
     let (_device_id, access_token) = register_device(&server, "nora@example.com", "Laptop").await;
 
     server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(&access_token)
         .json(&json!({ "historyRetention": "7d" }))
         .await
@@ -1484,7 +1484,7 @@ async fn expired_history_visit_is_excluded_from_snapshot_and_stats(pool: PgPool)
     let old_op_id = Uuid::now_v7();
     let old_object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [history_visit_op(old_op_id, old_object_id, 1, "https://old.example.com")] }))
@@ -1493,7 +1493,7 @@ async fn expired_history_visit_is_excluded_from_snapshot_and_stats(pool: PgPool)
 
     let recent_object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [history_visit_op(Uuid::now_v7(), recent_object_id, 2, "https://recent.example.com")] }))
@@ -1508,7 +1508,7 @@ async fn expired_history_visit_is_excluded_from_snapshot_and_stats(pool: PgPool)
         .unwrap();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     snapshot_res.assert_status_ok();
@@ -1530,7 +1530,7 @@ async fn unlimited_history_retention_keeps_old_visits(pool: PgPool) {
     let (_device_id, access_token) = register_device(&server, "olga@example.com", "Laptop").await;
 
     server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(&access_token)
         .json(&json!({ "historyRetention": "unlimited" }))
         .await
@@ -1539,7 +1539,7 @@ async fn unlimited_history_retention_keeps_old_visits(pool: PgPool) {
     let old_op_id = Uuid::now_v7();
     let old_object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [history_visit_op(old_op_id, old_object_id, 1, "https://very-old.example.com")] }))
@@ -1553,7 +1553,7 @@ async fn unlimited_history_retention_keeps_old_visits(pool: PgPool) {
         .unwrap();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     snapshot_res.assert_status_ok();
@@ -1580,7 +1580,7 @@ async fn sync_settings_rate_limit_is_independent_per_device(pool: PgPool) {
 
     for _ in 0..requests_per_device {
         server
-            .get("/api/v1/sync/settings")
+            .get("/api/xenon/v1/sync/settings")
             .authorization_bearer(&access_token_a)
             .await
             .assert_status_ok();
@@ -1588,14 +1588,14 @@ async fn sync_settings_rate_limit_is_independent_per_device(pool: PgPool) {
 
     for _ in 0..requests_per_device {
         server
-            .get("/api/v1/sync/settings")
+            .get("/api/xenon/v1/sync/settings")
             .authorization_bearer(&access_token_b)
             .await
             .assert_status_ok();
     }
 }
 
-/// `/api/v1/sync/stats` is rate-limited per device, so maxing out device A
+/// `/api/xenon/v1/sync/stats` is rate-limited per device, so maxing out device A
 /// doesn't block device B.
 #[sqlx::test(migrations = "./migrations")]
 async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
@@ -1610,10 +1610,10 @@ async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let server = server_for_state(state);
@@ -1625,7 +1625,7 @@ async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
 
     // Use up device A's quota.
     for _ in 0..SYNC_STATS_LIMIT.limit {
-        helixsync_server::middleware::rate_limit::enforce(
+        xenon_sync_server::middleware::rate_limit::enforce(
             &rate_limiter,
             SYNC_STATS_LIMIT,
             &format!("device:{device_a_id}"),
@@ -1635,7 +1635,7 @@ async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
 
     // Device A has exhausted its limit and must receive HTTP 429.
     server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token_a)
         .await
         .assert_status(axum::http::StatusCode::TOO_MANY_REQUESTS);
@@ -1645,7 +1645,7 @@ async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
     let requests_per_device = SYNC_STATS_LIMIT.limit - 1;
     for _ in 0..requests_per_device {
         server
-            .get("/api/v1/sync/stats")
+            .get("/api/xenon/v1/sync/stats")
             .authorization_bearer(&access_token_b)
             .await
             .assert_status_ok();
@@ -1689,7 +1689,7 @@ async fn batch_upload_dedupes_tombstone_writes_for_same_object(pool: PgPool) {
     });
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [create_op, delete_op_a, delete_op_b] }))
@@ -1699,7 +1699,7 @@ async fn batch_upload_dedupes_tombstone_writes_for_same_object(pool: PgPool) {
     assert_eq!(body["accepted"].as_array().unwrap().len(), 3);
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&access_token)
         .await;
     let snapshot: serde_json::Value = snapshot_res.json();
@@ -1729,7 +1729,7 @@ async fn history_visit_does_not_grow_sync_objects_ledger(pool: PgPool) {
     let visit_op = history_visit_op(Uuid::now_v7(), Uuid::now_v7(), 1, "https://example.com");
     let bookmark_op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 2, 2);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [visit_op, bookmark_op] }))
@@ -1813,14 +1813,14 @@ fn make_op(
 /// like `sync_device` in `compaction_flow.rs`.
 async fn sync_device(server: &TestServer, token: &str) {
     let res = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(token)
         .await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     let next_cursor = body["nextCursor"].as_i64().unwrap();
     server
-        .get(&format!("/api/v1/sync/changes?cursor={next_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
         .authorization_bearer(token)
         .await
         .assert_status_ok();
@@ -1837,7 +1837,7 @@ async fn stats_reflects_counts_across_batches(pool: PgPool) {
     let bookmark_b = Uuid::now_v7();
     let visit_a = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [
@@ -1851,7 +1851,7 @@ async fn stats_reflects_counts_across_batches(pool: PgPool) {
     // Second batch, to test counts adding up across batches.
     let tab_a = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [
@@ -1861,7 +1861,7 @@ async fn stats_reflects_counts_across_batches(pool: PgPool) {
         .assert_status_ok();
 
     let stats_res = server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token)
         .await;
     stats_res.assert_status_ok();
@@ -1887,7 +1887,7 @@ async fn stats_nets_out_same_batch_create_then_delete(pool: PgPool) {
 
     let object_id = Uuid::now_v7();
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [
@@ -1907,7 +1907,7 @@ async fn stats_nets_out_same_batch_create_then_delete(pool: PgPool) {
     );
 
     let stats_res = server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token)
         .await;
     stats_res.assert_status_ok();
@@ -1924,7 +1924,7 @@ async fn stats_decreases_when_object_deleted_in_later_batch(pool: PgPool) {
 
     let object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [make_op("bookmark", "create", Uuid::now_v7(), object_id, 1, 1)] }))
@@ -1939,7 +1939,7 @@ async fn stats_decreases_when_object_deleted_in_later_batch(pool: PgPool) {
     );
 
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [make_op("bookmark", "delete", Uuid::now_v7(), object_id, 2, 2)] }))
@@ -1966,7 +1966,7 @@ async fn compaction_reconciles_stats_after_snapshot(pool: PgPool) {
     let tab_id = Uuid::now_v7();
     let visit_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [
@@ -2005,7 +2005,7 @@ async fn compaction_reconciles_stats_after_snapshot(pool: PgPool) {
 
     // `/stats` shows the fixed counts.
     let stats_res = server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token)
         .await;
     stats_res.assert_status_ok();
@@ -2029,7 +2029,7 @@ async fn concurrent_deletes_of_same_object_decrement_once(pool: PgPool) {
     let object_id = Uuid::now_v7();
     let untouched_object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [
@@ -2049,13 +2049,13 @@ async fn concurrent_deletes_of_same_object_decrement_once(pool: PgPool) {
     // Both devices delete the same bookmark concurrently. Each delete is
     // valid on its own.
     let delete_a_req = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [make_op("bookmark", "delete", Uuid::now_v7(), object_id, 3, 3)] }));
     let delete_a = async move { delete_a_req.await };
     let delete_b_req = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_b)
         .json(&json!({ "operations": [make_op("bookmark", "delete", Uuid::now_v7(), object_id, 1, 2)] }));
@@ -2103,7 +2103,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
 
     let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -2112,7 +2112,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
 
     // First download creates the cursor row.
     let download_res = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(&access_token)
         .await;
     download_res.assert_status_ok();
@@ -2123,7 +2123,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
 
     // Same cursor again must still return 200 (not 500).
     let idle_res = server
-        .get(&format!("/api/v1/sync/changes?cursor={cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
         .authorization_bearer(&access_token)
         .await;
     idle_res.assert_status_ok();
@@ -2135,7 +2135,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
 
     // Same cursor again: `updated_at` must not change.
     let idle_res2 = server
-        .get(&format!("/api/v1/sync/changes?cursor={cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
         .authorization_bearer(&access_token)
         .await;
     idle_res2.assert_status_ok();
@@ -2149,7 +2149,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let op2 = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 2, 2);
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op2] }))
@@ -2159,7 +2159,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
     // The saved cursor is the one the request sends, not the response's
     // `nextCursor`. So fetch with the old cursor, then send the new one.
     let advancing_res = server
-        .get(&format!("/api/v1/sync/changes?cursor={cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
         .authorization_bearer(&access_token)
         .await;
     advancing_res.assert_status_ok();
@@ -2171,7 +2171,7 @@ async fn idle_poll_with_unchanged_cursor_skips_cursor_write(pool: PgPool) {
     );
 
     let ack_res = server
-        .get(&format!("/api/v1/sync/changes?cursor={new_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={new_cursor}"))
         .authorization_bearer(&access_token)
         .await;
     ack_res.assert_status_ok();
@@ -2225,7 +2225,7 @@ async fn bulk_upload_validation_rejects_missing_and_unexpected_visit_count(pool:
     // bulkImport without visitCount → rejected.
     let missing = bulk_history_op(Uuid::now_v7(), Uuid::now_v7(), 1, None);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [missing] }))
@@ -2252,7 +2252,7 @@ async fn bulk_upload_validation_rejects_missing_and_unexpected_visit_count(pool:
         "visitHours": { hour_key(Utc::now()): 0 }
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [zero] }))
@@ -2268,7 +2268,7 @@ async fn bulk_upload_validation_rejects_missing_and_unexpected_visit_count(pool:
     let mut smuggled = history_visit_op(Uuid::now_v7(), Uuid::now_v7(), 1, "https://x.example.com");
     smuggled["visitCount"] = json!(5);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [smuggled] }))
@@ -2284,7 +2284,7 @@ async fn bulk_upload_validation_rejects_missing_and_unexpected_visit_count(pool:
     let mut bookmark_smuggled = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
     bookmark_smuggled["visitCount"] = json!(5);
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [bookmark_smuggled] }))
@@ -2310,7 +2310,7 @@ async fn bulk_upload_validation_rejects_missing_and_unexpected_visit_count(pool:
         "visitHours": { hour_key(Utc::now()): 3 }
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [valid] }))
@@ -2331,7 +2331,7 @@ async fn bulk_upload_rejects_visit_count_above_ceiling(pool: PgPool) {
 
     let too_many = bulk_history_op(Uuid::now_v7(), Uuid::now_v7(), 1, Some(1_000_001));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [too_many] }))
@@ -2346,7 +2346,7 @@ async fn bulk_upload_rejects_visit_count_above_ceiling(pool: PgPool) {
 
     let at_ceiling = bulk_history_op(Uuid::now_v7(), Uuid::now_v7(), 2, Some(1_000_000));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [at_ceiling] }))
@@ -2387,7 +2387,7 @@ async fn download_caps_page_by_byte_budget_not_just_row_count(pool: PgPool) {
         }));
     }
     let upload_res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": ops }))
@@ -2397,7 +2397,7 @@ async fn download_caps_page_by_byte_budget_not_just_row_count(pool: PgPool) {
     assert_eq!(upload_body["accepted"].as_array().unwrap().len(), 3);
 
     let page1 = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(&access_token)
         .await;
     page1.assert_status_ok();
@@ -2417,7 +2417,7 @@ async fn download_caps_page_by_byte_budget_not_just_row_count(pool: PgPool) {
     // The rest comes from `nextCursor`.
     let next_cursor = page1_body["nextCursor"].as_i64().unwrap();
     let page2 = server
-        .get(&format!("/api/v1/sync/changes?cursor={next_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
         .authorization_bearer(&access_token)
         .await;
     page2.assert_status_ok();
@@ -2465,7 +2465,7 @@ async fn download_returns_oversized_first_row_alone_then_pages_to_the_rest(pool:
         "visitHours": { hour_key(Utc::now()): 1 }
     });
     let upload_res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [big_op, small_op] }))
@@ -2475,7 +2475,7 @@ async fn download_returns_oversized_first_row_alone_then_pages_to_the_rest(pool:
     assert_eq!(upload_body["accepted"].as_array().unwrap().len(), 2);
 
     let page1 = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(&access_token)
         .await;
     page1.assert_status_ok();
@@ -2490,7 +2490,7 @@ async fn download_returns_oversized_first_row_alone_then_pages_to_the_rest(pool:
 
     let next_cursor = page1_body["nextCursor"].as_i64().unwrap();
     let page2 = server
-        .get(&format!("/api/v1/sync/changes?cursor={next_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
         .authorization_bearer(&access_token)
         .await;
     page2.assert_status_ok();
@@ -2521,7 +2521,7 @@ async fn bulk_upload_does_not_overflow_sync_stats_past_i32_max(pool: PgPool) {
 
     let op = bulk_history_op(Uuid::now_v7(), Uuid::now_v7(), 1, Some(1_000_000));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -2581,7 +2581,7 @@ async fn negative_delta_on_fresh_account_clamps_to_zero(pool: PgPool) {
         })
         .collect();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": ops }))
@@ -2616,7 +2616,7 @@ async fn bulk_upload_counts_n_visits_in_stats(pool: PgPool) {
         "visitHours": { hour_key(Utc::now()): 5000 }
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -2649,7 +2649,7 @@ async fn bulk_upload_counts_n_visits_in_stats(pool: PgPool) {
 /// READ and READ ONLY.
 #[sqlx::test(migrations = "./migrations")]
 async fn snapshot_transaction_isolation_is_repeatable_read_read_only(pool: PgPool) {
-    use helixsync_server::sync::routes::SNAPSHOT_TX_ISOLATION;
+    use xenon_sync_server::sync::routes::SNAPSHOT_TX_ISOLATION;
 
     let mut tx = pool.begin_with(SNAPSHOT_TX_ISOLATION).await.unwrap();
 
@@ -2687,7 +2687,7 @@ async fn snapshot_stays_internally_consistent_under_concurrent_uploads(pool: PgP
 
     for i in 0..20u32 {
         let snapshot_req = server
-            .get("/api/v1/sync/snapshot")
+            .get("/api/xenon/v1/sync/snapshot")
             .authorization_bearer(&token_a);
         let snapshot_request = async move { snapshot_req.await };
 
@@ -2700,7 +2700,7 @@ async fn snapshot_stays_internally_consistent_under_concurrent_uploads(pool: PgP
             i as i64 + 1,
         );
         let upload_req = server
-            .post("/api/v1/sync/operations")
+            .post("/api/xenon/v1/sync/operations")
             .add_header("x-protocol-version", "1")
             .authorization_bearer(&token_b)
             .json(&json!({ "operations": [op] }));
@@ -2778,7 +2778,7 @@ async fn prunes_ledger_row_for_tab_once_its_close_tombstone_ages_out(pool: PgPoo
         ]
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&ops)
@@ -2843,7 +2843,7 @@ async fn late_op_after_ledger_prune_is_rejected_but_live_object_still_works(pool
         ]
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&ops)
@@ -2871,7 +2871,7 @@ async fn late_op_after_ledger_prune_is_rejected_but_live_object_still_works(pool
     let live_update = make_op("tab", "update", Uuid::now_v7(), live_tab, 5, 5);
 
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [stale_update, live_update] }))
@@ -2896,14 +2896,14 @@ async fn late_op_after_ledger_prune_is_rejected_but_live_object_still_works(pool
 /// advanced to `nextCursor` on the device's *next* request.
 async fn ack_device(server: &TestServer, token: &str) {
     let res = server
-        .get("/api/v1/sync/changes?cursor=0")
+        .get("/api/xenon/v1/sync/changes?cursor=0")
         .authorization_bearer(token)
         .await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     let next_cursor = body["nextCursor"].as_i64().unwrap();
     server
-        .get(&format!("/api/v1/sync/changes?cursor={next_cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
         .authorization_bearer(token)
         .await
         .assert_status_ok();
@@ -2928,7 +2928,7 @@ async fn bulk_reupload_after_compaction_is_duplicate(pool: PgPool) {
     let operation_id = Uuid::now_v7();
     let first = bulk_history_op(operation_id, object_id, 1, Some(100_000));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [first] }))
@@ -2966,7 +2966,7 @@ async fn bulk_reupload_after_compaction_is_duplicate(pool: PgPool) {
     // already accepted would do.
     let retry = bulk_history_op(operation_id, object_id, 50, Some(100_000));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [retry] }))
@@ -3018,7 +3018,7 @@ async fn bulk_reupload_with_different_operation_id_same_object_is_duplicate(pool
     let object_id = Uuid::now_v7();
     let first = bulk_history_op(Uuid::now_v7(), object_id, 1, Some(50_000));
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [first] }))
@@ -3030,7 +3030,7 @@ async fn bulk_reupload_with_different_operation_id_same_object_is_duplicate(pool
 
     let retry = bulk_history_op(Uuid::now_v7(), object_id, 2, Some(50_000));
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [retry] }))
@@ -3062,7 +3062,7 @@ async fn single_visit_history_ops_do_not_create_sync_objects_rows(pool: PgPool) 
     let object_id = Uuid::now_v7();
     let op = history_visit_op(Uuid::now_v7(), object_id, 1, "https://example.com");
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -3161,7 +3161,7 @@ async fn visit_hours_validation_rejects_each_reason(pool: PgPool) {
 
     async fn post_and_reason(server: &TestServer, token: &str, op: serde_json::Value) -> String {
         let res = server
-            .post("/api/v1/sync/operations")
+            .post("/api/xenon/v1/sync/operations")
             .add_header("x-protocol-version", "1")
             .authorization_bearer(token)
             .json(&json!({ "operations": [op] }))
@@ -3275,7 +3275,7 @@ async fn visit_hours_validation_rejects_each_reason(pool: PgPool) {
         json!({ now_hour.clone(): 10 }),
     );
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [valid_bulk] }))
@@ -3297,7 +3297,7 @@ async fn visit_hours_validation_rejects_each_reason(pool: PgPool) {
         json!({ now_hour: 1 }),
     );
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [valid_visit] }))
@@ -3323,7 +3323,7 @@ async fn visit_hours_accepted_ops_respect_retention_window(pool: PgPool) {
         register_device(&server, "visit-hours-retention@example.com", "Laptop").await;
 
     server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(&access_token)
         .json(&json!({ "historyRetention": "30d" }))
         .await
@@ -3339,7 +3339,7 @@ async fn visit_hours_accepted_ops_respect_retention_window(pool: PgPool) {
         json!({ old_hour: 100, recent_hour.clone(): 50 }),
     );
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [bulk] }))
@@ -3361,7 +3361,7 @@ async fn visit_hours_accepted_ops_respect_retention_window(pool: PgPool) {
         json!({ recent_hour: 1 }),
     );
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [visit1, visit2] }))
@@ -3369,7 +3369,7 @@ async fn visit_hours_accepted_ops_respect_retention_window(pool: PgPool) {
         .assert_status_ok();
 
     let stats_res = server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token)
         .await;
     stats_res.assert_status_ok();
@@ -3402,7 +3402,7 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
     );
 
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op.clone()] }))
@@ -3412,7 +3412,7 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
 
     // Same operationId, still present in sync_operations: plain duplicate.
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [op] }))
@@ -3442,7 +3442,7 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
         json!({ bulk_hour.clone(): 10 }),
     );
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [bulk] }))
@@ -3460,7 +3460,7 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
         json!({ bulk_hour: 10 }),
     );
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&access_token)
         .json(&json!({ "operations": [retry] }))

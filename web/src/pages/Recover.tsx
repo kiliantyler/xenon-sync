@@ -104,7 +104,7 @@ export default function Recover() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
       <div className="w-full max-w-sm bg-white rounded-lg shadow-sm p-8">
-        <h1 className="text-xl font-semibold mb-1">HelixSync</h1>
+        <h1 className="text-xl font-semibold mb-1">Xenon Sync</h1>
         {newCode ? (
           <>
             <p className="text-sm text-slate-500 mb-6">{t("recover.done")}</p>

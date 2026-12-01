@@ -1,6 +1,6 @@
-// `GET /api/v1/backups`: what the dashboard's Backups page shows. Read-only.
+// `GET /api/xenon/v1/backups`: what the dashboard's Backups page shows. Read-only.
 //
-// HelixSync has no admin role, so every signed-in account sees the same
+// Xenon Sync has no admin role, so every signed-in account sees the same
 // thing: whether backups are on, the schedule, the files in the folder and
 // the recent outcomes. It carries no secret and no file content, and nothing
 // here can start, change or restore a backup; that stays a command on the

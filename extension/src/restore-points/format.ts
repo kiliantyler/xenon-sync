@@ -58,8 +58,8 @@ export class UnsupportedRestorePointVersionError extends Error {
   readonly pointVersion: number;
   constructor(pointVersion: number) {
     super(
-      `This restore point uses format v${pointVersion}, which this version of HelixSync can't read. ` +
-        "Update the HelixSync extension to restore it.",
+      `This restore point uses format v${pointVersion}, which this version of Xenon Sync can't read. ` +
+        "Update the Xenon Sync extension to restore it.",
     );
     this.name = "UnsupportedRestorePointVersionError";
     this.pointVersion = pointVersion;

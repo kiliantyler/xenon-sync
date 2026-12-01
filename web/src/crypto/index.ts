@@ -106,13 +106,13 @@ export async function deriveMasterKey(
 
 /** The only secret ever sent to the server in place of a password. */
 export async function deriveAuthKey(masterKey: Uint8Array): Promise<string> {
-  return toB64(await hkdfSha256(masterKey, "helixsync-auth-v1"));
+  return toB64(await hkdfSha256(masterKey, "xenonsync-auth-v1"));
 }
 
 /** Key-encryption key: wraps/unwraps the account key. Never leaves the
  * client. */
 export async function deriveKek(masterKey: Uint8Array): Promise<Uint8Array> {
-  return hkdfSha256(masterKey, "helixsync-kek-v1");
+  return hkdfSha256(masterKey, "xenonsync-kek-v1");
 }
 
 /** A fresh, random 32-byte account key (AK) — generated once, at account
@@ -231,12 +231,12 @@ export function parseRecoveryCode(input: string): Uint8Array {
  * account key. Same HKDF as the password path, different info strings. */
 export async function deriveRecoveryKeys(code: Uint8Array): Promise<{ authKey: string; kek: Uint8Array }> {
   return {
-    authKey: toB64(await hkdfSha256(code, "helixsync-recovery-auth-v1")),
-    kek: await hkdfSha256(code, "helixsync-recovery-kek-v1"),
+    authKey: toB64(await hkdfSha256(code, "xenonsync-recovery-auth-v1")),
+    kek: await hkdfSha256(code, "xenonsync-recovery-kek-v1"),
   };
 }
 
-const AUTH_REQUEST_LABEL = "helixsync-auth-request-v1";
+const AUTH_REQUEST_LABEL = "xenonsync-auth-request-v1";
 
 /** A one-time ECDH P-256 key pair for a login-with-device request
  * (docs/encryption.md §9.2), with the public key in the raw base64url form
@@ -289,7 +289,7 @@ export function formatRecoveryCode(bytes: Uint8Array): string {
 // extension/src/crypto/index.ts.
 
 const ECDH_P256 = { name: "ECDH", namedCurve: "P-256" } as const;
-const KEY_CHECK_LABEL = "helixsync-key-check-v1";
+const KEY_CHECK_LABEL = "xenonsync-key-check-v1";
 
 export interface ResetKeyPair {
   publicKey: string;
@@ -352,7 +352,7 @@ export async function accountKeyCheckPhrase(accountKey: Uint8Array): Promise<str
 // (its 20 bytes). The seal lives only in this browser and in a rescue file the
 // user keeps; the server stores nothing new.
 
-const PASSKEY_SEAL_LABEL = "helixsync-passkey-seal-v1";
+const PASSKEY_SEAL_LABEL = "xenonsync-passkey-seal-v1";
 
 interface SealedEnvelope {
   v: 1;
@@ -433,7 +433,7 @@ export class UnsupportedEnvelopeVersionError extends Error {
   readonly envelopeVersion: number;
 
   constructor(envelopeVersion: number) {
-    super(`Some synced data uses encryption format v${envelopeVersion}, which this version of HelixSync can't read.`);
+    super(`Some synced data uses encryption format v${envelopeVersion}, which this version of Xenon Sync can't read.`);
     this.name = "UnsupportedEnvelopeVersionError";
     this.envelopeVersion = envelopeVersion;
   }
@@ -452,7 +452,7 @@ export function assertSupportedEnvelopeVersion(envelope: unknown): void {
  * decoding many records call this once per key version and reuse the result.
  * Not cached here: the account key must not outlive the vault's lock. */
 export async function getSdek(accountKey: Uint8Array, keyVersion: number): Promise<Uint8Array> {
-  return hkdfSha256(accountKey, `helixsync-sdek-v${keyVersion}`);
+  return hkdfSha256(accountKey, `xenonsync-sdek-v${keyVersion}`);
 }
 
 /** The AEAD's associated data: binds a ciphertext to the metadata the server

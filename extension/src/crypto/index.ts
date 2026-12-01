@@ -39,8 +39,8 @@ export class UnsupportedEnvelopeVersionError extends Error {
 
   constructor(envelopeVersion: number) {
     super(
-      `Some synced data uses encryption format v${envelopeVersion}, which this version of HelixSync can't read. ` +
-        "Update the HelixSync extension to continue syncing.",
+      `Some synced data uses encryption format v${envelopeVersion}, which this version of Xenon Sync can't read. ` +
+        "Update the Xenon Sync extension to continue syncing.",
     );
     this.name = "UnsupportedEnvelopeVersionError";
     this.envelopeVersion = envelopeVersion;
@@ -139,7 +139,7 @@ function useNative(): boolean {
   if (nativeOk === null) {
     nativeOk = nativeB64Conforms();
     if (!nativeOk && typeof (Uint8Array.prototype as { toBase64?: unknown }).toBase64 === "function") {
-      console.warn("HelixSync: native base64 present but non-conforming — using fallback codec");
+      console.warn("Xenon Sync: native base64 present but non-conforming — using fallback codec");
     }
   }
   return nativeOk;
@@ -239,12 +239,12 @@ export async function deriveMasterKey(
 
 /** The only secret sent to the server in place of the password. */
 export async function deriveAuthKey(masterKey: Uint8Array): Promise<string> {
-  return toB64(await hkdfSha256(masterKey, "helixsync-auth-v1"));
+  return toB64(await hkdfSha256(masterKey, "xenonsync-auth-v1"));
 }
 
 /** Key-encryption key that wraps the account key. Never sent anywhere. */
 export async function deriveKek(masterKey: Uint8Array): Promise<Uint8Array> {
-  return hkdfSha256(masterKey, "helixsync-kek-v1");
+  return hkdfSha256(masterKey, "xenonsync-kek-v1");
 }
 
 /** A random 32-byte account key, generated once per account. A password
@@ -296,7 +296,7 @@ export async function getSdek(akB64: string, keyVersion: number): Promise<Uint8A
   if (cached) return cached;
 
   const ak = fromB64(akB64);
-  const sdek = await hkdfSha256(ak, `helixsync-sdek-v${keyVersion}`);
+  const sdek = await hkdfSha256(ak, `xenonsync-sdek-v${keyVersion}`);
   if (sdekCache.size >= MAX_SDEK_CACHE_SIZE) {
     const oldest = sdekCache.keys().next();
     if (!oldest.done) sdekCache.delete(oldest.value);
@@ -407,7 +407,7 @@ export async function decryptPayload(
 // P-256 public key (WebCrypto), with a key derived by HKDF and the same
 // XChaCha20-Poly1305 used everywhere else. The server only relays it.
 
-const AUTH_REQUEST_LABEL = "helixsync-auth-request-v1";
+const AUTH_REQUEST_LABEL = "xenonsync-auth-request-v1";
 const ECDH_P256 = { name: "ECDH", namedCurve: "P-256" } as const;
 
 /** A requester's one-time key pair. The private key is a JWK so the popup
@@ -458,7 +458,7 @@ function crockfordPhrase(bytes: Uint8Array): string {
   return text.match(/.{4}/g)!.join("-");
 }
 
-const KEY_CHECK_LABEL = "helixsync-key-check-v1";
+const KEY_CHECK_LABEL = "xenonsync-key-check-v1";
 
 /** A phrase derived from the account key itself. The approving extension
  * shows it before approving; the new browser shows it after decrypting the

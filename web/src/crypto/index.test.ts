@@ -86,8 +86,8 @@ describe("key derivation (Argon2id + HKDF)", () => {
   it("matches the extension's derivation byte for byte", async () => {
     const master = await deriveMasterKey(PASSWORD, SALT, DEFAULT_KDF_PARAMS);
     expect(toB64(master)).toBe("u7HkQc8NFEyI1fGa9gfr7DIUnvi_UM_saRdXcmsbkMA");
-    expect(await deriveAuthKey(master)).toBe("tqH-3QMYG1E9dVNKuW_VspmWeN5oe86XQf6RarodStQ");
-    expect(toB64(await deriveKek(master))).toBe("syzyV5bhdKf7eqOUs6oIErx1Lbj-QfJzwIv4IDQyFxA");
+    expect(await deriveAuthKey(master)).toBe("BJcb-PITbTlNq3dShTWV2uBCShsBfkQ93D3QXI_ytcw");
+    expect(toB64(await deriveKek(master))).toBe("MIWNhvaz3gQ5-fWbrfkw6OlEIQzWXaJHjA2dat9Hmk4");
   }, 30_000);
 });
 
@@ -194,7 +194,7 @@ describe("recovery code", () => {
 
   it("derives a fixed auth key and a distinct KEK that opens the recovery wrap", async () => {
     const { authKey, kek } = await deriveRecoveryKeys(KNOWN_BYTES);
-    expect(authKey).toBe("WZAAb6DCjUopIPxwNX3kIJ0xYQ4kmWdmYllhtApdFmo");
+    expect(authKey).toBe("oqfXnXOJYM84lxu9lsGVA4BmZkZlEoQdl1OcPt5kR00");
     expect(toB64(kek)).not.toBe(authKey);
     const accountKey = generateAccountKey();
     expect(unwrapAccountKey(kek, wrapAccountKey(kek, accountKey))).toEqual(accountKey);
@@ -206,7 +206,7 @@ describe("login-with-device fingerprint", () => {
   const KNOWN_PUBLIC_KEY = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A";
 
   it("is a fixed function of the public key", async () => {
-    expect(await authRequestFingerprint(KNOWN_PUBLIC_KEY)).toBe("CX9R-59WY-AVWD-TVDM");
+    expect(await authRequestFingerprint(KNOWN_PUBLIC_KEY)).toBe("9PZS-2VBN-HGYS-9EZE");
   });
 
   it("differs between key pairs", async () => {

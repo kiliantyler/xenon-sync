@@ -26,7 +26,8 @@ vi.mock("../storage/db", () => ({
   })),
 }));
 
-vi.mock("./client", () => ({
+vi.mock("./client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./client")>(),
   fetchSettings: vi.fn(async () => ({ tabRestorePolicy: "disabled" })),
   invalidateSettingsCache: vi.fn(async () => {}),
   refreshAccessToken: vi.fn(async () => "tok"),

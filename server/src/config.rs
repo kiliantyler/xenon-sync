@@ -101,7 +101,7 @@ pub enum BackupOff {
 }
 
 impl BackupOff {
-    /// The value `GET /api/v1/backups` reports as `offReason`.
+    /// The value `GET /api/xenon/v1/backups` reports as `offReason`.
     pub fn label(self) -> &'static str {
         match self {
             BackupOff::Disabled => "disabled",
@@ -858,7 +858,7 @@ mod tests {
     #[test]
     fn database_url_rejects_the_env_example_password() {
         let err = validate_database_url(
-            "postgres://helixsync:change-me-to-a-long-random-value@postgres:5432/helixsync",
+            "postgres://xenonsync:change-me-to-a-long-random-value@postgres:5432/xenonsync",
         )
         .unwrap_err();
         assert!(err.to_string().contains("POSTGRES_PASSWORD"));
@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn database_url_accepts_a_real_password() {
-        assert!(validate_database_url("postgres://helix:helix@127.0.0.1:5432/helixsync").is_ok());
+        assert!(validate_database_url("postgres://xenon:xenon@127.0.0.1:5432/xenonsync").is_ok());
     }
 
     // --- BIND_ADDR ---

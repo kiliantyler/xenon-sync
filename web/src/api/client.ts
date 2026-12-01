@@ -19,7 +19,7 @@ import {
 } from "../crypto";
 import { lockVault, setAccountKey } from "../vault/keyring";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+export const API_BASE = `${import.meta.env.VITE_API_BASE_URL ?? ""}/api/xenon/v1`;
 
 export class ApiError extends Error {
   constructor(
@@ -97,7 +97,7 @@ interface PreloginResponse {
  * reusing prelogin's deterministic fake-salt response for an email that
  * doesn't exist yet. */
 async function prelogin(email: string): Promise<PreloginResponse> {
-  return request("/api/v1/auth/prelogin", {
+  return request("/auth/prelogin", {
     method: "POST",
     body: JSON.stringify({ email }),
   });
@@ -108,7 +108,7 @@ export async function login(email: string, password: string): Promise<AuthRespon
   const masterKey = await deriveMasterKey(password, kdfSalt, kdfParams);
   const authKey = await deriveAuthKey(masterKey);
 
-  const result = await request<WireAuthResponse>("/api/v1/auth/login", {
+  const result = await request<WireAuthResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, authKey }),
   });
@@ -150,7 +150,7 @@ export async function register(email: string, password: string): Promise<Registe
   const wrappedAk = wrapAccountKey(kek, accountKey);
   const recovery = await newRecoveryCode(accountKey);
 
-  const result = await request<WireAuthResponse>("/api/v1/auth/register", {
+  const result = await request<WireAuthResponse>("/auth/register", {
     method: "POST",
     body: JSON.stringify({
       email,
@@ -173,7 +173,7 @@ export async function register(email: string, password: string): Promise<Registe
 export async function recoverAccount(email: string, recoveryCode: string, newPassword: string): Promise<string> {
   const { authKey: recoveryAuthKey, kek: recoveryKek } = await deriveRecoveryKeys(parseRecoveryCode(recoveryCode));
 
-  const prepared = await request<{ recoveryWrappedAk: string }>("/api/v1/auth/recover/prepare", {
+  const prepared = await request<{ recoveryWrappedAk: string }>("/auth/recover/prepare", {
     method: "POST",
     body: JSON.stringify({ email, recoveryAuthKey }),
   });
@@ -186,7 +186,7 @@ export async function recoverAccount(email: string, recoveryCode: string, newPas
   const newWrappedAk = wrapAccountKey(await deriveKek(newMasterKey), accountKey);
   const next = await newRecoveryCode(accountKey);
 
-  await request("/api/v1/auth/recover/complete", {
+  await request("/auth/recover/complete", {
     method: "POST",
     body: JSON.stringify({
       email,
@@ -209,10 +209,10 @@ export interface AuthRequestCreated {
 }
 
 /** Asks to sign in to the dashboard without the password, approved from a
- * connected HelixSync extension (docs/protocol.md §7.4). `publicKey` comes
+ * connected Xenon Sync extension (docs/protocol.md §7.4). `publicKey` comes
  * from `generateAuthRequestPublicKey`; both sides show its fingerprint. */
 export async function createAuthRequest(email: string, publicKey: string): Promise<AuthRequestCreated> {
-  return request("/api/v1/auth/requests", {
+  return request("/auth/requests", {
     method: "POST",
     body: JSON.stringify({ email, kind: "web", publicKey }),
   });
@@ -224,7 +224,7 @@ export type AuthRequestPoll = { status: "pending" | "denied" | "expired" } | { s
  * session (cookies set by the response) and is handed out once. */
 export async function pollAuthRequest(id: string, secret: string): Promise<AuthRequestPoll> {
   const result = await request<{ status: AuthRequestPoll["status"] } & Partial<WireAuthResponse>>(
-    `/api/v1/auth/requests/${encodeURIComponent(id)}/poll`,
+    `/auth/requests/${encodeURIComponent(id)}/poll`,
     { method: "POST", body: JSON.stringify({ secret }) },
   );
   if (result.status === "approved") {
@@ -239,7 +239,7 @@ export async function pollAuthRequest(id: string, secret: string): Promise<AuthR
 /** Asks two connected extensions to approve a password reset. `publicKey`
  * comes from `generateResetKeyPair`. */
 export async function createResetRequest(email: string, publicKey: string): Promise<AuthRequestCreated> {
-  return request("/api/v1/auth/requests", {
+  return request("/auth/requests", {
     method: "POST",
     body: JSON.stringify({ email, kind: "reset", publicKey }),
   });
@@ -252,7 +252,7 @@ export type ResetPoll =
 /** Checks on a reset request. Approved means a second device sent the account
  * key; reading it does not consume the request. */
 export async function pollResetRequest(id: string, secret: string): Promise<ResetPoll> {
-  return request(`/api/v1/auth/requests/${encodeURIComponent(id)}/poll`, {
+  return request(`/auth/requests/${encodeURIComponent(id)}/poll`, {
     method: "POST",
     body: JSON.stringify({ secret }),
   });
@@ -283,7 +283,7 @@ export async function completeReset(
   const newWrappedAk = wrapAccountKey(await deriveKek(newMasterKey), accountKey);
   const next = await newRecoveryCode(accountKey);
 
-  await request(`/api/v1/auth/requests/${encodeURIComponent(id)}/reset`, {
+  await request(`/auth/requests/${encodeURIComponent(id)}/reset`, {
     method: "POST",
     body: JSON.stringify({
       secret,
@@ -301,7 +301,7 @@ export async function completeReset(
 export async function logout(): Promise<void> {
   // Drop the account key and decrypted data even if the request fails.
   lockVault();
-  await request("/api/v1/auth/logout", { method: "POST" });
+  await request("/auth/logout", { method: "POST" });
   csrfToken = null;
 }
 
@@ -314,7 +314,7 @@ interface MeResponse extends UserPublic {
 }
 
 export async function me(): Promise<UserPublic> {
-  const result = await request<MeResponse>("/api/v1/auth/me");
+  const result = await request<MeResponse>("/auth/me");
   return { id: result.id, email: result.email, recoveryCodeConfirmed: result.recoveryCodeConfirmed };
 }
 
@@ -323,7 +323,7 @@ export async function me(): Promise<UserPublic> {
  * wrong or stale. */
 export async function confirmRecoveryCode(code: string): Promise<void> {
   const { authKey } = await deriveRecoveryKeys(parseRecoveryCode(code));
-  await request("/api/v1/auth/recovery-code/confirm", {
+  await request("/auth/recovery-code/confirm", {
     method: "POST",
     body: JSON.stringify({ recoveryAuthKey: authKey }),
   });
@@ -334,7 +334,7 @@ export async function confirmRecoveryCode(code: string): Promise<void> {
  * wrapper over `/auth/me` rather than a separate endpoint — same data the
  * server already returns there. */
 async function currentKeyMaterial(): Promise<MeResponse> {
-  return request<MeResponse>("/api/v1/auth/me");
+  return request<MeResponse>("/auth/me");
 }
 
 export interface DevicePublic {
@@ -350,18 +350,18 @@ export interface DevicePublic {
 }
 
 export async function listDevices(): Promise<DevicePublic[]> {
-  return request("/api/v1/devices");
+  return request("/devices");
 }
 
 export async function renameDevice(id: string, name: string): Promise<DevicePublic> {
-  return request(`/api/v1/devices/${id}`, {
+  return request(`/devices/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ name }),
   });
 }
 
 export async function revokeDevice(id: string): Promise<DevicePublic> {
-  return request(`/api/v1/devices/${id}/revoke`, { method: "POST" });
+  return request(`/devices/${id}/revoke`, { method: "POST" });
 }
 
 export interface UserSettings {
@@ -378,11 +378,11 @@ export interface UserSettings {
 }
 
 export async function getSettings(): Promise<UserSettings> {
-  return request("/api/v1/sync/settings");
+  return request("/sync/settings");
 }
 
 export async function updateSettings(patch: Partial<UserSettings>): Promise<UserSettings> {
-  return request("/api/v1/sync/settings", {
+  return request("/sync/settings", {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
@@ -408,7 +408,7 @@ export interface ServerVersion {
 }
 
 export async function getServerVersion(): Promise<ServerVersion> {
-  return request("/api/v1/version");
+  return request("/version");
 }
 
 export type BackupKind = "scheduled" | "manual" | "prerestore";
@@ -446,7 +446,7 @@ export interface BackupStatus {
 }
 
 export async function getBackupStatus(): Promise<BackupStatus> {
-  return request("/api/v1/backups");
+  return request("/backups");
 }
 
 export interface SyncStats {
@@ -463,7 +463,7 @@ export interface SyncStats {
 }
 
 export async function getSyncStats(): Promise<SyncStats> {
-  return request("/api/v1/sync/stats");
+  return request("/sync/stats");
 }
 
 /** Rewraps the account key under a freshly-derived KEK (docs/encryption.md
@@ -493,7 +493,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
   const newKek = await deriveKek(newMasterKey);
   const newWrappedAk = wrapAccountKey(newKek, accountKey);
 
-  await request("/api/v1/auth/password", {
+  await request("/auth/password", {
     method: "PATCH",
     body: JSON.stringify({ currentAuthKey, newAuthKey, newKdfSalt, newKdfParams, newWrappedAk }),
   });
@@ -515,7 +515,7 @@ export async function regenerateRecoveryCode(currentPassword: string): Promise<s
   }
   const next = await newRecoveryCode(accountKey);
 
-  await request("/api/v1/auth/recovery-code", {
+  await request("/auth/recovery-code", {
     method: "PATCH",
     body: JSON.stringify({
       currentAuthKey,
@@ -553,7 +553,7 @@ export async function deleteAccount(password: string): Promise<void> {
   const masterKey = await deriveMasterKey(password, kdfSalt, kdfParams);
   const authKey = await deriveAuthKey(masterKey);
 
-  await request("/api/v1/auth/account", {
+  await request("/auth/account", {
     method: "DELETE",
     body: JSON.stringify({ authKey }),
   });
@@ -572,11 +572,11 @@ export interface WebSession {
 }
 
 export async function listSessions(): Promise<WebSession[]> {
-  return request("/api/v1/auth/sessions");
+  return request("/auth/sessions");
 }
 
 export async function revokeSession(id: string): Promise<void> {
-  await request(`/api/v1/auth/sessions/${id}/revoke`, { method: "POST" });
+  await request(`/auth/sessions/${id}/revoke`, { method: "POST" });
 }
 
 // --- Restore points (docs/protocol.md §16) ---
@@ -602,11 +602,11 @@ export interface RestorePoint {
 const PROTOCOL_VERSION_HEADERS = { "X-Protocol-Version": "1" };
 
 export async function listRestorePoints(): Promise<RestorePoint[]> {
-  return (await request<{ points: RestorePoint[] }>("/api/v1/restore-points")).points;
+  return (await request<{ points: RestorePoint[] }>("/restore-points")).points;
 }
 
 export async function setRestorePointPinned(id: string, pinned: boolean): Promise<RestorePoint> {
-  return request(`/api/v1/restore-points/${encodeURIComponent(id)}`, {
+  return request(`/restore-points/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: PROTOCOL_VERSION_HEADERS,
     body: JSON.stringify({ pinned }),
@@ -614,7 +614,7 @@ export async function setRestorePointPinned(id: string, pinned: boolean): Promis
 }
 
 export async function deleteRestorePoint(id: string): Promise<void> {
-  await request(`/api/v1/restore-points/${encodeURIComponent(id)}`, {
+  await request(`/restore-points/${encodeURIComponent(id)}`, {
     method: "DELETE",
     headers: PROTOCOL_VERSION_HEADERS,
   });
@@ -644,20 +644,20 @@ export interface RulesetMeta {
 }
 
 export async function listRulesets(): Promise<RulesetEntry[]> {
-  return (await request<{ rulesets: RulesetEntry[] }>("/api/v1/rulesets")).rulesets;
+  return (await request<{ rulesets: RulesetEntry[] }>("/rulesets")).rulesets;
 }
 
 /** `id` is chosen here: the envelope's AAD binds it, so it must be known
  * before encrypting. The envelope is revision 1. */
 export async function createRuleset(id: string, envelope: EncryptionEnvelope): Promise<RulesetMeta> {
-  return request("/api/v1/rulesets", { method: "POST", body: JSON.stringify({ id, envelope }) });
+  return request("/rulesets", { method: "POST", body: JSON.stringify({ id, envelope }) });
 }
 
 /** Replaces the envelope. `ifMatch` is the revision this edit started from; the
  * envelope must have been encrypted as `ifMatch + 1`. A 409 with code
  * `revision_conflict` means someone saved in between. */
 export async function updateRuleset(id: string, ifMatch: number, envelope: EncryptionEnvelope): Promise<RulesetMeta> {
-  return request(`/api/v1/rulesets/${id}`, {
+  return request(`/rulesets/${id}`, {
     method: "PUT",
     headers: { "If-Match": String(ifMatch) },
     body: JSON.stringify({ envelope }),
@@ -665,13 +665,13 @@ export async function updateRuleset(id: string, ifMatch: number, envelope: Encry
 }
 
 export async function deleteRuleset(id: string): Promise<void> {
-  return request(`/api/v1/rulesets/${id}`, { method: "DELETE" });
+  return request(`/rulesets/${id}`, { method: "DELETE" });
 }
 
 /** Replaces the ruleset's device list with exactly `deviceIds`. */
 export async function setRulesetDevices(id: string, deviceIds: string[]): Promise<string[]> {
   return (
-    await request<{ deviceIds: string[] }>(`/api/v1/rulesets/${id}/devices`, {
+    await request<{ deviceIds: string[] }>(`/rulesets/${id}/devices`, {
       method: "PUT",
       body: JSON.stringify({ deviceIds }),
     })

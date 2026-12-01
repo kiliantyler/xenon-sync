@@ -1,4 +1,4 @@
-# HelixSync Architecture
+# Xenon Sync Architecture
 
 ```text
                          Internet
@@ -17,10 +17,10 @@
               +-------------+-------------+
                             |
               +-------------v-------------+
-              |      HelixSync Server     |
+              |      Xenon Sync Server     |
               |                           |
-              | REST API (/api/v1)        |
-              | WebSocket (/api/v1/ws)    |
+              | REST API (/api/xenon/v1)        |
+              | WebSocket (/api/xenon/v1/ws)    |
               | Authentication            |
               | Sync Protocol             |
               | Device Management         |
@@ -101,7 +101,7 @@ settings) and `util/`.
 
 React + TypeScript + Vite + Tailwind. Pages: login, password recovery,
 dashboard, Vault (read-only view of the decrypted data), devices, sync
-settings, rulesets, restore points, backups (read-only) and security. Talks to the same `/api/v1` REST surface as the
+settings, rulesets, restore points, backups (read-only) and security. Talks to the same `/api/xenon/v1` REST surface as the
 extension, using cookie-based web sessions instead of device credentials. Key
 derivation happens in the browser (`web/src/crypto/`), so the password never
 reaches the server.

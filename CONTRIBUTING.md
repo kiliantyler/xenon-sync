@@ -1,6 +1,6 @@
-# Contributing to HelixSync
+# Contributing to Xenon Sync
 
-Thanks for helping. HelixSync is three parts that must agree with each other,
+Thanks for helping. Xenon Sync is three parts that must agree with each other,
 so a little context goes a long way:
 
 | Directory     | What it is                                                        |
@@ -30,13 +30,13 @@ to try the images or the Compose stack.
 1. Start a PostgreSQL 16 you can create databases in. With Docker:
 
    ```bash
-   docker run -d --name helixsync-pg -p 5432:5432 \
-     -e POSTGRES_USER=helix -e POSTGRES_PASSWORD=helix -e POSTGRES_DB=helixsync \
+   docker run -d --name xenonsync-pg -p 5432:5432 \
+     -e POSTGRES_USER=xenon -e POSTGRES_PASSWORD=xenon -e POSTGRES_DB=xenonsync \
      postgres:16-alpine
    ```
 
    With a system PostgreSQL, create a superuser (or a role with `CREATEDB`)
-   and a database: `createuser -s helix` and `createdb -O helix helixsync`.
+   and a database: `createuser -s xenon` and `createdb -O xenon xenonsync`.
    `cargo test` runs every integration test in its own throwaway database, so
    the role must be able to create databases.
 
@@ -134,13 +134,13 @@ only accepts a local server; give it a stack of its own. CI doesn't run it.
 
 ```bash
 # from the repository root, with .env set up as in the README
-WEB_PORT=127.0.0.1:5174 docker compose -p helixsync-e2e up -d --build
+WEB_PORT=127.0.0.1:5174 docker compose -p xenonsync-e2e up -d --build
 cd extension && npm run build
-HELIXSYNC_E2E_URL=http://localhost:5174 HELIXSYNC_E2E_BROWSER=/usr/bin/chromium npm run test:e2e
-cd .. && docker compose -p helixsync-e2e down -v
+XENON_SYNC_E2E_URL=http://localhost:5174 XENON_SYNC_E2E_BROWSER=/usr/bin/chromium npm run test:e2e
+cd .. && docker compose -p xenonsync-e2e down -v
 ```
 
-`HELIXSYNC_E2E_BROWSER_B` runs the second device in a different browser.
+`XENON_SYNC_E2E_BROWSER_B` runs the second device in a different browser.
 Set it to Firefox (`/usr/bin/firefox`, after `npm run build:firefox`) to test
 Chromium and Firefox syncing with each other: the test drives Firefox over its
 built-in WebDriver BiDi, so no geckodriver is needed, and adds Firefox-only
@@ -211,24 +211,7 @@ published until they pass on `main`.
 
 ### Versions and releases
 
-[`VERSION`](VERSION) is the single source of truth for the release version.
-**Don't change it, or the version in `extension/chrome/manifest.json` or
-`extension/firefox/manifest.json`, in an ordinary pull request.** On every push to `main`, the release workflow:
-
-1. runs CI;
-2. bumps the patch number in `VERSION` automatically, unless that push itself
-   changed `VERSION` (a maintainer making a deliberate minor or major bump), in
-   which case that value is used as-is;
-3. copies the version into both extension manifests;
-4. tags `vX.Y.Z`, builds and pushes the server and web images, and attaches to
-   the GitHub release each extension zip (Chrome, Firefox) that differs from
-   the last one released.
-
-`extension/package.json`, `web/package.json` and `server/Cargo.toml` carry the
-version too, but nothing depends on them matching exactly between releases; a
-maintainer updates them when bumping a minor or major version. The release
-procedure, and the repository setup it needs, are in
-[`docs/releasing.md`](docs/releasing.md).
+A maintainer dispatches the release workflow for a specific version and commit. Keep ordinary pull requests independent of release versioning. See [the release guide](docs/releasing.md).
 
 ## Translations
 

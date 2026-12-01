@@ -1,7 +1,7 @@
 # Limitations
 
 - **History from other devices arrives dated when it was synced, without a
-  title.** HelixSync adds each synced URL to the browser's own history, so it
+  title.** Xenon Sync adds each synced URL to the browser's own history, so it
   shows up in `chrome://history` and address-bar suggestions. Chrome's
   extension APIs can't write a visit with a historical timestamp or title
   (`chrome.history.addUrl` can only add "visited now", with no title), so the

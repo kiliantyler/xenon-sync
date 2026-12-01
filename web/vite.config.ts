@@ -13,7 +13,7 @@ import { defineConfig } from "vitest/config";
 /// so the two can't share a file.
 function thirdPartyLicenses(product: string): Plugin {
   return {
-    name: "helixsync-third-party-licenses",
+    name: "xenonsync-third-party-licenses",
     generateBundle(_options, bundle) {
       // Vite module ids use "/" on every OS.
       const marker = "/node_modules/";
@@ -51,7 +51,7 @@ function thirdPartyLicenses(product: string): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), thirdPartyLicenses("The HelixSync web dashboard")],
+  plugins: [react(), tailwindcss(), thirdPartyLicenses("The Xenon Sync web dashboard")],
   server: {
     port: 5173,
   },

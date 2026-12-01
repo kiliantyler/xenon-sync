@@ -1,19 +1,19 @@
 [package]
-name = "helixsync-server"
+name = "xenon-sync-server"
 version = "1.2.6"
 edition = "2021"
 description = "Self-hosted, end-to-end encrypted browser sync server"
 license = "MIT"
-repository = "https://github.com/GhaziAlibi/helixsync"
+repository = "https://github.com/kiliantyler/xenon-sync"
 publish = false
-default-run = "helixsync-server"
+default-run = "xenon-sync-server"
 
 [lib]
-name = "helixsync_server"
+name = "xenon_sync_server"
 path = "src/lib.rs"
 
 [[bin]]
-name = "helixsync-server"
+name = "xenon-sync-server"
 path = "src/main.rs"
 
 [dependencies]

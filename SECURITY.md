@@ -1,6 +1,6 @@
 # Security Policy
 
-HelixSync handles browsing data (bookmarks, history, open tabs) and is meant
+Xenon Sync handles browsing data (bookmarks, history, open tabs) and is meant
 to be exposed to the internet by the people who run it, so security reports
 are taken seriously and handled privately.
 
@@ -21,7 +21,7 @@ problem.**
 
 Report it privately through GitHub's private vulnerability reporting:
 
-> <https://github.com/GhaziAlibi/helixsync/security/advisories/new>
+> <https://github.com/kiliantyler/xenon-sync/security/advisories/new>
 
 Please include what you found and where (component and version or commit),
 the steps or a proof of concept to reproduce it, and what an attacker gains.
@@ -68,7 +68,7 @@ Out of scope:
   extension context;
 - denial of service by sheer traffic volume, and automated-scanner output
   without a demonstrated impact;
-- vulnerabilities in a dependency with no demonstrated effect on HelixSync.
+- vulnerabilities in a dependency with no demonstrated effect on Xenon Sync.
 
 ## Safe harbor
 

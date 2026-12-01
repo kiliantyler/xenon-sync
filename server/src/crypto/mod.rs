@@ -143,7 +143,7 @@ pub fn validate_ecdh_public_key(public_key: &str) -> anyhow::Result<()> {
 /// Domain-separation label for the key behind `fake_kdf_salt_for_unknown_email`.
 /// Changing it changes every fake salt, which would make an unknown email's
 /// salt differ between releases; bump the `-v1` suffix only deliberately.
-const FAKE_SALT_KEY_LABEL: &[u8] = b"helixsync-prelogin-fake-salt-v1";
+const FAKE_SALT_KEY_LABEL: &[u8] = b"xenonsync-prelogin-fake-salt-v1";
 
 /// Deterministic fake `kdfSalt` for an email with no account, so
 /// `POST /auth/prelogin` can't be used to enumerate which emails are
@@ -257,7 +257,7 @@ mod tests {
         let key = b"test-signing-key-at-least-32-bytes-long";
         assert_eq!(
             fake_kdf_salt_for_unknown_email(key, "a@example.com"),
-            "sLm6ukDHiMZPTI4GCtBPuA"
+            "UDRyrzXLhRpt9Fu66ocCiw"
         );
     }
 

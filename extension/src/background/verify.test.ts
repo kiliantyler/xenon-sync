@@ -80,7 +80,7 @@ vi.mock("../history", () => ({
 }));
 
 vi.mock("../restore-points/triggers", () => ({
-  RESTORE_POINT_ALARM: "helixsync-restore-point",
+  RESTORE_POINT_ALARM: "xenonsync-restore-point",
   clearRestorePointTriggerState: vi.fn(async () => {}),
   createPreImportPoint: vi.fn(async () => {}),
   drainRestorePointOutbox: vi.fn(async () => {}),
@@ -398,7 +398,7 @@ describe("alarm and push wiring (unchanged behavior)", () => {
       scheduleLocalSyncCalls = 0;
       fetchSettingsCalls = 0;
       expect(alarmListener).toBeDefined();
-      alarmListener!({ name: "helixsync-periodic-sync" });
+      alarmListener!({ name: "xenonsync-periodic-sync" });
       await flushMicrotasks();
       // runSyncCycle + updateBadge + maintenance-check all ran.
       expect(runSyncCalls).toBe(1);

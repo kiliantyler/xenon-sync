@@ -1492,7 +1492,7 @@ async function renderSettings(device: DeviceRecord): Promise<void> {
 }
 
 initI18n()
-  .catch((e) => console.error("HelixSync: could not load the interface language", e))
+  .catch((e) => console.error("Xenon Sync: could not load the interface language", e))
   .then(() => render())
   .catch((e) => {
     app.innerHTML = `<p class="meta">${th("app_loadFailed", { message: String(e) })}</p>`;

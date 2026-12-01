@@ -13,7 +13,7 @@ import { cacheDevices, deviceName, otherDevices } from "./devices";
 import { failureMessage } from "./messages";
 import { sendTabToDevice } from "./send";
 
-const PARENT_ID = "helixsync-send-tab";
+const PARENT_ID = "xenonsync-send-tab";
 const CHILD_PREFIX = `${PARENT_ID}:`;
 const NOTIFICATIONS_PERMISSION: chrome.permissions.Permissions = { permissions: ["notifications"] };
 
@@ -99,13 +99,13 @@ export async function handleMenuClick(
   await chrome.notifications.create({
     type: "basic",
     iconUrl: chrome.runtime.getURL("icons/icon128.png"),
-    title: "HelixSync",
+    title: "Xenon Sync",
     message: result.ok ? tr.t("sendtab_sent", { device: name }) : failureMessage(tr.t, result, name),
   });
 }
 
 export function registerSendTabMenu(hooks: SendTabMenuHooks): void {
   chrome.contextMenus?.onClicked.addListener((info, tab) => {
-    void handleMenuClick(info, tab, hooks).catch((e) => console.error("HelixSync: send-tab click failed", e));
+    void handleMenuClick(info, tab, hooks).catch((e) => console.error("Xenon Sync: send-tab click failed", e));
   });
 }

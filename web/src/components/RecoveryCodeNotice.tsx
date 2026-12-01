@@ -59,7 +59,7 @@ export default function RecoveryCodeNotice({
     const url = URL.createObjectURL(new Blob([recoveryKitText(kit, t)], { type: "text/plain" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "helixsync-recovery-kit.txt";
+    link.download = "xenon-sync-recovery-kit.txt";
     link.click();
     // Revoked after the click has started the download, not before.
     setTimeout(() => URL.revokeObjectURL(url), 1000);

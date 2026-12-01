@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use helixsync_server::config::Config;
-use helixsync_server::housekeeping;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::housekeeping;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -58,10 +58,10 @@ fn state_for(pool: PgPool) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -211,10 +211,10 @@ async fn prunes_ephemeral_tombstones_past_retention_but_spares_bookmarks(pool: P
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
 
@@ -277,10 +277,10 @@ async fn prunes_device_credentials_past_their_retention_grace_period(pool: PgPoo
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
 
@@ -334,10 +334,10 @@ async fn prunes_audit_logs_past_retention_window(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
 
@@ -474,10 +474,10 @@ async fn housekeeping_cooperative_yield_allows_concurrent_pool_queries(pool: PgP
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let user_id = create_user(&pool, "yield-user@example.com").await;

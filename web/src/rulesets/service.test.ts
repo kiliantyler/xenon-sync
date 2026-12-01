@@ -56,7 +56,7 @@ describe("saving", () => {
     await service.createRuleset(accountKey, { v: 1, name: "Social", rules: [{ id: "a", kind: "blockDomain", domain: "facebook.com" }] });
 
     const [url, init] = fetchMock.mock.calls[1];
-    expect(url).toBe("/api/v1/rulesets");
+    expect(url).toBe("/api/xenon/v1/rulesets");
     expect(init.method).toBe("POST");
     const body = JSON.parse(init.body);
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
@@ -73,7 +73,7 @@ describe("saving", () => {
     await service.saveRuleset(accountKey, { id: "rid", revision: 4 }, { v: 1, name: "Work", rules: [] });
 
     const [url, init] = fetchMock.mock.calls[1];
-    expect(url).toBe("/api/v1/rulesets/rid");
+    expect(url).toBe("/api/xenon/v1/rulesets/rid");
     expect(init.method).toBe("PUT");
     expect(init.headers["If-Match"]).toBe("4");
     const { envelope } = JSON.parse(init.body);
@@ -98,7 +98,7 @@ describe("saving", () => {
     fetchMock.mockResolvedValueOnce(json({ deviceIds: ["a", "b"] }));
     await expect(client.setRulesetDevices("rid", ["a", "b"])).resolves.toEqual(["a", "b"]);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/v1/rulesets/rid/devices");
+    expect(url).toBe("/api/xenon/v1/rulesets/rid/devices");
     expect(init.method).toBe("PUT");
     expect(init.headers["X-CSRF-Token"]).toBe("tok");
     expect(JSON.parse(init.body)).toEqual({ deviceIds: ["a", "b"] });

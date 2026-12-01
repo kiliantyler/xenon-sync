@@ -98,7 +98,7 @@ async function plaintextOf(accountKey: string, stored: StoredRuleset): Promise<R
   try {
     return await decryptRuleset(accountKey, stored.id, stored.revision, stored.envelope);
   } catch (e) {
-    console.error("HelixSync: a stored ruleset could not be decrypted", stored.id, e);
+    console.error("Xenon Sync: a stored ruleset could not be decrypted", stored.id, e);
     return null;
   }
 }

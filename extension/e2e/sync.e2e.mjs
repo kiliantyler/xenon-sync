@@ -1,17 +1,17 @@
 // End-to-end test of the built extension (dist/) in real browsers, against a
-// local HelixSync stack. Two throwaway browser profiles act as two devices:
+// local Xenon Sync stack. Two throwaway browser profiles act as two devices:
 // one registers on the dashboard, both connect through the popup, and the
 // test checks that bookmarks, history, open tabs and tab groups sync between
 // them, that Disconnect revokes the device, and that login with device works.
 // See CONTRIBUTING.md.
 //
-//   HELIXSYNC_E2E_BROWSER    Chromium-based browser to run (required). Branded
+//   XENON_SYNC_E2E_BROWSER    Chromium-based browser to run (required). Branded
 //                            Google Chrome ignores --load-extension; use
 //                            Chromium, Helium, Brave, ...
-//   HELIXSYNC_E2E_BROWSER_B  browser for the second device (default: the same).
+//   XENON_SYNC_E2E_BROWSER_B  browser for the second device (default: the same).
 //                            Firefox works here (it runs dist-firefox/ over
 //                            WebDriver BiDi) and adds Firefox-only checks.
-//   HELIXSYNC_E2E_URL        the stack's dashboard origin
+//   XENON_SYNC_E2E_URL        the stack's dashboard origin
 //                            (default http://localhost:5173)
 import { chromium } from "playwright-core";
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -20,25 +20,25 @@ import { basename, join, resolve } from "path";
 import { randomBytes } from "crypto";
 import { launchFirefox, prepareFirefoxExtension } from "./firefox-device.mjs";
 
-const BASE = (process.env.HELIXSYNC_E2E_URL ?? "http://localhost:5173").replace(/\/$/, "");
-const BROWSER_A = process.env.HELIXSYNC_E2E_BROWSER;
-const BROWSER_B = process.env.HELIXSYNC_E2E_BROWSER_B ?? BROWSER_A;
+const BASE = (process.env.XENON_SYNC_E2E_URL ?? "http://localhost:5173").replace(/\/$/, "");
+const BROWSER_A = process.env.XENON_SYNC_E2E_BROWSER;
+const BROWSER_B = process.env.XENON_SYNC_E2E_BROWSER_B ?? BROWSER_A;
 const DIST = resolve(import.meta.dirname, "../dist");
 const DIST_FIREFOX = resolve(import.meta.dirname, "../dist-firefox");
 const isFirefox = (exe) => /firefox/i.test(basename(exe ?? ""));
 
 if (!BROWSER_A) {
-  console.error("Set HELIXSYNC_E2E_BROWSER to a Chromium-based browser, e.g. /usr/bin/chromium.");
+  console.error("Set XENON_SYNC_E2E_BROWSER to a Chromium-based browser, e.g. /usr/bin/chromium.");
   process.exit(2);
 }
 // It registers accounts, so it only ever talks to a local stack.
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(BASE).hostname)) {
-  console.error(`HELIXSYNC_E2E_URL must be a local address, got ${BASE}.`);
+  console.error(`XENON_SYNC_E2E_URL must be a local address, got ${BASE}.`);
   process.exit(2);
 }
 // A's checks stop Chromium's service worker and use its virtual authenticator.
 if (isFirefox(BROWSER_A)) {
-  console.error("HELIXSYNC_E2E_BROWSER must be Chromium-based; put Firefox in HELIXSYNC_E2E_BROWSER_B.");
+  console.error("XENON_SYNC_E2E_BROWSER must be Chromium-based; put Firefox in XENON_SYNC_E2E_BROWSER_B.");
   process.exit(2);
 }
 if (!existsSync(join(DIST, "manifest.json"))) {
@@ -50,7 +50,7 @@ if (isFirefox(BROWSER_B) && !existsSync(join(DIST_FIREFOX, "manifest.json"))) {
   process.exit(2);
 }
 
-const WORK = mkdtempSync(join(tmpdir(), "helixsync-e2e-"));
+const WORK = mkdtempSync(join(tmpdir(), "xenonsync-e2e-"));
 const LOG = join(WORK, "console.log");
 writeFileSync(LOG, "");
 
@@ -74,17 +74,17 @@ const stopFirefoxLog = isFirefox(BROWSER_B) ? await prepareFirefoxExtension(DIST
 const EMAIL = `e2e-${Date.now()}@example.test`;
 const PASSWORD = randomBytes(18).toString("base64url");
 const RUN = Date.now().toString(36);
-const BOOKMARK_URL = `https://example.com/helixsync-e2e-${RUN}`;
-const HISTORY_URL = `${BASE}/helixsync-e2e-history-${RUN}`;
-const ASLEEP_BOOKMARK_URL = `https://example.com/helixsync-e2e-asleep-${RUN}`;
-const ASLEEP_HISTORY_URL = `${BASE}/helixsync-e2e-asleep-history-${RUN}`;
-const TAB_URL = `${BASE}/helixsync-e2e-tab-${RUN}`;
-const CLOSED_TAB_URL = `${BASE}/helixsync-e2e-closed-tab-${RUN}`;
-const GROUPED_TAB_URL = `${BASE}/helixsync-e2e-grouped-tab-${RUN}`;
-const SEND_URL = `${BASE}/helixsync-e2e-send-${RUN}`;
-const SEND_URL_B = `${BASE}/helixsync-e2e-send-b-${RUN}`;
-const HISTORY_URL_B = `${BASE}/helixsync-e2e-history-b-${RUN}`;
-const TAB_URL_B = `${BASE}/helixsync-e2e-tab-b-${RUN}`;
+const BOOKMARK_URL = `https://example.com/xenonsync-e2e-${RUN}`;
+const HISTORY_URL = `${BASE}/xenonsync-e2e-history-${RUN}`;
+const ASLEEP_BOOKMARK_URL = `https://example.com/xenonsync-e2e-asleep-${RUN}`;
+const ASLEEP_HISTORY_URL = `${BASE}/xenonsync-e2e-asleep-history-${RUN}`;
+const TAB_URL = `${BASE}/xenonsync-e2e-tab-${RUN}`;
+const CLOSED_TAB_URL = `${BASE}/xenonsync-e2e-closed-tab-${RUN}`;
+const GROUPED_TAB_URL = `${BASE}/xenonsync-e2e-grouped-tab-${RUN}`;
+const SEND_URL = `${BASE}/xenonsync-e2e-send-${RUN}`;
+const SEND_URL_B = `${BASE}/xenonsync-e2e-send-b-${RUN}`;
+const HISTORY_URL_B = `${BASE}/xenonsync-e2e-history-b-${RUN}`;
+const TAB_URL_B = `${BASE}/xenonsync-e2e-tab-b-${RUN}`;
 
 const results = [];
 function check(name, ok, detail = "") {
@@ -198,7 +198,7 @@ async function connect(dev, deviceName) {
 
 const syncNow = (popup) => popup.evaluate(() => chrome.runtime.sendMessage({ type: "SYNC_NOW" }));
 const findBookmark = (dev) => dev.sw.evaluate((url) => chrome.bookmarks.search({ url }), BOOKMARK_URL);
-const listDevices = (page) => page.evaluate(() => fetch("/api/v1/devices").then((r) => r.json()));
+const listDevices = (page) => page.evaluate(() => fetch("/api/xenon/v1/devices").then((r) => r.json()));
 
 /** Saves the popup's settings form with `changes` applied, returning the
  * form as it was before. Permission requests made while saving are recorded
@@ -322,7 +322,7 @@ try {
   check("dashboard: register shows the recovery code", codeShown);
   RECOVERY_CODE = (await codeBox.innerText()).trim();
   await dash.locator('input[placeholder^="XXXX-"]').fill(RECOVERY_CODE);
-  await dash.getByRole("button", { name: "Continue to HelixSync" }).click();
+  await dash.getByRole("button", { name: "Continue to Xenon Sync" }).click();
   await dash.waitForURL(`${BASE}/`, { timeout: 30_000 }).catch(() => {});
   check("dashboard: signed in after registering", dash.url() === `${BASE}/`, dash.url());
 
@@ -384,10 +384,10 @@ try {
         (id) => new Promise((resolve) => chrome.contextMenus.create({ id, title: "probe", contexts: ["page"] }, () => resolve(chrome.runtime.lastError?.message ?? "created"))),
         id,
       );
-    check("send tab: the context menu has an entry for the other device", /duplicate/i.test(await probe(`helixsync-send-tab:${bId}`)));
-    check("send tab: the context menu has its parent entry", /duplicate/i.test(await probe("helixsync-send-tab")));
-    check("send tab: the context menu has no entry for this device", (await probe(`helixsync-send-tab:${aId}`)) === "created");
-    await a.sw.evaluate((id) => chrome.contextMenus.remove(id), `helixsync-send-tab:${aId}`).catch(() => {});
+    check("send tab: the context menu has an entry for the other device", /duplicate/i.test(await probe(`xenonsync-send-tab:${bId}`)));
+    check("send tab: the context menu has its parent entry", /duplicate/i.test(await probe("xenonsync-send-tab")));
+    check("send tab: the context menu has no entry for this device", (await probe(`xenonsync-send-tab:${aId}`)) === "created");
+    await a.sw.evaluate((id) => chrome.contextMenus.remove(id), `xenonsync-send-tab:${aId}`).catch(() => {});
     await picker.close();
 
     // The optional notifications toggle in the settings is offered.
@@ -435,14 +435,14 @@ try {
   }
 
   // A bookmark created in A reaches B.
-  await a.sw.evaluate((url) => chrome.bookmarks.create({ parentId: "1", title: "HelixSync E2E", url }), BOOKMARK_URL);
+  await a.sw.evaluate((url) => chrome.bookmarks.create({ parentId: "1", title: "Xenon Sync E2E", url }), BOOKMARK_URL);
   check("sync: bookmark created in A appears in B", (await syncUntil([ca.popup, cb.popup], async () => (await findBookmark(b)).length === 1, 90_000)) === true);
   const created = (await findBookmark(b))[0];
-  check("sync: bookmark keeps its title and folder", created?.title === "HelixSync E2E" && created?.parentId === b.bar, created ? `${created.title}, parent ${created.parentId}` : "missing");
+  check("sync: bookmark keeps its title and folder", created?.title === "Xenon Sync E2E" && created?.parentId === b.bar, created ? `${created.title}, parent ${created.parentId}` : "missing");
 
   // A rename in B, right after the bookmark arrived there, reaches A.
-  if (created) await b.sw.evaluate((id) => chrome.bookmarks.update(id, { title: "HelixSync E2E renamed" }), created.id);
-  check("sync: rename in B appears in A", (await syncUntil([cb.popup, ca.popup], async () => (await findBookmark(a))[0]?.title === "HelixSync E2E renamed", 90_000)) === true);
+  if (created) await b.sw.evaluate((id) => chrome.bookmarks.update(id, { title: "Xenon Sync E2E renamed" }), created.id);
+  check("sync: rename in B appears in A", (await syncUntil([cb.popup, ca.popup], async () => (await findBookmark(a))[0]?.title === "Xenon Sync E2E renamed", 90_000)) === true);
 
   // A history visit in A is added to B's browser history.
   await (await openPage(a, HISTORY_URL, "page")).close();
@@ -486,8 +486,8 @@ try {
     );
 
     // Bookmarks Menu: Chromium shows it as "Bookmarks menu" in Other bookmarks.
-    const MENU_URL_B = `https://example.com/helixsync-e2e-menu-b-${RUN}`;
-    const MENU_URL_A = `https://example.com/helixsync-e2e-menu-a-${RUN}`;
+    const MENU_URL_B = `https://example.com/xenonsync-e2e-menu-b-${RUN}`;
+    const MENU_URL_A = `https://example.com/xenonsync-e2e-menu-a-${RUN}`;
     const parentOf = async (dev, url) =>
       dev.sw.evaluate(async (url) => {
         const [n] = await chrome.bookmarks.search({ url });
@@ -516,7 +516,7 @@ try {
 
   // A bookmark moved to another folder in A moves in B.
   {
-    const MOVE_URL = `https://example.com/helixsync-e2e-move-${RUN}`;
+    const MOVE_URL = `https://example.com/xenonsync-e2e-move-${RUN}`;
     const ids = await a.sw.evaluate(async (args) => {
       const from = await chrome.bookmarks.create({ parentId: args.bar, title: `Move from ${args.run}` });
       const to = await chrome.bookmarks.create({ parentId: args.bar, title: `Move to ${args.run}` });
@@ -541,7 +541,7 @@ try {
   // Live updates: nothing presses Sync; A's change reaches B over the
   // server's WebSocket notification.
   {
-    const LIVE_URL = `https://example.com/helixsync-e2e-live-${RUN}`;
+    const LIVE_URL = `https://example.com/xenonsync-e2e-live-${RUN}`;
     await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "Live", url: args.url }), { bar: a.bar, url: LIVE_URL });
     check("sync: a change in A reaches B without pressing Sync (live update)", (await waitFor(async () => (await countByUrl(b, LIVE_URL)) === 1, { timeout: 60_000 })) === true);
   }
@@ -552,7 +552,7 @@ try {
     cb.popup = await restartExtension(b);
     const statusB = (await cb.popup.textContent(".status-card").catch(() => ""))?.replace(/\s+/g, " ").trim();
     check("restart: B's extension comes back connected", /^Synced|^Syncing/.test(statusB ?? ""), statusB);
-    const AFTER_RESTART_URL = `https://example.com/helixsync-e2e-after-restart-${RUN}`;
+    const AFTER_RESTART_URL = `https://example.com/xenonsync-e2e-after-restart-${RUN}`;
     await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "After restart", url: args.url }), { bar: a.bar, url: AFTER_RESTART_URL });
     check(
       "restart: B keeps syncing after the restart",
@@ -563,7 +563,7 @@ try {
   // Restore points: A deletes a folder with children, B syncs it away, and A
   // restores it from a point; B gets the folder and its children back.
   const RESTORE_FOLDER = `Restore folder ${RUN}`;
-  const restoreKids = [`${BASE}/helixsync-e2e-kid-1-${RUN}`, `${BASE}/helixsync-e2e-kid-2-${RUN}`];
+  const restoreKids = [`${BASE}/xenonsync-e2e-kid-1-${RUN}`, `${BASE}/xenonsync-e2e-kid-2-${RUN}`];
   const folderIn = (dev) => dev.sw.evaluate((title) => chrome.bookmarks.search({ title }).then((r) => r.filter((n) => !n.url)), RESTORE_FOLDER);
   const kidsIn = (dev) =>
     dev.sw.evaluate(async (title) => {
@@ -575,7 +575,7 @@ try {
     dev.sw.evaluate(
       (id) =>
         new Promise((resolve, reject) => {
-          const open = indexedDB.open("helixsync");
+          const open = indexedDB.open("xenonsync");
           open.onerror = () => reject(open.error);
           open.onsuccess = () => {
             const get = open.result.transaction("object_mappings").objectStore("object_mappings").get(`bookmark:${id}`);
@@ -652,8 +652,8 @@ try {
   // point holds, and nothing outside it changes.
   {
     const exactPoint = await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "CREATE_RESTORE_POINT" }));
-    const EXTRA_URL = `${BASE}/helixsync-e2e-kid-extra-${RUN}`;
-    const OUTSIDE_URL = `https://example.com/helixsync-e2e-outside-${RUN}`;
+    const EXTRA_URL = `${BASE}/xenonsync-e2e-kid-extra-${RUN}`;
+    const OUTSIDE_URL = `https://example.com/xenonsync-e2e-outside-${RUN}`;
     await a.sw.evaluate(
       async (args) => {
         const [folder] = (await chrome.bookmarks.search({ title: args.title })).filter((n) => !n.url);
@@ -921,7 +921,7 @@ try {
 
   // "Restore all" opens every offered tab.
   {
-    const ALL_URLS = [`${BASE}/helixsync-e2e-all-1-${RUN}`, `${BASE}/helixsync-e2e-all-2-${RUN}`];
+    const ALL_URLS = [`${BASE}/xenonsync-e2e-all-1-${RUN}`, `${BASE}/xenonsync-e2e-all-2-${RUN}`];
     const pages = [];
     for (const url of ALL_URLS) pages.push(await openPage(a, url, "page"));
     await syncUntil([ca.popup, cb.popup], async () => {
@@ -971,7 +971,7 @@ try {
 
   // A tab opened in a new window in A opens in B.
   {
-    const WINDOW_URL = `${BASE}/helixsync-e2e-window-${RUN}`;
+    const WINDOW_URL = `${BASE}/xenonsync-e2e-window-${RUN}`;
     await a.sw.evaluate((url) => chrome.windows.create({ url, focused: false }), WINDOW_URL);
     check(
       "tabs (automatic): a tab in a new window in A opens once in B",
@@ -1075,7 +1075,7 @@ try {
 
   /** True once a bookmark A makes reaches B: sync still works. */
   const stillSyncs = async (tag) => {
-    const url = `https://example.com/helixsync-e2e-still-${tag}-${RUN}`;
+    const url = `https://example.com/xenonsync-e2e-still-${tag}-${RUN}`;
     await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: args.tag, url: args.url }), { bar: a.bar, tag, url });
     return (await syncUntil([ca.popup, cb.popup], async () => (await countByUrl(b, url)) === 1, 90_000)) === true;
   };
@@ -1239,7 +1239,7 @@ try {
   check("login with device: A shows the request with the same phrase", !!phrase && phrase === shown, `${phrase} / ${shown}`);
   if (request) await request.getByRole("button", { name: "Approve" }).click();
   await login.waitForURL(`${BASE}/`, { timeout: 30_000 }).catch(() => {});
-  const me = await login.evaluate(() => fetch("/api/v1/auth/me").then((r) => r.status));
+  const me = await login.evaluate(() => fetch("/api/xenon/v1/auth/me").then((r) => r.status));
   check("login with device: B's dashboard is signed in", login.url() === `${BASE}/` && me === 200, `/me ${me}`);
 
   // Dashboard: revoke B's web session from A's Security page.
@@ -1255,7 +1255,7 @@ try {
       await sec.waitForTimeout(500);
     }
     const meAfter = await waitFor(async () => {
-      const status = await login.evaluate(() => fetch("/api/v1/auth/me").then((r) => r.status));
+      const status = await login.evaluate(() => fetch("/api/xenon/v1/auth/me").then((r) => r.status));
       return status === 401 ? status : null;
     }, { timeout: 30_000 });
     check("dashboard: revoking another web session signs it out", revoked && meAfter === 401, `/me ${meAfter}`);
@@ -1291,7 +1291,7 @@ try {
     await sec.waitForURL(`${BASE}/login`, { timeout: 30_000 }).catch(() => {});
     check("dashboard: delete the account", new URL(sec.url()).pathname === "/login", sec.url());
     const signIn = await sec.evaluate(
-      (args) => fetch("/api/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }).then((r) => r.status),
+      (args) => fetch("/api/xenon/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }).then((r) => r.status),
       { email: EMAIL, password: CURRENT_PASSWORD },
     );
     check("dashboard: the deleted account can't sign in", signIn >= 400, `login ${signIn}`);

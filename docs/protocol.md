@@ -1,6 +1,8 @@
-# HelixSync Synchronization Protocol
+# Xenon Sync Synchronization Protocol
 
 Version: `protocolVersion: 1`, `minimumSupportedProtocolVersion: 1`, `apiVersion: v1`
+
+The Xenon Sync HTTP and WebSocket endpoints are rooted at `/api/xenon/v1`. Accounts, recovery keys and encrypted sync records belong to a Xenon Sync installation.
 
 This document is the single source of truth for synchronization behavior. The
 server and every client (extension, and any future client) MUST implement the
@@ -22,7 +24,7 @@ lifetime. They:
 - are never used as `objectId`
 - may change across browser restarts (tabs/windows) or profile operations
 
-Every synchronized object is assigned a HelixSync `objectId`: a UUIDv7
+Every synchronized object is assigned a Xenon Sync `objectId`: a UUIDv7
 (time-ordered UUID) generated locally by the device that first creates the
 object. UUIDv7 is used (not v4) so that IDs are naturally sortable for
 debugging and storage locality, but no code may rely on UUID ordering for
@@ -61,11 +63,11 @@ extensionStorageEntry
 
 ## 2. Operation Log Model
 
-HelixSync synchronizes via an append-only operation log, never by uploading
+Xenon Sync synchronizes via an append-only operation log, never by uploading
 or replacing a browser profile.
 
 ```text
-browser event -> HelixSync operation -> local queue -> server operation log -> other devices -> apply operation
+browser event -> Xenon Sync operation -> local queue -> server operation log -> other devices -> apply operation
 ```
 
 Operations are immutable once accepted by the server (§5). Corrections are
@@ -98,7 +100,7 @@ three distinct operations, never edits to history).
 | `deviceSequence`      | u64           | Per-device monotonic, never reused (§4.1).                          |
 | `lamportTimestamp`    | u64           | Device logical clock at creation time (§4.2).                       |
 | `objectType`          | enum string   | See §1.3.                                                            |
-| `objectId`            | UUID          | Stable HelixSync object identity (§1.1).                             |
+| `objectId`            | UUID          | Stable Xenon Sync object identity (§1.1).                             |
 | `operationType`       | enum string   | Per-object-type, see §8.                                             |
 | `encryptionVersion`   | u32           | `0` = plaintext (testing only), `>=1` = encrypted envelope. See `docs/encryption.md`. |
 | `payload`             | object        | Opaque to the server when `encryptionVersion >= 1`. For an encrypted op this is a `docs/encryption.md` §6 envelope, currently `"v": 2` (AAD-bound to `objectType`, `objectId`, `operationType`). |
@@ -253,14 +255,14 @@ state rather than being silently dropped (never silently discard).
 ```text
 1. Account already exists (created via the web dashboard's
    email+password registration).
-2. Extension calls POST /api/v1/auth/prelogin { email } to fetch this
+2. Extension calls POST /api/xenon/v1/auth/prelogin { email } to fetch this
    account's { kdfSalt, kdfParams } — needed to derive authKey locally
    (docs/encryption.md §2). The account password itself is never sent to
    the server.
 3. Extension derives authKey = HKDF(Argon2id(password, kdfSalt, kdfParams),
-   "helixsync-auth-v1") and KEK = HKDF(..., "helixsync-kek-v1") locally.
+   "xenonsync-auth-v1") and KEK = HKDF(..., "xenonsync-kek-v1") locally.
 4. Extension performs device registration with authKey in place of the
-   password: POST /api/v1/devices/register
+   password: POST /api/xenon/v1/devices/register
    { email, authKey, name, browser?, browserVersion?, platform?,
      extensionVersion? }
 5. Server verifies authKey (hashed with Argon2id, like a password would be),
@@ -285,7 +287,7 @@ All subsequent sync/API/WebSocket calls from the extension use
 ### 7.1 Device self-revocation
 
 ```http
-POST /api/v1/devices/self/revoke
+POST /api/xenon/v1/devices/self/revoke
 Authorization: Bearer <deviceAccessToken>
 ```
 
@@ -298,28 +300,28 @@ device's WebSocket and records a `device_self_revoked` audit event. From then
 on the device's access token and refresh token are rejected (`401`), so a
 repeated call is `401` as well. Authenticating with a web session instead of
 the device's bearer token is `401`: a session revokes a device by id with
-`POST /api/v1/devices/{id}/revoke`. (The static path `/devices/self/revoke`
+`POST /api/xenon/v1/devices/{id}/revoke`. (The static path `/devices/self/revoke`
 takes precedence over `/devices/{id}/revoke`, so `self` is never parsed as an
 id.)
 
 ### 7.2 Registration switch
 
-When the operator sets `ALLOW_REGISTRATION=false`, `POST /api/v1/auth/register`
+When the operator sets `ALLOW_REGISTRATION=false`, `POST /api/xenon/v1/auth/register`
 answers `403` after rate limiting and before any validation or hashing:
 
 ```json
 { "error": "registration_disabled", "message": "registration is disabled on this server" }
 ```
 
-`GET /api/v1/version` reports the setting (§13). Login, device registration
+`GET /api/xenon/v1/version` reports the setting (§13). Login, device registration
 and everything else are unaffected.
 
 ### 7.3 Account deletion
 
 ```http
-DELETE /api/v1/auth/account
-Cookie: helixsync_session=...; helixsync_csrf=...
-X-CSRF-Token: <helixsync_csrf value>
+DELETE /api/xenon/v1/auth/account
+Cookie: xenonsync_session=...; xenonsync_csrf=...
+X-CSRF-Token: <xenonsync_csrf value>
 Content-Type: application/json
 
 { "authKey": "<current authKey, base64url>" }
@@ -344,7 +346,7 @@ device tokens stop working immediately; WebSocket connections are closed. The
 `account_deleted` audit event is kept with its user reference nulled.
 
 The operator can delete an account without its password from the server's
-command line (`helixsync-server delete-account <email>`, docs/encryption.md
+command line (`xenon-sync-server delete-account <email>`, docs/encryption.md
 §9.3), for an owner who lost both the password and the recovery code.
 
 ### 7.4 Login with device
@@ -353,7 +355,7 @@ A dashboard or a new extension signs in without the password, approved by an
 extension that is already connected to the account (docs/encryption.md §9.2).
 
 ```http
-POST /api/v1/auth/requests
+POST /api/xenon/v1/auth/requests
 Content-Type: application/json
 
 { "email": "...", "kind": "web" | "device" | "reset", "publicKey": "<raw P-256 point, base64url>",
@@ -368,7 +370,7 @@ required for `device` and follows the device-name rules. `400` on either,
 pushes `{"type":"auth_request"}` to the account's WebSockets (§12).
 
 ```http
-GET /api/v1/devices/auth-requests
+GET /api/xenon/v1/devices/auth-requests
 Authorization: Bearer <deviceAccessToken>
 ```
 
@@ -378,7 +380,7 @@ The account's unanswered, unexpired requests:
 `reset` (§7.4.1). A `reset` request this device already approved is left out.
 
 ```http
-POST /api/v1/devices/auth-requests/{id}/respond
+POST /api/xenon/v1/devices/auth-requests/{id}/respond
 Authorization: Bearer <deviceAccessToken>
 Content-Type: application/json
 
@@ -391,7 +393,7 @@ answered, expired, or belongs to another account. Every answer also pushes
 `{"type":"auth_request"}`, so the account's other extensions drop it.
 
 ```http
-POST /api/v1/auth/requests/{id}/poll
+POST /api/xenon/v1/auth/requests/{id}/poll
 Content-Type: application/json
 
 { "secret": "...", "browser": "...", "extensionVersion": "..." }
@@ -429,7 +431,7 @@ Polling a `reset` request returns, once approved, `{ status: "approved",
 encryptedAccountKey, approverPublicKey }` **without consuming it**.
 
 ```http
-POST /api/v1/auth/requests/{id}/reset
+POST /api/xenon/v1/auth/requests/{id}/reset
 { "secret": "...", "newAuthKey": "...", "newKdfSalt": "...", "newKdfParams": {...},
   "newWrappedAk": "...", "newRecoveryAuthKey": "...", "newRecoveryWrappedAk": "..." }
 ```
@@ -447,14 +449,14 @@ Resetting a forgotten password with the recovery code (docs/encryption.md
 and per email.
 
 ```http
-POST /api/v1/auth/recover/prepare
+POST /api/xenon/v1/auth/recover/prepare
 { "email": "...", "recoveryAuthKey": "<base64url, 32 bytes>" }
 ```
 
 `200 { recoveryWrappedAk }`; `401` for an unknown email or a wrong code alike.
 
 ```http
-POST /api/v1/auth/recover/complete
+POST /api/xenon/v1/auth/recover/complete
 { "email": "...", "recoveryAuthKey": "...", "newAuthKey": "...", "newKdfSalt": "...",
   "newKdfParams": {...}, "newWrappedAk": "...", "newRecoveryAuthKey": "...",
   "newRecoveryWrappedAk": "..." }
@@ -465,7 +467,7 @@ revoking every web session; `401` for a wrong or already-used code. Device
 credentials are unaffected.
 
 ```http
-PATCH /api/v1/auth/recovery-code
+PATCH /api/xenon/v1/auth/recovery-code
 Cookie + X-CSRF-Token, as in §7.3
 { "currentAuthKey": "...", "recoveryAuthKey": "...", "recoveryWrappedAk": "..." }
 ```
@@ -474,7 +476,7 @@ Replaces the recovery code from a signed-in dashboard; `401` for a wrong
 `currentAuthKey`, `429` past 5 per minute per account.
 
 ```http
-POST /api/v1/auth/recovery-code/confirm
+POST /api/xenon/v1/auth/recovery-code/confirm
 Cookie + X-CSRF-Token, as in §7.3
 { "recoveryAuthKey": "<base64url, 32 bytes>" }
 ```
@@ -795,7 +797,7 @@ never block compaction indefinitely.
 ### 10.1 Download (cursor-based)
 
 ```http
-GET /api/v1/sync/changes?cursor=1841&limit=500
+GET /api/xenon/v1/sync/changes?cursor=1841&limit=500
 Authorization: Bearer <deviceAccessToken>
 ```
 
@@ -812,7 +814,7 @@ Authorization: Bearer <deviceAccessToken>
 - `nextCursor` is the highest `server_cursor` included in this response (or
   the input `cursor` unchanged if the response is empty).
 - If `cursor` is older than the retained history's floor, the server
-  responds `409 Conflict` with `{ "error": "cursor_too_old", "snapshotUrl": "/api/v1/sync/snapshot" }`
+  responds `409 Conflict` with `{ "error": "cursor_too_old", "snapshotUrl": "/api/xenon/v1/sync/snapshot" }`
   instead of `200`, signaling the client must fall back to snapshot resync
   (§11).
 - If `cursor` is higher than the account's real allocator ceiling (the
@@ -820,13 +822,13 @@ Authorization: Bearer <deviceAccessToken>
   the account's history is restored from an older backup while a device
   still holds a newer pre-restore cursor), the server responds `409
   Conflict` with `{ "error": "cursor_invalid", "snapshotUrl":
-  "/api/v1/sync/snapshot" }` instead of silently returning an empty page,
+  "/api/xenon/v1/sync/snapshot" }` instead of silently returning an empty page,
   signaling the client must fall back to snapshot resync (§11).
 
 ### 10.2 Upload
 
 ```http
-POST /api/v1/sync/operations
+POST /api/xenon/v1/sync/operations
 Authorization: Bearer <deviceAccessToken>
 Content-Type: application/json
 
@@ -900,7 +902,7 @@ Only after all checks pass is the operation durably inserted with a fresh
 ### 10.3 Snapshot
 
 ```http
-GET /api/v1/sync/snapshot
+GET /api/xenon/v1/sync/snapshot
 Authorization: Bearer <deviceAccessToken>
 ```
 
@@ -977,14 +979,14 @@ On receipt, the client calls the normal download API (§10.1).
 
 The account's login-with-device requests changed: one was created, or a
 device answered one (§7.4). Extensions re-fetch
-`GET /api/v1/devices/auth-requests`, and also check on every periodic sync.
+`GET /api/xenon/v1/devices/auth-requests`, and also check on every periodic sync.
 
 ```json
 { "type": "ruleset_changed" }
 ```
 
 A ruleset this device is in changed, was deleted, or the device was added to or
-removed from one (§17). Extensions re-fetch `GET /api/v1/rulesets/self`, and
+removed from one (§17). Extensions re-fetch `GET /api/xenon/v1/rulesets/self`, and
 also check on every periodic sync. Sent only to the affected devices. If the
 WebSocket is unavailable or disconnects, the client falls back to periodic
 polling of §10.1 — synchronization correctness never depends on WebSocket
@@ -1003,7 +1005,7 @@ The send leg is HTTP, not the WebSocket (the server closes a socket on any
 client frame after authentication):
 
 ```text
-POST /api/v1/devices/{targetDeviceId}/send-tab
+POST /api/xenon/v1/devices/{targetDeviceId}/send-tab
 Authorization: Bearer <device access token>
 X-Protocol-Version: 1
 ```
@@ -1042,7 +1044,7 @@ encrypted under the account's SDEK with its own AAD
 3. open it only if the URL is `http:` or `https:`;
 4. open at most 10 tabs per minute, whatever the senders do.
 
-`GET /api/v1/devices` adds `"online": true | false` to each device: whether it
+`GET /api/xenon/v1/devices` adds `"online": true | false` to each device: whether it
 has an open socket. A server without send tab omits it, and advertises
 `"sendTab": true` in `/version` (§13); clients hide the feature without it.
 
@@ -1059,7 +1061,7 @@ minimumSupportedProtocolVersion: 1
 extensionVersion: "<semver>"
 ```
 
-`GET /api/v1/version` (unauthenticated) returns:
+`GET /api/xenon/v1/version` (unauthenticated) returns:
 
 ```json
 {
@@ -1080,7 +1082,7 @@ treat a missing value as `true`. `restorePoints` is `true` on a server that
 has the bookmark restore points of §16; clients must treat a missing value as
 `false` and hide the feature. `sendTab` is `true` on a server with the
 send-tab push of §12.5; clients treat a missing value as `false` and hide it.
-`backups` is `true` on a server with the read-only `GET /api/v1/backups` that
+`backups` is `true` on a server with the read-only `GET /api/xenon/v1/backups` that
 the dashboard's Backups page reads (docs/deployment.md, "Backups"); the
 dashboard treats a missing value as `false`. It is not part of the sync
 protocol. `rulesets` is `true` on a server with the selective-sync rulesets of
@@ -1211,7 +1213,7 @@ point's blob out as another.
 
 ### 16.2 HTTP API
 
-All under `/api/v1/restore-points`. Writes need `X-Protocol-Version` (§13).
+All under `/api/xenon/v1/restore-points`. Writes need `X-Protocol-Version` (§13).
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
@@ -1361,7 +1363,7 @@ spare. A client ignores rules of a `kind` it doesn't know.
 
 ### 17.2 HTTP API
 
-Under `/api/v1/rulesets`. Dashboard routes need a web session; those that
+Under `/api/xenon/v1/rulesets`. Dashboard routes need a web session; those that
 change something also need the CSRF token (`docs/security.md` §2). A device
 token is not accepted on them, and a session is not accepted on `/self`.
 

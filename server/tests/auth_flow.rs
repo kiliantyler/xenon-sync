@@ -4,19 +4,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::auth::extractors::{
-    write_device_revocation_cache_entry, write_web_session_cache_entry, SESSION_COOKIE_NAME,
-};
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::{
-    RateLimitPartition, RateLimiter, LOGIN_EMAIL_LIMIT, TOKEN_REFRESH_IP_LIMIT, TOKEN_REFRESH_LIMIT,
-};
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::auth::extractors::{
+    write_device_revocation_cache_entry, write_web_session_cache_entry, SESSION_COOKIE_NAME,
+};
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::{
+    RateLimitPartition, RateLimiter, LOGIN_EMAIL_LIMIT, TOKEN_REFRESH_IP_LIMIT, TOKEN_REFRESH_LIMIT,
+};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -65,10 +65,10 @@ fn server_for_config(pool: PgPool, config: Config) -> TestServer {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let test_server_config = TestServerConfig {
@@ -77,7 +77,7 @@ fn server_for_config(pool: PgPool, config: Config) -> TestServer {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     TestServer::new_with_config(make_service, test_server_config)
 }
 
@@ -140,7 +140,7 @@ async fn logout_returns_no_content_and_actually_ends_the_session(pool: PgPool) {
     let server = server_for(pool);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "gina@example.com",
             "correct horse battery staple",
@@ -150,11 +150,11 @@ async fn logout_returns_no_content_and_actually_ends_the_session(pool: PgPool) {
     let register_body: serde_json::Value = register_res.json();
     let csrf = register_body["csrfToken"].as_str().unwrap().to_string();
 
-    let me_before = server.get("/api/v1/auth/me").await;
+    let me_before = server.get("/api/xenon/v1/auth/me").await;
     me_before.assert_status_ok();
 
     let logout_res = server
-        .post("/api/v1/auth/logout")
+        .post("/api/xenon/v1/auth/logout")
         .add_header("x-csrf-token", &csrf)
         .await;
     logout_res.assert_status(axum::http::StatusCode::NO_CONTENT);
@@ -163,7 +163,7 @@ async fn logout_returns_no_content_and_actually_ends_the_session(pool: PgPool) {
         "204 response must not carry a body"
     );
 
-    let me_after = server.get("/api/v1/auth/me").await;
+    let me_after = server.get("/api/xenon/v1/auth/me").await;
     me_after.assert_status_unauthorized();
 }
 
@@ -175,7 +175,7 @@ async fn logout_does_not_return_no_content_when_revoke_fails(pool: PgPool) {
     let healthy = server_for(pool);
 
     let register_res = healthy
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "flaky-logout@example.com",
             "correct horse battery staple",
@@ -192,7 +192,7 @@ async fn logout_does_not_return_no_content_when_revoke_fails(pool: PgPool) {
     let broken = server_for(broken_pool);
 
     let logout_res = broken
-        .post("/api/v1/auth/logout")
+        .post("/api/xenon/v1/auth/logout")
         .add_cookie(session_cookie)
         .await;
     assert_ne!(
@@ -203,7 +203,7 @@ async fn logout_does_not_return_no_content_when_revoke_fails(pool: PgPool) {
     assert!(logout_res.status_code().is_server_error());
 
     // The revoke never happened, so the session still works.
-    let me_after = healthy.get("/api/v1/auth/me").await;
+    let me_after = healthy.get("/api/xenon/v1/auth/me").await;
     me_after.assert_status_ok();
 }
 
@@ -218,17 +218,17 @@ async fn per_account_login_limit_trips_even_when_attacker_rotates_ips(pool: PgPo
     let target_email = "victim@example.com";
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(target_email, "correct horse battery staple"))
         .await;
     register_res.assert_status_ok();
     // Log out, then send every attempt from a different IP.
-    server.post("/api/v1/auth/logout").await;
+    server.post("/api/xenon/v1/auth/logout").await;
 
     let mut hit_rate_limit = false;
     for i in 0..(LOGIN_EMAIL_LIMIT.limit as usize + 5) {
         let res = server
-            .post("/api/v1/auth/login")
+            .post("/api/xenon/v1/auth/login")
             // New IP every time; must not bypass the per-account limit.
             .add_header("x-forwarded-for", format!("203.0.113.{i}"))
             .json(&login_json(target_email, "definitely the wrong password"))
@@ -255,7 +255,7 @@ async fn change_password_requires_correct_current_password(pool: PgPool) {
     let server = server_for(pool);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "harry@example.com",
             "correct horse battery staple",
@@ -266,7 +266,7 @@ async fn change_password_requires_correct_current_password(pool: PgPool) {
     let csrf = body["csrfToken"].as_str().unwrap().to_string();
 
     let wrong = server
-        .patch("/api/v1/auth/password")
+        .patch("/api/xenon/v1/auth/password")
         .add_header("x-csrf-token", &csrf)
         .json(&change_password_json(
             "wrong password wrong",
@@ -276,7 +276,7 @@ async fn change_password_requires_correct_current_password(pool: PgPool) {
     wrong.assert_status_unauthorized();
 
     let right = server
-        .patch("/api/v1/auth/password")
+        .patch("/api/xenon/v1/auth/password")
         .add_header("x-csrf-token", &csrf)
         .json(&change_password_json(
             "correct horse battery staple",
@@ -287,7 +287,7 @@ async fn change_password_requires_correct_current_password(pool: PgPool) {
 
     // Old password must no longer work.
     let old_login = server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&login_json(
             "harry@example.com",
             "correct horse battery staple",
@@ -296,7 +296,7 @@ async fn change_password_requires_correct_current_password(pool: PgPool) {
     old_login.assert_status_unauthorized();
 
     let new_login = server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&login_json(
             "harry@example.com",
             "a brand new long password",
@@ -312,7 +312,7 @@ async fn change_password_rejects_malformed_kdf_fields(pool: PgPool) {
     let server = server_for(pool);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "kdf-check@example.com",
             "correct horse battery staple",
@@ -333,7 +333,7 @@ async fn change_password_rejects_malformed_kdf_fields(pool: PgPool) {
             change_password_json("correct horse battery staple", "a brand new long password");
         body[field] = value;
         server
-            .patch("/api/v1/auth/password")
+            .patch("/api/xenon/v1/auth/password")
             .add_header("x-csrf-token", &csrf)
             .json(&body)
             .await
@@ -342,7 +342,7 @@ async fn change_password_rejects_malformed_kdf_fields(pool: PgPool) {
 
     // Nothing changed.
     server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&login_json(
             "kdf-check@example.com",
             "correct horse battery staple",
@@ -359,22 +359,25 @@ async fn overlong_emails_are_rejected_before_lookup(pool: PgPool) {
     let long_email = format!("{}@example.com", "a".repeat(400));
 
     let requests = [
-        ("/api/v1/auth/prelogin", json!({ "email": long_email })),
-        ("/api/v1/auth/login", login_json(&long_email, "pw")),
         (
-            "/api/v1/auth/register",
+            "/api/xenon/v1/auth/prelogin",
+            json!({ "email": long_email }),
+        ),
+        ("/api/xenon/v1/auth/login", login_json(&long_email, "pw")),
+        (
+            "/api/xenon/v1/auth/register",
             register_json(&long_email, "correct horse battery staple"),
         ),
         (
-            "/api/v1/devices/register",
+            "/api/xenon/v1/devices/register",
             device_register_json(&long_email, "pw", "Laptop"),
         ),
         (
-            "/api/v1/auth/recover/prepare",
+            "/api/xenon/v1/auth/recover/prepare",
             json!({ "email": long_email, "recoveryAuthKey": common::test_recovery_auth_key() }),
         ),
         (
-            "/api/v1/auth/requests",
+            "/api/xenon/v1/auth/requests",
             json!({ "email": long_email, "kind": "web", "publicKey": "unchecked" }),
         ),
     ];
@@ -398,7 +401,7 @@ async fn prelogin_returns_stored_kdf_material_and_a_stable_fake_for_unknown_emai
     let server = server_for(pool);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "prelogin-known@example.com",
             "correct horse battery staple",
@@ -407,7 +410,7 @@ async fn prelogin_returns_stored_kdf_material_and_a_stable_fake_for_unknown_emai
     register_res.assert_status_ok();
 
     let known_res = server
-        .post("/api/v1/auth/prelogin")
+        .post("/api/xenon/v1/auth/prelogin")
         .json(&json!({ "email": "prelogin-known@example.com" }))
         .await;
     known_res.assert_status_ok();
@@ -419,14 +422,14 @@ async fn prelogin_returns_stored_kdf_material_and_a_stable_fake_for_unknown_emai
     );
 
     let unknown_res_1 = server
-        .post("/api/v1/auth/prelogin")
+        .post("/api/xenon/v1/auth/prelogin")
         .json(&json!({ "email": "prelogin-unknown@example.com" }))
         .await;
     unknown_res_1.assert_status_ok();
     let unknown_body_1: serde_json::Value = unknown_res_1.json();
 
     let unknown_res_2 = server
-        .post("/api/v1/auth/prelogin")
+        .post("/api/xenon/v1/auth/prelogin")
         .json(&json!({ "email": "prelogin-unknown@example.com" }))
         .await;
     unknown_res_2.assert_status_ok();
@@ -465,10 +468,10 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let test_server_config = TestServerConfig {
@@ -477,17 +480,17 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
         ..Default::default()
     };
     let browser_a = TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         test_server_config.clone(),
     );
     let browser_b = TestServer::new_with_config(
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
         test_server_config,
     );
 
     let register_res = browser_a
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "sec10@example.com",
             "correct horse battery staple",
@@ -498,7 +501,7 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
     let csrf_a = register_body["csrfToken"].as_str().unwrap().to_string();
 
     let login_res_b = browser_b
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&login_json(
             "sec10@example.com",
             "correct horse battery staple",
@@ -507,11 +510,17 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
     login_res_b.assert_status_ok();
 
     // Both sessions work before the password change.
-    browser_a.get("/api/v1/auth/me").await.assert_status_ok();
-    browser_b.get("/api/v1/auth/me").await.assert_status_ok();
+    browser_a
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
+    browser_b
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
 
     let change_res = browser_a
-        .patch("/api/v1/auth/password")
+        .patch("/api/xenon/v1/auth/password")
         .add_header("x-csrf-token", &csrf_a)
         .json(&change_password_json(
             "correct horse battery staple",
@@ -521,17 +530,20 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
     change_res.assert_status_ok();
 
     // The session that made the change stays valid...
-    browser_a.get("/api/v1/auth/me").await.assert_status_ok();
+    browser_a
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
     // ...but every other session for the account is revoked.
     browser_b
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
 }
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (String, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&device_register_json(
             email,
             "correct horse battery staple",
@@ -555,7 +567,7 @@ async fn rapid_token_rotation_is_rate_limited_by_device_not_by_hash(pool: PgPool
     let server = server_for_config(pool, config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "ivy@example.com",
             "correct horse battery staple",
@@ -569,7 +581,7 @@ async fn rapid_token_rotation_is_rate_limited_by_device_not_by_hash(pool: PgPool
     let mut hit_rate_limit = false;
     for i in 0..40 {
         let res = server
-            .post("/api/v1/devices/credentials/refresh")
+            .post("/api/xenon/v1/devices/credentials/refresh")
             .add_header("x-forwarded-for", format!("198.51.100.{i}"))
             .json(&json!({ "refreshToken": refresh_token }))
             .await;
@@ -604,7 +616,7 @@ async fn refresh_credentials_is_rate_limited_by_ip_even_with_random_tokens(pool:
     for i in 0..(TOKEN_REFRESH_IP_LIMIT.limit as usize * 3) {
         // A new random token each time, so the per-token limit never trips.
         let res = server
-            .post("/api/v1/devices/credentials/refresh")
+            .post("/api/xenon/v1/devices/credentials/refresh")
             .json(&json!({ "refreshToken": format!("random-unauthenticated-token-{i}") }))
             .await;
 
@@ -638,7 +650,7 @@ async fn refresh_credentials_ipv6_rate_limit_is_grouped_by_slash_64(pool: PgPool
         // A different IPv6 address within the same /64 on every request,
         // and a new random token each time so the per-token limit never trips.
         let res = server
-            .post("/api/v1/devices/credentials/refresh")
+            .post("/api/xenon/v1/devices/credentials/refresh")
             .add_header(
                 "x-forwarded-for",
                 format!("2001:db8:1234:5678::{:x}", i + 1),
@@ -679,10 +691,10 @@ async fn saturated_untrusted_partition_does_not_block_authenticated_device_refre
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let test_server_config = TestServerConfig {
@@ -691,11 +703,11 @@ async fn saturated_untrusted_partition_does_not_block_authenticated_device_refre
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "jack@example.com",
             "correct horse battery staple",
@@ -706,16 +718,16 @@ async fn saturated_untrusted_partition_does_not_block_authenticated_device_refre
     let (_device_id, refresh_token) = register_device(&server, "jack@example.com", "Laptop").await;
 
     let client_ip = "198.51.100.42";
-    let token_hash = helixsync_server::crypto::hash_token(&refresh_token);
+    let token_hash = xenon_sync_server::crypto::hash_token(&refresh_token);
 
     // Use this IP and token once before filling the partition.
-    helixsync_server::middleware::rate_limit::enforce(
+    xenon_sync_server::middleware::rate_limit::enforce(
         &rate_limiter,
         TOKEN_REFRESH_IP_LIMIT,
         client_ip,
     )
     .unwrap();
-    helixsync_server::middleware::rate_limit::enforce(
+    xenon_sync_server::middleware::rate_limit::enforce(
         &rate_limiter,
         TOKEN_REFRESH_LIMIT,
         &token_hash,
@@ -736,7 +748,7 @@ async fn saturated_untrusted_partition_does_not_block_authenticated_device_refre
 
     // Refresh must still succeed.
     let res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .add_header("x-forwarded-for", client_ip)
         .json(&json!({ "refreshToken": refresh_token }))
         .await;
@@ -756,7 +768,7 @@ async fn reused_refresh_token_within_grace_window_does_not_revoke_device(pool: P
     let server = server_for(pool.clone());
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "mallory@example.com",
             "correct horse battery staple",
@@ -767,7 +779,7 @@ async fn reused_refresh_token_within_grace_window_does_not_revoke_device(pool: P
     let (device_id, old_token) = register_device(&server, "mallory@example.com", "Laptop").await;
 
     let rotate_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": old_token }))
         .await;
     rotate_res.assert_status_ok();
@@ -779,7 +791,7 @@ async fn reused_refresh_token_within_grace_window_does_not_revoke_device(pool: P
     // Replay the now-rotated token right away, as if the rotation's
     // response never reached the device.
     let replay_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": old_token }))
         .await;
     replay_res.assert_status_unauthorized();
@@ -797,7 +809,7 @@ async fn reused_refresh_token_within_grace_window_does_not_revoke_device(pool: P
 
     // The device's real (current) token must still work.
     let retry_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": current_token }))
         .await;
     retry_res.assert_status_ok();
@@ -811,7 +823,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
     let server = server_for(pool.clone());
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "oscar@example.com",
             "correct horse battery staple",
@@ -822,7 +834,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
     let (device_id, old_token) = register_device(&server, "oscar@example.com", "Laptop").await;
 
     let rotate_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": old_token }))
         .await;
     rotate_res.assert_status_ok();
@@ -833,7 +845,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
 
     // Back-date the rotated-out credential's revocation, as if it had been
     // rotated well outside the grace window.
-    let old_hash = helixsync_server::crypto::hash_token(&old_token);
+    let old_hash = xenon_sync_server::crypto::hash_token(&old_token);
     sqlx::query!(
         "UPDATE device_credentials SET revoked_at = now() - interval '1 minute' \
          WHERE credential_hash = $1",
@@ -844,7 +856,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
     .unwrap();
 
     let replay_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": old_token }))
         .await;
     replay_res.assert_status_unauthorized();
@@ -873,7 +885,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
 
     // Even the device's current, otherwise-valid token must now be dead.
     let retry_res = server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": current_token }))
         .await;
     retry_res.assert_status_unauthorized();
@@ -891,10 +903,10 @@ async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let web_session_cache = Arc::clone(&state.web_session_cache);
@@ -904,11 +916,11 @@ async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "session-cache-test@example.com",
             "correct horse battery staple",
@@ -922,25 +934,28 @@ async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
     assert_eq!(web_session_cache.len(), 0);
 
     // First request hits the DB and fills the cache.
-    let me_res = server.get("/api/v1/auth/me").await;
+    let me_res = server.get("/api/xenon/v1/auth/me").await;
     me_res.assert_status_ok();
     assert_eq!(web_session_cache.len(), 1);
 
     // Second request hits cache
-    let me_res2 = server.get("/api/v1/auth/me").await;
+    let me_res2 = server.get("/api/xenon/v1/auth/me").await;
     me_res2.assert_status_ok();
     assert_eq!(web_session_cache.len(), 1);
 
     // Find the current session ID.
-    let sessions_res = server.get("/api/v1/auth/sessions").await;
+    let sessions_res = server.get("/api/xenon/v1/auth/sessions").await;
     sessions_res.assert_status_ok();
     let sessions: Vec<serde_json::Value> = sessions_res.json();
     assert_eq!(sessions.len(), 1);
     let session_id = sessions[0]["id"].as_str().unwrap();
 
-    // Revoke the session via POST /api/v1/auth/sessions/:id/revoke
+    // Revoke the session via POST /api/xenon/v1/auth/sessions/:id/revoke
     let revoke_res = server
-        .post(&format!("/api/v1/auth/sessions/{}/revoke", session_id))
+        .post(&format!(
+            "/api/xenon/v1/auth/sessions/{}/revoke",
+            session_id
+        ))
         .add_header("x-csrf-token", &csrf)
         .await;
     revoke_res.assert_status_ok();
@@ -958,7 +973,7 @@ async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
     );
 
     // /me now returns 401.
-    let me_after_revoke = server.get("/api/v1/auth/me").await;
+    let me_after_revoke = server.get("/api/xenon/v1/auth/me").await;
     me_after_revoke.assert_status_unauthorized();
 }
 
@@ -974,10 +989,10 @@ async fn logout_immediately_evicts_from_web_session_cache(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let web_session_cache = Arc::clone(&state.web_session_cache);
@@ -987,11 +1002,11 @@ async fn logout_immediately_evicts_from_web_session_cache(pool: PgPool) {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "logout-cache@example.com",
             "correct horse battery staple",
@@ -1001,12 +1016,12 @@ async fn logout_immediately_evicts_from_web_session_cache(pool: PgPool) {
     let register_body: serde_json::Value = register_res.json();
     let csrf = register_body["csrfToken"].as_str().unwrap().to_string();
 
-    let me_res = server.get("/api/v1/auth/me").await;
+    let me_res = server.get("/api/xenon/v1/auth/me").await;
     me_res.assert_status_ok();
     assert_eq!(web_session_cache.len(), 1);
 
     let logout_res = server
-        .post("/api/v1/auth/logout")
+        .post("/api/xenon/v1/auth/logout")
         .add_header("x-csrf-token", &csrf)
         .await;
     logout_res.assert_status(axum::http::StatusCode::NO_CONTENT);
@@ -1036,10 +1051,10 @@ async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let web_session_cache = Arc::clone(&state.web_session_cache);
@@ -1049,11 +1064,11 @@ async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "ttl-revalidate@example.com",
             "correct horse battery staple",
@@ -1061,7 +1076,7 @@ async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
         .await;
     register_res.assert_status_ok();
 
-    let me_res = server.get("/api/v1/auth/me").await;
+    let me_res = server.get("/api/xenon/v1/auth/me").await;
     me_res.assert_status_ok();
     assert_eq!(web_session_cache.len(), 1);
 
@@ -1071,7 +1086,7 @@ async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
     }
 
     // The request still succeeds by checking the DB and refreshing the entry.
-    let me_res2 = server.get("/api/v1/auth/me").await;
+    let me_res2 = server.get("/api/xenon/v1/auth/me").await;
     me_res2.assert_status_ok();
 
     for entry in web_session_cache.iter() {
@@ -1093,10 +1108,10 @@ async fn stale_cache_entry_is_removed_by_sweep(pool: PgPool) {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let web_session_cache = Arc::clone(&state.web_session_cache);
@@ -1106,11 +1121,11 @@ async fn stale_cache_entry_is_removed_by_sweep(pool: PgPool) {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "sweep-test@example.com",
             "correct horse battery staple",
@@ -1119,12 +1134,12 @@ async fn stale_cache_entry_is_removed_by_sweep(pool: PgPool) {
     register_res.assert_status_ok();
 
     // Populate the cache.
-    let me_res = server.get("/api/v1/auth/me").await;
+    let me_res = server.get("/api/xenon/v1/auth/me").await;
     me_res.assert_status_ok();
     assert_eq!(web_session_cache.len(), 1);
 
     // A fresh entry survives the sweep.
-    helixsync_server::auth::extractors::sweep_web_session_cache(&web_session_cache);
+    xenon_sync_server::auth::extractors::sweep_web_session_cache(&web_session_cache);
     assert_eq!(web_session_cache.len(), 1);
 
     // Make the entry stale.
@@ -1133,7 +1148,7 @@ async fn stale_cache_entry_is_removed_by_sweep(pool: PgPool) {
     }
 
     // The sweep removes it.
-    helixsync_server::auth::extractors::sweep_web_session_cache(&web_session_cache);
+    xenon_sync_server::auth::extractors::sweep_web_session_cache(&web_session_cache);
     assert_eq!(web_session_cache.len(), 0);
 }
 
@@ -1152,7 +1167,7 @@ async fn register_with_failed_user_settings_insert_leaves_no_orphaned_user_row(p
 
     let email = "orphan-check@example.com";
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(email, "correct horse battery staple"))
         .await;
     assert!(
@@ -1183,13 +1198,13 @@ async fn registering_an_existing_email_gives_a_generic_error(pool: PgPool) {
 
     let email = "taken@example.com";
     let first = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(email, "correct horse battery staple"))
         .await;
     assert_eq!(first.status_code(), axum::http::StatusCode::OK);
 
     let second = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(email, "a different password entirely"))
         .await;
     assert_eq!(second.status_code(), axum::http::StatusCode::BAD_REQUEST);
@@ -1226,7 +1241,7 @@ async fn login_session_reports_the_real_client_ip(pool: PgPool) {
     let server = server_for_config(pool, config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "ip-check@example.com",
             "correct horse battery staple",
@@ -1236,7 +1251,7 @@ async fn login_session_reports_the_real_client_ip(pool: PgPool) {
 
     let client_ip = "203.0.113.77";
     let login_res = server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .add_header("x-forwarded-for", client_ip)
         .json(&login_json(
             "ip-check@example.com",
@@ -1246,7 +1261,7 @@ async fn login_session_reports_the_real_client_ip(pool: PgPool) {
     login_res.assert_status_ok();
 
     let sessions_res = server
-        .get("/api/v1/auth/sessions")
+        .get("/api/xenon/v1/auth/sessions")
         .add_header("x-forwarded-for", client_ip)
         .await;
     sessions_res.assert_status_ok();
@@ -1275,7 +1290,7 @@ async fn device_registration_is_capped_per_account(pool: PgPool) {
     let server = server_for_config(pool, config);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(
             "device-cap@example.com",
             "correct horse battery staple",
@@ -1291,7 +1306,7 @@ async fn device_registration_is_capped_per_account(pool: PgPool) {
 
     // Already at the cap, so this one is rejected.
     let over_cap_res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&device_register_json(
             "device-cap@example.com",
             "correct horse battery staple",
@@ -1309,13 +1324,13 @@ async fn device_registration_is_capped_per_account(pool: PgPool) {
 
     // Revoking a device frees a slot.
     let revoke_res = server
-        .post(&format!("/api/v1/devices/{}/revoke", first_device_id))
+        .post(&format!("/api/xenon/v1/devices/{}/revoke", first_device_id))
         .add_header("x-csrf-token", &csrf)
         .await;
     revoke_res.assert_status_ok();
 
     let after_revoke_res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&device_register_json(
             "device-cap@example.com",
             "correct horse battery staple",
@@ -1335,7 +1350,7 @@ async fn concurrent_device_registration_at_cap_is_serialized(pool: PgPool) {
 
     let email = "concurrent-device-cap@example.com";
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(email, "correct horse battery staple"))
         .await;
     register_res.assert_status_ok();
@@ -1347,7 +1362,7 @@ async fn concurrent_device_registration_at_cap_is_serialized(pool: PgPool) {
     let concurrent_attempts = 5;
     let futures = (1..=concurrent_attempts).map(|i| {
         let req = server
-            .post("/api/v1/devices/register")
+            .post("/api/xenon/v1/devices/register")
             .json(&device_register_json(
                 email,
                 "correct horse battery staple",
@@ -1408,7 +1423,7 @@ async fn auth_secrets_are_never_compressed_but_other_responses_still_are(pool: P
     let server = server_for(pool);
 
     let register_res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .add_header(axum::http::header::ACCEPT_ENCODING, "gzip")
         .json(&register_json(
             "hannah@example.com",
@@ -1428,7 +1443,7 @@ async fn auth_secrets_are_never_compressed_but_other_responses_still_are(pool: P
     assert!(register_body["csrfToken"].as_str().is_some());
 
     let login_res = server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .add_header(axum::http::header::ACCEPT_ENCODING, "gzip")
         .json(&login_json(
             "hannah@example.com",
@@ -1447,7 +1462,7 @@ async fn auth_secrets_are_never_compressed_but_other_responses_still_are(pool: P
     assert!(login_body["csrfToken"].as_str().is_some());
 
     let sessions_res = server
-        .get("/api/v1/auth/sessions")
+        .get("/api/xenon/v1/auth/sessions")
         .add_header(axum::http::header::ACCEPT_ENCODING, "gzip")
         .await;
     sessions_res.assert_status_ok();

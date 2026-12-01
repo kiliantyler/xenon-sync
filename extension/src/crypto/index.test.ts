@@ -329,7 +329,7 @@ describe("envelope versioning (frozen format)", () => {
     const err = (await decryptPayload(v3, akB64, testAad).catch((e: unknown) => e)) as UnsupportedEnvelopeVersionError;
     expect(err).toBeInstanceOf(UnsupportedEnvelopeVersionError);
     expect(err.envelopeVersion).toBe(3);
-    expect(err.message).toMatch(/Update the HelixSync extension/);
+    expect(err.message).toMatch(/Update the Xenon Sync extension/);
   });
 
   it("treats an envelope with no numeric version as malformed, not as another format", async () => {
@@ -560,7 +560,7 @@ describe("login with device (docs/encryption.md §9.2)", () => {
   it("derives the same fingerprint as the dashboard", async () => {
     // 0x04 followed by bytes 1..64; web/src/crypto/index.test.ts pins the same answer.
     const knownPublicKey = toB64(Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : i)));
-    expect(await authRequestFingerprint(knownPublicKey)).toBe("CX9R-59WY-AVWD-TVDM");
+    expect(await authRequestFingerprint(knownPublicKey)).toBe("9PZS-2VBN-HGYS-9EZE");
   });
 
   it("gives every key pair its own fingerprint", async () => {

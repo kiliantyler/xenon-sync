@@ -15,10 +15,11 @@ const OUT_DIR = target.outDir;
 /// from a declared rollup input.
 function copyStaticAssets(): Plugin {
   return {
-    name: "helixsync-copy-static-assets",
+    name: "xenonsync-copy-static-assets",
     closeBundle() {
       const out = resolve(__dirname, OUT_DIR);
       mkdirSync(out, { recursive: true });
+      cpSync(resolve(__dirname, "LICENSE"), join(out, "LICENSE"));
       cpSync(resolve(__dirname, target.manifest), resolve(out, "manifest.json"));
       // Interface strings: the manifest's __MSG_*__ names and the popup's own
       // loader (src/i18n.ts) both read these.
@@ -41,7 +42,7 @@ function copyStaticAssets(): Plugin {
 /// vite.config.ts has the same plugin (each package builds on its own).
 function thirdPartyLicenses(product: string): Plugin {
   return {
-    name: "helixsync-third-party-licenses",
+    name: "xenonsync-third-party-licenses",
     generateBundle(_options, bundle) {
       // Vite module ids use "/" on every OS.
       const marker = "/node_modules/";
@@ -79,7 +80,7 @@ function thirdPartyLicenses(product: string): Plugin {
 }
 
 export default defineConfig({
-  plugins: [copyStaticAssets(), thirdPartyLicenses("The HelixSync extension")],
+  plugins: [copyStaticAssets(), thirdPartyLicenses("The Xenon Sync extension")],
   resolve: {
     alias: { "@platform": resolve(__dirname, target.platform) },
   },

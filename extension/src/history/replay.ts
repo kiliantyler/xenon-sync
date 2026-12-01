@@ -149,7 +149,7 @@ export async function replayVisitsIntoBrowserHistory(
           return (await chrome.history.getVisits({ url })).length > 0;
         } catch (e) {
           // Unknown state: leave the history alone rather than risk a duplicate.
-          console.warn("HelixSync: history replay could not check a URL, skipping it", e);
+          console.warn("Xenon Sync: history replay could not check a URL, skipping it", e);
           return true;
         }
       }),
@@ -177,7 +177,7 @@ export async function replayVisitsIntoBrowserHistory(
       added++;
     } catch (e) {
       forgetEcho(url, window);
-      console.warn("HelixSync: history replay addUrl failed, skipping a URL", e);
+      console.warn("Xenon Sync: history replay addUrl failed, skipping a URL", e);
     }
     if (i % STOP_CHECK_INTERVAL === STOP_CHECK_INTERVAL - 1) {
       await paceForWork(Date.now() - blockStartedAt);

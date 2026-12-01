@@ -8,7 +8,7 @@ import { createServer as createHttpServer } from "http";
 import { createServer } from "net";
 import { join } from "path";
 
-const ADDON_ID = "helixsync-e2e@example.test";
+const ADDON_ID = "xenonsync-e2e@example.test";
 const UUID = "4d1c7f2e-0b6a-4f5e-9a3c-e2e0e2e0e2e0";
 export const FIREFOX_EXTENSION_ORIGIN = `moz-extension://${UUID}`;
 

@@ -5,18 +5,18 @@ services:
     image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-helixsync}
+      POSTGRES_USER: ${POSTGRES_USER:-xenonsync}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-helixsync}
+      POSTGRES_DB: ${POSTGRES_DB:-xenonsync}
     volumes:
-      - helixsync_postgres_data:/var/lib/postgresql/data
+      - xenonsync_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-helixsync} -d ${POSTGRES_DB:-helixsync}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-xenonsync} -d ${POSTGRES_DB:-xenonsync}"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - helixsync
+      - xenonsync
     # Postgres's entrypoint needs capabilities (chown/gosu) and a writable
     # root fs, so only no-new-privileges is applied here.
     security_opt:
@@ -34,7 +34,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-helixsync}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-helixsync}
+      DATABASE_URL: postgres://${POSTGRES_USER:-xenonsync}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-xenonsync}
       BIND_ADDR: 0.0.0.0:8080
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY}
       REQUIRE_ENCRYPTION: ${REQUIRE_ENCRYPTION:-true}
@@ -63,7 +63,7 @@ services:
       AUDIT_LOG_RETENTION_SECS: ${AUDIT_LOG_RETENTION_SECS:-7776000}
       RUST_LOG: ${RUST_LOG:-info}
       LOG_FORMAT: ${LOG_FORMAT:-text}
-      # Scheduled, encrypted database backups into the helix-backup volume
+      # Scheduled, encrypted database backups into the xenon-backup volume
       # (docs/deployment.md, "Backups"). On by default once
       # BACKUP_ENCRYPTION_KEY is set; BACKUP_ENABLED=false turns it off.
       # Left empty (not defaulted here) so the server can tell "unset" from
@@ -79,16 +79,16 @@ services:
     stop_grace_period: 40s
     # No `ports:` mapping — the backend is never reachable from outside the
     # docker network. `web`'s nginx (web/nginx.conf) proxies /api/* to it
-    # over the internal `helixsync` network instead.
+    # over the internal `xenonsync` network instead.
     networks:
-      - helixsync
-    # Runs as non-root `helixsync` (server/Dockerfile). The root filesystem
-    # stays read-only: the only place the server writes is the helix-backup
+      - xenonsync
+    # Runs as non-root `xenonsync` (server/Dockerfile). The root filesystem
+    # stays read-only: the only place the server writes is the xenon-backup
     # volume, and only while backups are on (a valid BACKUP_ENCRYPTION_KEY
     # is set and BACKUP_ENABLED is not false).
     read_only: true
     volumes:
-      - helix-backup:/backups
+      - xenon-backup:/backups
     cap_drop:
       - ALL
     security_opt:
@@ -107,7 +107,7 @@ services:
       # not an `environment:` entry (docker compose does not evaluate
       # `environment:` until the container starts, by which point the
       # bundle is already frozen). Left empty by default so the bundle
-      # calls same-origin relative paths (e.g. `/api/v1/...`), which
+      # calls same-origin relative paths (e.g. `/api/xenon/v1/...`), which
       # nginx then proxies to `server` — set it only if the API is ever
       # served from a genuinely different origin than the web dashboard.
       args:
@@ -121,7 +121,7 @@ services:
     ports:
       - "${WEB_PORT:-5173}:80"
     networks:
-      - helixsync
+      - xenonsync
     # nginx's master starts as root to bind :80 and drop to the worker user;
     # the entrypoint writes conf.d/00-real-ip.conf, so the root fs stays
     # writable. Everything else is dropped.
@@ -141,8 +141,8 @@ services:
         max-file: "3"
 
 volumes:
-  helixsync_postgres_data:
-  helix-backup:
+  xenonsync_postgres_data:
+  xenon-backup:
 
 networks:
-  helixsync:
+  xenonsync:

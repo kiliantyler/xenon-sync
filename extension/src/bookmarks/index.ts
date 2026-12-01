@@ -1,5 +1,5 @@
 // Bookmark sync (docs/protocol.md §8.2). Chromium bookmark ids are local, so
-// every node gets a HelixSync objectId through the mapping table (§1.1).
+// every node gets a Xenon Sync objectId through the mapping table (§1.1).
 // The built-in root folders exist on every device without a "create" event,
 // so they map to fixed objectIds that all devices agree on (roots.ts).
 import {
@@ -848,7 +848,7 @@ export async function flushBookmarkEvents(events: QueuedBookmarkEvent[]): Promis
       }
     } catch (e) {
       // One bad event must not drop the rest of the burst.
-      console.error(`HelixSync bookmarks capture (${event.kind})`, event.id, e);
+      console.error(`Xenon Sync bookmarks capture (${event.kind})`, event.id, e);
     }
   }
   if (staged.length === 0) {
@@ -1005,7 +1005,7 @@ async function flattenForBackfill(
   await processChildren([root], null);
 }
 
-/** One-time import of bookmarks that existed before HelixSync was installed
+/** One-time import of bookmarks that existed before Xenon Sync was installed
  * (onCreated only fires going forward). Safe to re-run: nodes mapped before
  * this run started are skipped. That set is snapshotted up front, since a
  * live per-node check could see a mapping this very walk just minted and
@@ -1198,7 +1198,7 @@ async function restoreIfStandInRoot(chromiumId: string, removeInfo: BookmarkRemo
     await roots();
     await retryDeferredParent(rootObjectId);
   } catch (e) {
-    console.error("HelixSync: could not restore a removed stand-in bookmark root", chromiumId, e);
+    console.error("Xenon Sync: could not restore a removed stand-in bookmark root", chromiumId, e);
   }
 }
 
@@ -1953,7 +1953,7 @@ async function applyRemoteBatch(items: Array<{ op: OperationOut; payload: unknow
         case "unknown": {
           await flushMoves();
           await flushTitleUrl();
-          console.warn("HelixSync: no applier registered for operation type", op.operationType);
+          console.warn("Xenon Sync: no applier registered for operation type", op.operationType);
           break;
         }
       }
@@ -2115,7 +2115,7 @@ async function runMassDelete(event: MassDeleteEvent): Promise<void> {
   try {
     await massDeleteHandler(event);
   } catch (e) {
-    console.error("HelixSync: mass-delete restore point failed", e);
+    console.error("Xenon Sync: mass-delete restore point failed", e);
   }
 }
 

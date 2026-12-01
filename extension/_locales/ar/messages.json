@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "مزامنة متصفحات ذاتية الاستضافة تضع الخصوصية أولًا، لمتصفح Helium ومتصفحات Chromium الأخرى."
@@ -72,7 +72,7 @@
     "message": "ربط هذا المتصفح"
   },
   "setup_subtitle": {
-    "message": "سجّل الدخول بحساب HelixSync لبدء المزامنة."
+    "message": "سجّل الدخول بحساب Xenon Sync لبدء المزامنة."
   },
   "setup_serverUrl": {
     "message": "عنوان URL للخادم"
@@ -138,7 +138,7 @@
     "message": "وافق من متصفح آخر"
   },
   "devicewait_body": {
-    "message": "افتح HelixSync في متصفح متصل بهذا الحساب بالفعل، ووافق على الطلب هناك. لا توافق عليه إلا إذا عرض ذلك المتصفح هذه العبارة:"
+    "message": "افتح Xenon Sync في متصفح متصل بهذا الحساب بالفعل، ووافق على الطلب هناك. لا توافق عليه إلا إذا عرض ذلك المتصفح هذه العبارة:"
   },
   "devicewait_waiting": {
     "message": "في انتظار الموافقة…"
@@ -681,7 +681,7 @@
     "message": "تعذّرت قراءة نقطة الاستعادة هذه، لذا لم تُطبَّق."
   },
   "rp_err_updateNeeded": {
-    "message": "حدّث إضافة HelixSync لاستخدام نقطة الاستعادة هذه."
+    "message": "حدّث إضافة Xenon Sync لاستخدام نقطة الاستعادة هذه."
   },
   "rp_err_offline": {
     "message": "تعذّر الوصول إلى الخادم."

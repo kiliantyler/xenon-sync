@@ -10,7 +10,7 @@ use crate::middleware::deleted_account::{is_missing_row_error, MissingRowError};
 
 /// Snapshot URL returned on `cursor_too_old` / `cursor_invalid`
 /// (docs/protocol.md §10.1, §10.3). Update this if the snapshot route moves.
-const CURSOR_TOO_OLD_SNAPSHOT_URL: &str = "/api/v1/sync/snapshot";
+const CURSOR_TOO_OLD_SNAPSHOT_URL: &str = "/api/xenon/v1/sync/snapshot";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {

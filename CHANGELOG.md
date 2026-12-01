@@ -1,4 +1,8 @@
-# Changelog
+# Xenon Sync changelog
+
+## Unreleased
+
+The desktop extension, dashboard, and server now use the Xenon Sync name. The entries below document upstream HelixSync releases.
 
 All notable changes to HelixSync are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow

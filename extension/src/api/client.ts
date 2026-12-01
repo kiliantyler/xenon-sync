@@ -8,6 +8,8 @@ import { getDevice, putDevice } from "../storage/db";
 import { addSessionStorageChangeListener } from "../util/session-storage";
 import { singleFlight } from "../util/single-flight";
 
+export const SYNC_API_PATH = "/api/xenon/v1";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -103,7 +105,7 @@ const refreshAccessTokenOnce = singleFlight(async (serverUrl: string): Promise<s
   const device = await getDevice();
   if (!device) throw new ReauthRequiredError("no device registered");
 
-  const res = await fetchWithTimeout(`${serverUrl}/api/v1/devices/credentials/refresh`, {
+  const res = await fetchWithTimeout(`${serverUrl}${SYNC_API_PATH}/devices/credentials/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken: device.refreshToken }),
@@ -151,7 +153,7 @@ async function authedFetch(
 
   const send = (token: string) =>
     fetchWithTimeout(
-      `${device.serverUrl}${path}`,
+      `${device.serverUrl}${SYNC_API_PATH}${path}`,
       {
         ...init,
         headers: {
@@ -195,23 +197,23 @@ export async function revokeThisDevice(timeoutMs: number = SELF_REVOKE_TIMEOUT_M
   const timedOut = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), timeoutMs);
   });
-  const attempt = authedFetch("/api/v1/devices/self/revoke", { method: "POST" }, timeoutMs);
+  const attempt = authedFetch("/devices/self/revoke", { method: "POST" }, timeoutMs);
   // If the timeout wins, a later rejection must not surface as unhandled.
   attempt.catch(() => {});
 
   try {
     const outcome = await Promise.race([attempt, timedOut]);
     if (outcome === "timeout") {
-      console.warn("HelixSync: timed out revoking this device on the server; disconnecting locally anyway");
+      console.warn("Xenon Sync: timed out revoking this device on the server; disconnecting locally anyway");
       return false;
     }
     if (!outcome.ok) {
-      console.warn(`HelixSync: server refused to revoke this device (${outcome.status}); disconnecting locally anyway`);
+      console.warn(`Xenon Sync: server refused to revoke this device (${outcome.status}); disconnecting locally anyway`);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn("HelixSync: could not revoke this device on the server; disconnecting locally anyway", err);
+    console.warn("Xenon Sync: could not revoke this device on the server; disconnecting locally anyway", err);
     return false;
   } finally {
     clearTimeout(timer);
@@ -226,7 +228,7 @@ export interface PreloginResult {
 /** SEC-01 / docs/encryption.md §2: returns the KDF material for deriving
  * `authKey` locally. The response never reveals whether the account exists. */
 export async function prelogin(serverUrl: string, email: string): Promise<PreloginResult> {
-  const res = await fetchWithTimeout(`${serverUrl}/api/v1/auth/prelogin`, {
+  const res = await fetchWithTimeout(`${serverUrl}${SYNC_API_PATH}/auth/prelogin`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
@@ -266,7 +268,7 @@ export interface RegisterDeviceResult {
 }
 
 export async function registerDevice(params: RegisterDeviceParams): Promise<RegisterDeviceResult> {
-  const res = await fetchWithTimeout(`${params.serverUrl}/api/v1/devices/register`, {
+  const res = await fetchWithTimeout(`${params.serverUrl}${SYNC_API_PATH}/devices/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -304,7 +306,7 @@ export async function createAuthRequest(
   publicKey: string,
   deviceName: string,
 ): Promise<AuthRequestCreated> {
-  const res = await fetchWithTimeout(`${serverUrl}/api/v1/auth/requests`, {
+  const res = await fetchWithTimeout(`${serverUrl}${SYNC_API_PATH}/auth/requests`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, kind: "device", publicKey, deviceName }),
@@ -337,7 +339,7 @@ export async function pollAuthRequest(
   secret: string,
   details: { browser?: string; extensionVersion?: string },
 ): Promise<AuthRequestPoll> {
-  const res = await fetchWithTimeout(`${serverUrl}/api/v1/auth/requests/${encodeURIComponent(id)}/poll`, {
+  const res = await fetchWithTimeout(`${serverUrl}${SYNC_API_PATH}/auth/requests/${encodeURIComponent(id)}/poll`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ secret, ...details }),
@@ -364,7 +366,7 @@ export interface PendingAuthRequest {
 }
 
 export async function listAuthRequests(): Promise<PendingAuthRequest[]> {
-  const res = await authedFetch("/api/v1/devices/auth-requests");
+  const res = await authedFetch("/devices/auth-requests");
   if (!res.ok) {
     throw await buildApiError(res, `listing sign-in requests failed (${res.status})`);
   }
@@ -380,7 +382,7 @@ export async function respondAuthRequest(
   id: string,
   answer: { approve: boolean; encryptedAccountKey?: string; approverPublicKey?: string },
 ): Promise<void> {
-  const res = await authedFetch(`/api/v1/devices/auth-requests/${encodeURIComponent(id)}/respond`, {
+  const res = await authedFetch(`/devices/auth-requests/${encodeURIComponent(id)}/respond`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(answer),
@@ -394,7 +396,7 @@ export async function respondAuthRequest(
  * can be large enough to outlast the standard timeout. */
 export async function uploadOperations(operations: LocalOperation[], timeoutMs?: number): Promise<UploadResponse> {
   const res = await authedFetch(
-    "/api/v1/sync/operations",
+    "/sync/operations",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -409,7 +411,7 @@ export async function uploadOperations(operations: LocalOperation[], timeoutMs?:
 }
 
 export async function downloadChanges(cursor: number, limit = 500): Promise<DownloadResponse> {
-  const res = await authedFetch(`/api/v1/sync/changes?cursor=${cursor}&limit=${limit}`);
+  const res = await authedFetch(`/sync/changes?cursor=${cursor}&limit=${limit}`);
   if (!res.ok) {
     throw await buildApiError(res, `download failed (${res.status})`);
   }
@@ -417,7 +419,7 @@ export async function downloadChanges(cursor: number, limit = 500): Promise<Down
 }
 
 export async function fetchSnapshot(): Promise<SnapshotResponse> {
-  const res = await authedFetch("/api/v1/sync/snapshot");
+  const res = await authedFetch("/sync/snapshot");
   if (!res.ok) {
     throw await buildApiError(res, `snapshot failed (${res.status})`);
   }
@@ -525,7 +527,7 @@ export async function invalidateSettingsCache(): Promise<void> {
 // Single-flight so callers that all find the cache expired at once send one
 // request, not a burst that could trip the route's rate limit.
 const loadSettings = singleFlight(async (): Promise<UserSettingsDto> => {
-  const res = await authedFetch("/api/v1/sync/settings");
+  const res = await authedFetch("/sync/settings");
   if (!res.ok) {
     throw await buildApiError(res, `failed to fetch settings (${res.status})`);
   }
@@ -565,7 +567,7 @@ export type UpdateSettingsRequest = Partial<
 
 /** Bearer-token requests need no CSRF protection (docs/security.md §2). */
 export async function updateSettings(patch: UpdateSettingsRequest): Promise<UserSettingsDto> {
-  const res = await authedFetch("/api/v1/sync/settings", {
+  const res = await authedFetch("/sync/settings", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -627,7 +629,7 @@ export async function serverSupportsRestorePoints(): Promise<boolean> {
     return cached.supported;
   }
   try {
-    const res = await fetchWithTimeout(`${device.serverUrl}/api/v1/version`);
+    const res = await fetchWithTimeout(`${device.serverUrl}${SYNC_API_PATH}/version`);
     if (!res.ok) return false;
     const body = (await res.json()) as { restorePoints?: unknown };
     const supported = body.restorePoints === true;
@@ -643,7 +645,7 @@ export function resetRestorePointsSupportCache(): void {
 }
 
 export async function listRestorePoints(): Promise<RestorePointMeta[]> {
-  const res = await authedFetch("/api/v1/restore-points");
+  const res = await authedFetch("/restore-points");
   if (!res.ok) {
     throw await buildApiError(res, `listing restore points failed (${res.status})`);
   }
@@ -652,7 +654,7 @@ export async function listRestorePoints(): Promise<RestorePointMeta[]> {
 
 export async function uploadRestorePoint(point: RestorePointUpload): Promise<RestorePointMeta> {
   const res = await authedFetch(
-    "/api/v1/restore-points",
+    "/restore-points",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -668,7 +670,7 @@ export async function uploadRestorePoint(point: RestorePointUpload): Promise<Res
 
 export async function downloadRestorePoint(id: string): Promise<RestorePointDownload> {
   const res = await authedFetch(
-    `/api/v1/restore-points/${encodeURIComponent(id)}`,
+    `/restore-points/${encodeURIComponent(id)}`,
     {},
     RESTORE_POINT_TRANSFER_TIMEOUT_MS,
   );
@@ -679,7 +681,7 @@ export async function downloadRestorePoint(id: string): Promise<RestorePointDown
 }
 
 export async function setRestorePointPinned(id: string, pinned: boolean): Promise<RestorePointMeta> {
-  const res = await authedFetch(`/api/v1/restore-points/${encodeURIComponent(id)}`, {
+  const res = await authedFetch(`/restore-points/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ pinned }),
@@ -691,14 +693,14 @@ export async function setRestorePointPinned(id: string, pinned: boolean): Promis
 }
 
 export async function deleteRestorePoint(id: string): Promise<void> {
-  const res = await authedFetch(`/api/v1/restore-points/${encodeURIComponent(id)}`, { method: "DELETE" });
+  const res = await authedFetch(`/restore-points/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (!res.ok) {
     throw await buildApiError(res, `deleting the restore point failed (${res.status})`);
   }
 }
 
 export async function reportRestoreApplied(id: string, mode: "merge" | "exact", partial: boolean): Promise<void> {
-  const res = await authedFetch(`/api/v1/restore-points/${encodeURIComponent(id)}/applied`, {
+  const res = await authedFetch(`/restore-points/${encodeURIComponent(id)}/applied`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode, partial }),
@@ -723,7 +725,7 @@ export interface DeviceListEntry {
 }
 
 export async function listDevices(): Promise<DeviceListEntry[]> {
-  const res = await authedFetch("/api/v1/devices");
+  const res = await authedFetch("/devices");
   if (!res.ok) {
     throw await buildApiError(res, `listing devices failed (${res.status})`);
   }
@@ -736,7 +738,7 @@ export async function sendTabToServer(
   targetDeviceId: string,
   body: { id: string; envelope: unknown },
 ): Promise<{ delivered: boolean }> {
-  const res = await authedFetch(`/api/v1/devices/${encodeURIComponent(targetDeviceId)}/send-tab`, {
+  const res = await authedFetch(`/devices/${encodeURIComponent(targetDeviceId)}/send-tab`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -762,7 +764,7 @@ export async function serverSupportsSendTab(): Promise<boolean> {
     return cached.supported;
   }
   try {
-    const res = await fetchWithTimeout(`${device.serverUrl}/api/v1/version`);
+    const res = await fetchWithTimeout(`${device.serverUrl}${SYNC_API_PATH}/version`);
     if (!res.ok) return false;
     const body = (await res.json()) as { sendTab?: unknown };
     const supported = body.sendTab === true;
@@ -801,7 +803,7 @@ export async function serverSupportsRulesets(): Promise<boolean> {
   if (cached && cached.serverUrl === device.serverUrl && Date.now() - cached.at < RULESETS_SUPPORT_TTL_MS) {
     return cached.supported;
   }
-  const res = await fetchWithTimeout(`${device.serverUrl}/api/v1/version`);
+  const res = await fetchWithTimeout(`${device.serverUrl}${SYNC_API_PATH}/version`);
   if (!res.ok) throw await buildApiError(res, `version check failed (${res.status})`);
   const body = (await res.json()) as { rulesets?: unknown };
   const supported = body.rulesets === true;
@@ -815,7 +817,7 @@ export function resetRulesetsSupportCache(): void {
 
 /** The rulesets this device is assigned to. Possibly none. */
 export async function fetchOwnRulesets(): Promise<OwnRulesetDto[]> {
-  const res = await authedFetch("/api/v1/rulesets/self");
+  const res = await authedFetch("/rulesets/self");
   if (!res.ok) {
     throw await buildApiError(res, `fetching rulesets failed (${res.status})`);
   }

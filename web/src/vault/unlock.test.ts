@@ -77,7 +77,7 @@ describe("unlocking the vault", () => {
     await client.unlockAccountKey(PASSWORD);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/auth/me");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/xenon/v1/auth/me");
     expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(PASSWORD);
     expect([...keyring.getAccountKey()!]).toEqual([...accountKey]);
     keyring.lockVault();

@@ -60,7 +60,7 @@ export function handleTabSend(frame: TabSendFrame): Promise<ReceiveOutcome> {
   const run = queue.then(() => process(frame));
   queue = run.catch(() => undefined);
   return run.catch((e): ReceiveOutcome => {
-    console.warn("HelixSync: could not handle a sent tab", e);
+    console.warn("Xenon Sync: could not handle a sent tab", e);
     return "malformed";
   });
 }

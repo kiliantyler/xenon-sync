@@ -90,7 +90,7 @@ describe("CSRF header", () => {
     await c.deleteAccount("correct horse battery staple");
 
     expect(call(1).method).toBe("DELETE");
-    expect(call(1).url).toBe("/api/v1/auth/account");
+    expect(call(1).url).toBe("/api/xenon/v1/auth/account");
     expect(call(1).headers["X-CSRF-Token"]).toBe("tok-123");
   }, 30_000);
 
@@ -204,12 +204,12 @@ describe("password handling (SEC-01)", () => {
 
     const result = await login("a@example.com", PASSWORD);
 
-    expect(call(0).url).toBe("/api/v1/auth/prelogin");
+    expect(call(0).url).toBe("/api/xenon/v1/auth/prelogin");
     expect(call(0).body).toEqual({ email: "a@example.com" });
-    expect(call(1).url).toBe("/api/v1/auth/login");
+    expect(call(1).url).toBe("/api/xenon/v1/auth/login");
     const sent = call(1).body as { email: string; authKey: string };
     // Known answer for this password and salt (also pinned in crypto tests).
-    expect(sent).toEqual({ email: "a@example.com", authKey: "tqH-3QMYG1E9dVNKuW_VspmWeN5oe86XQf6RarodStQ" });
+    expect(sent).toEqual({ email: "a@example.com", authKey: "BJcb-PITbTlNq3dShTWV2uBCShsBfkQ93D3QXI_ytcw" });
     expect(JSON.stringify(call(1).body)).not.toContain(PASSWORD);
     expect(result.csrfToken).toBe("csrf-1");
   }, 30_000);
@@ -280,10 +280,10 @@ describe("recoverAccount", () => {
     const newCode = await recoverAccount("a@example.com", code.toLowerCase().replace(/-/g, " "), NEW_PASSWORD);
 
     const recovery = await deriveRecoveryKeys(parseRecoveryCode(code));
-    expect(call(0).url).toBe("/api/v1/auth/recover/prepare");
+    expect(call(0).url).toBe("/api/xenon/v1/auth/recover/prepare");
     expect(call(0).body).toEqual({ email: "a@example.com", recoveryAuthKey: recovery.authKey });
 
-    expect(call(1).url).toBe("/api/v1/auth/recover/complete");
+    expect(call(1).url).toBe("/api/xenon/v1/auth/recover/complete");
     const sent = call(1).body as Record<string, string>;
     expect(sent.recoveryAuthKey).toBe(recovery.authKey);
     for (const secret of [NEW_PASSWORD, code, newCode]) {
@@ -340,9 +340,9 @@ describe("regenerateRecoveryCode", () => {
     const code = await regenerateRecoveryCode(PASSWORD);
 
     expect(call(1).method).toBe("PATCH");
-    expect(call(1).url).toBe("/api/v1/auth/recovery-code");
+    expect(call(1).url).toBe("/api/xenon/v1/auth/recovery-code");
     const sent = call(1).body as Record<string, string>;
-    expect(sent.currentAuthKey).toBe("tqH-3QMYG1E9dVNKuW_VspmWeN5oe86XQf6RarodStQ");
+    expect(sent.currentAuthKey).toBe("BJcb-PITbTlNq3dShTWV2uBCShsBfkQ93D3QXI_ytcw");
     const recovery = await deriveRecoveryKeys(parseRecoveryCode(code));
     expect(sent.recoveryAuthKey).toBe(recovery.authKey);
     expect(unwrapAccountKey(recovery.kek, sent.recoveryWrappedAk)).toEqual(accountKey);
@@ -378,11 +378,11 @@ describe("login with device", () => {
       .mockResolvedValueOnce(jsonResponse({}));
 
     await c.createAuthRequest("a@example.com", "pk");
-    expect(call(0).url).toBe("/api/v1/auth/requests");
+    expect(call(0).url).toBe("/api/xenon/v1/auth/requests");
     expect(call(0).body).toEqual({ email: "a@example.com", kind: "web", publicKey: "pk" });
 
     await expect(c.pollAuthRequest("r-1", "s-1")).resolves.toEqual({ status: "pending" });
-    expect(call(1).url).toBe("/api/v1/auth/requests/r-1/poll");
+    expect(call(1).url).toBe("/api/xenon/v1/auth/requests/r-1/poll");
     expect(call(1).body).toEqual({ secret: "s-1" });
 
     await expect(c.pollAuthRequest("r-1", "s-1")).resolves.toEqual({
@@ -414,8 +414,8 @@ describe("deleteAccount", () => {
 
     await expect(deleteAccount(PASSWORD)).resolves.toBeUndefined();
 
-    expect(call(0).url).toBe("/api/v1/auth/me");
-    expect(call(1).body).toEqual({ authKey: "tqH-3QMYG1E9dVNKuW_VspmWeN5oe86XQf6RarodStQ" });
+    expect(call(0).url).toBe("/api/xenon/v1/auth/me");
+    expect(call(1).body).toEqual({ authKey: "BJcb-PITbTlNq3dShTWV2uBCShsBfkQ93D3QXI_ytcw" });
     expect(JSON.stringify(call(1).body)).not.toContain(PASSWORD);
   }, 30_000);
 
@@ -456,7 +456,7 @@ describe("getServerVersion", () => {
     );
 
     await expect(getServerVersion()).resolves.toMatchObject({ registrationEnabled: false });
-    expect(call(0).url).toBe("/api/v1/version");
+    expect(call(0).url).toBe("/api/xenon/v1/version");
   });
 
   it("tolerates a server that predates the field", async () => {
@@ -474,7 +474,7 @@ describe("backups", () => {
     const status = { enabled: true, offReason: null, cron: "0 3 * * *", keepLast: 7, nextRunAt: null, files: [], history: [] };
     fetchMock.mockResolvedValueOnce(jsonResponse(status));
     expect(await getBackupStatus()).toEqual(status);
-    expect(call(0)).toMatchObject({ url: "/api/v1/backups", method: "GET", credentials: "include" });
+    expect(call(0)).toMatchObject({ url: "/api/xenon/v1/backups", method: "GET", credentials: "include" });
   });
 });
 
@@ -483,7 +483,7 @@ describe("restore points", () => {
     const { listRestorePoints } = await client();
     fetchMock.mockResolvedValueOnce(jsonResponse({ points: [{ id: "p1", pinned: false }] }));
     expect(await listRestorePoints()).toEqual([{ id: "p1", pinned: false }]);
-    expect(call(0)).toMatchObject({ url: "/api/v1/restore-points", method: "GET", credentials: "include" });
+    expect(call(0)).toMatchObject({ url: "/api/xenon/v1/restore-points", method: "GET", credentials: "include" });
   });
 
   it("pins with the CSRF token and the protocol version", async () => {
@@ -492,7 +492,7 @@ describe("restore points", () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ id: "p1", pinned: true }));
     expect(await setRestorePointPinned("p1", true)).toEqual({ id: "p1", pinned: true });
     expect(call(0)).toMatchObject({
-      url: "/api/v1/restore-points/p1",
+      url: "/api/xenon/v1/restore-points/p1",
       method: "PATCH",
       body: { pinned: true },
     });
@@ -505,7 +505,7 @@ describe("restore points", () => {
     setCsrfToken("tok");
     fetchMock.mockResolvedValueOnce(noContent());
     await expect(deleteRestorePoint("p/1")).resolves.toBeUndefined();
-    expect(call(0).url).toBe("/api/v1/restore-points/p%2F1");
+    expect(call(0).url).toBe("/api/xenon/v1/restore-points/p%2F1");
     expect(call(0).method).toBe("DELETE");
     expect(call(0).headers["X-CSRF-Token"]).toBe("tok");
     expect(call(0).headers["X-Protocol-Version"]).toBe("1");

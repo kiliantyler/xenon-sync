@@ -11,7 +11,7 @@ import { BookmarksNotReadyError, type CaptureMode } from "./snapshot";
 import { drainOutbox } from "./outbox";
 import { isRestoreRunning } from "./state";
 
-export const RESTORE_POINT_ALARM = "helixsync-restore-point";
+export const RESTORE_POINT_ALARM = "xenonsync-restore-point";
 const SCHEDULE_PERIOD_MINUTES = 24 * 60;
 const SCHEDULE_FIRST_DELAY_MINUTES = 30;
 
@@ -52,13 +52,13 @@ async function makeAutomaticPoint(
     if (!(await automaticPointsEnabled())) return undefined;
     const built = await createQueuedRestorePoint(kind, mode, { skipIfHash: options.skipIfHash });
     if (!built) return undefined;
-    void drainOutbox().catch((e) => console.warn("HelixSync: restore point upload failed", e));
+    void drainOutbox().catch((e) => console.warn("Xenon Sync: restore point upload failed", e));
     return built.treeHash;
   } catch (err) {
     if (err instanceof BookmarksNotReadyError) {
-      console.log(`HelixSync: ${kind} restore point skipped, bookmarks not ready`);
+      console.log(`Xenon Sync: ${kind} restore point skipped, bookmarks not ready`);
     } else {
-      console.warn(`HelixSync: ${kind} restore point failed`, err);
+      console.warn(`Xenon Sync: ${kind} restore point failed`, err);
     }
     return undefined;
   }
@@ -97,7 +97,7 @@ export async function createPreImportPoint(): Promise<void> {
     const live = await readLiveBookmarks();
     if (live.nodes.length === 0 || live.unmapped === 0) return;
   } catch (err) {
-    console.warn("HelixSync: pre-import restore point check failed", err);
+    console.warn("Xenon Sync: pre-import restore point check failed", err);
     return;
   }
   await makeAutomaticPoint("pre_import", { kind: "mapped-only" }, { duringImport: true });
@@ -134,6 +134,6 @@ export async function drainRestorePointOutbox(): Promise<void> {
   try {
     await drainOutbox();
   } catch (err) {
-    console.warn("HelixSync: restore point upload failed", err);
+    console.warn("Xenon Sync: restore point upload failed", err);
   }
 }

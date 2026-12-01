@@ -215,7 +215,7 @@ export interface RulesetsRecord {
   appliedFolderRules?: { excluded: string[]; included: string[] };
 }
 
-export interface HelixSyncDB extends DBSchema {
+export interface XenonSyncDB extends DBSchema {
   device: {
     key: "self";
     value: DeviceRecord;
@@ -289,11 +289,11 @@ export interface HelixSyncDB extends DBSchema {
   };
 }
 
-let dbPromise: Promise<IDBPDatabase<HelixSyncDB>> | null = null;
+let dbPromise: Promise<IDBPDatabase<XenonSyncDB>> | null = null;
 
-export function getDb(): Promise<IDBPDatabase<HelixSyncDB>> {
+export function getDb(): Promise<IDBPDatabase<XenonSyncDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<HelixSyncDB>("helixsync", 10, {
+    dbPromise = openDB<XenonSyncDB>("xenonsync", 10, {
       async upgrade(db, oldVersion, _newVersion, transaction) {
         if (oldVersion < 1) {
           db.createObjectStore("device", { keyPath: "id" });

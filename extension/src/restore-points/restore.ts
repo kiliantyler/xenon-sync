@@ -164,7 +164,7 @@ async function runRestore(request: RestoreRequest, resumeJob: RestoreJobRecord |
       await reportRestoreApplied(request.pointId, request.mode, request.scope !== "all");
     } catch (err) {
       // The restore is done; this only feeds the point's "last restored" time.
-      console.warn("HelixSync: could not report the restore to the server", err);
+      console.warn("Xenon Sync: could not report the restore to the server", err);
     }
     await deleteRestoreJob();
     setRestoreProgress({
@@ -177,7 +177,7 @@ async function runRestore(request: RestoreRequest, resumeJob: RestoreJobRecord |
     });
   } catch (err) {
     const error = toRestoreError(err);
-    console.error("HelixSync: restore failed", err);
+    console.error("Xenon Sync: restore failed", err);
     // A failed run is reported, not resumed: only an interrupted worker resumes.
     await deleteRestoreJob().catch(() => {});
     setRestoreProgress({

@@ -4,16 +4,16 @@ use std::sync::Arc;
 
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::Utc;
-use helixsync_server::config::Config;
-use helixsync_server::housekeeping;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::sync::compaction;
-use helixsync_server::sync::model::SnapshotObject;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::housekeeping;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::sync::compaction;
+use xenon_sync_server::sync::model::SnapshotObject;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -65,10 +65,10 @@ fn state_for(pool: PgPool) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -86,10 +86,10 @@ fn state_with_tombstone_retention(pool: PgPool, retention_secs: i64) -> AppState
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -107,10 +107,10 @@ fn state_with_inactive_device_grace_period(pool: PgPool, grace_period_secs: i64)
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -128,10 +128,10 @@ fn state_with_never_synced_device_grace_period(pool: PgPool, grace_period_secs: 
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -142,13 +142,13 @@ fn server_for_state(state: AppState) -> TestServer {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     TestServer::new_with_config(make_service, config)
 }
 
 async fn register_and_login(server: &TestServer, email: &str) {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -164,7 +164,7 @@ async fn register_and_login(server: &TestServer, email: &str) {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (String, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -204,7 +204,7 @@ fn bookmark_op(
 
 async fn upload(server: &TestServer, token: &str, op: serde_json::Value) {
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(token)
         .json(&json!({ "operations": [op] }))
@@ -214,7 +214,7 @@ async fn upload(server: &TestServer, token: &str, op: serde_json::Value) {
 
 async fn download(server: &TestServer, token: &str, cursor: i64) -> axum_test::TestResponse {
     server
-        .get(&format!("/api/v1/sync/changes?cursor={cursor}"))
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
         .authorization_bearer(token)
         .await
 }
@@ -384,7 +384,7 @@ async fn reconnecting_device_gets_cursor_too_old_and_resyncs_via_snapshot(pool: 
     assert_eq!(stale_body["error"], json!("cursor_too_old"));
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_b)
         .await;
     snapshot_res.assert_status_ok();
@@ -606,7 +606,7 @@ async fn terminal_operation_survives_its_own_retention_window(pool: PgPool) {
         "payload": {}
     });
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [delete_op] }))
@@ -641,7 +641,7 @@ async fn terminal_operation_survives_its_own_retention_window(pool: PgPool) {
 
     // The object is still excluded from a new snapshot either way.
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -704,7 +704,7 @@ async fn edit_after_compaction_is_accepted_not_rejected(pool: PgPool) {
         "payload": { "title": "Renamed after compaction" }
     });
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [rename_op] }))
@@ -760,7 +760,7 @@ async fn device_sequence_does_not_reset_after_full_compaction(pool: PgPool) {
     // It must be `duplicate`, never accepted.
     let replayed_op = bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 2, 3, "Replayed");
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [replayed_op] }))
@@ -785,7 +785,7 @@ async fn device_sequence_does_not_reset_after_full_compaction(pool: PgPool) {
     let mut next_op = bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 4, "Still works");
     next_op["deviceSequence"] = json!(3);
     let res2 = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [next_op] }))
@@ -823,7 +823,7 @@ async fn retry_of_compacted_upload_is_reported_duplicate_not_sequence_conflict(p
 
     // Retry the exact same op.
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token_a)
         .json(&json!({ "operations": [op] }))
@@ -993,7 +993,7 @@ async fn snapshot_route_falls_back_to_uncompressed_legacy_data(pool: PgPool) {
     .unwrap();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1022,7 +1022,7 @@ async fn expired_history_visit_baked_into_base_snapshot_is_pruned(pool: PgPool) 
     let user_id = user_id_for_email(&pool, "juno@example.com").await;
 
     server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(&token_a)
         .json(&json!({ "historyRetention": "7d" }))
         .await
@@ -1088,7 +1088,7 @@ async fn expired_history_visit_baked_into_base_snapshot_is_pruned(pool: PgPool) 
     .unwrap();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1586,7 +1586,7 @@ async fn stale_lamport_delete_does_not_erase_a_later_concurrent_update(pool: PgP
     };
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1595,7 +1595,7 @@ async fn stale_lamport_delete_does_not_erase_a_later_concurrent_update(pool: PgP
     compaction::run_once(&state).await.unwrap();
 
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1619,10 +1619,10 @@ async fn closed_tab_does_not_resurrect_after_its_tombstone_ages_out(pool: PgPool
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let server = server_for_state(state.clone());
@@ -1657,7 +1657,7 @@ async fn closed_tab_does_not_resurrect_after_its_tombstone_ages_out(pool: PgPool
 
     // The tab is already gone from the snapshot.
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1707,7 +1707,7 @@ async fn closed_tab_does_not_resurrect_after_its_tombstone_ages_out(pool: PgPool
 
     // The tombstone is gone, but the winning `close` op still hides the tab.
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -1817,7 +1817,7 @@ async fn compaction_with_lagging_device_keeps_stats_equal_to_snapshot(pool: PgPo
 
     // `/snapshot` always computes "as of now"; compare against it.
     let snapshot_res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token_a)
         .await;
     snapshot_res.assert_status_ok();
@@ -2042,7 +2042,7 @@ async fn snapshot_hands_over_the_chain_of_an_encrypted_object_and_compaction_kee
     }
 
     let snapshot: serde_json::Value = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token)
         .await
         .json();
@@ -2066,7 +2066,7 @@ async fn snapshot_hands_over_the_chain_of_an_encrypted_object_and_compaction_kee
     assert_eq!(count_operations(&pool, user_id).await, 0);
 
     let snapshot: serde_json::Value = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token)
         .await
         .json();
@@ -2084,7 +2084,7 @@ async fn snapshot_hands_over_the_chain_of_an_encrypted_object_and_compaction_kee
     )
     .await;
     let snapshot: serde_json::Value = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token)
         .await
         .json();

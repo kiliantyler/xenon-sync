@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "Saját üzemeltetésű, adatvédelem-központú böngészőszinkronizálás a Helium és más Chromium-alapú böngészők számára."
@@ -72,7 +72,7 @@
     "message": "A böngésző csatlakoztatása"
   },
   "setup_subtitle": {
-    "message": "Jelentkezz be a HelixSync-fiókoddal a szinkronizálás megkezdéséhez."
+    "message": "Jelentkezz be a Xenon Sync-fiókoddal a szinkronizálás megkezdéséhez."
   },
   "setup_serverUrl": {
     "message": "Szerver URL-címe"
@@ -138,7 +138,7 @@
     "message": "Hagyd jóvá egy másik böngészőben"
   },
   "devicewait_body": {
-    "message": "Nyisd meg a HelixSyncet egy olyan böngészőben, amely már csatlakoztatva van ehhez a fiókhoz, és hagyd jóvá ott a kérést. Csak akkor hagyd jóvá, ha az a böngésző ezt a kifejezést mutatja:"
+    "message": "Nyisd meg a Xenon Syncet egy olyan böngészőben, amely már csatlakoztatva van ehhez a fiókhoz, és hagyd jóvá ott a kérést. Csak akkor hagyd jóvá, ha az a böngésző ezt a kifejezést mutatja:"
   },
   "devicewait_waiting": {
     "message": "Várakozás a jóváhagyásra…"
@@ -597,7 +597,7 @@
     "message": "Ez a visszaállítási pont nem olvasható, ezért nem lett alkalmazva."
   },
   "rp_err_updateNeeded": {
-    "message": "Frissítsd a HelixSync bővítményt a visszaállítási pont használatához."
+    "message": "Frissítsd a Xenon Sync bővítményt a visszaállítási pont használatához."
   },
   "rp_err_offline": {
     "message": "A szerver nem érhető el."

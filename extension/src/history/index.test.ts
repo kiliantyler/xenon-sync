@@ -361,7 +361,7 @@ describe("bulk backfill: chunked import", () => {
     const uploadedOps = uploadOperationsMock.mock.calls.map((call) => (call[0] as LocalOperation[])[0]);
     expect(uploadedOps.length).toBeGreaterThanOrEqual(1);
 
-    const startLogs = logSpy.mock.calls.filter((call) => call[0] === "HelixSync: bulk history upload starting");
+    const startLogs = logSpy.mock.calls.filter((call) => call[0] === "Xenon Sync: bulk history upload starting");
     expect(startLogs).toHaveLength(uploadedOps.length);
 
     for (let i = 0; i < uploadedOps.length; i++) {

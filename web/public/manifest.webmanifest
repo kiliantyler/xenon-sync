@@ -1,7 +1,7 @@
 {
-  "name": "HelixSync",
-  "short_name": "HelixSync",
-  "description": "Your HelixSync account: devices, sync status and a read-only vault of your bookmarks, history and open tabs.",
+  "name": "Xenon Sync",
+  "short_name": "Xenon Sync",
+  "description": "Your Xenon Sync account: devices, sync status and a read-only vault of your bookmarks, history and open tabs.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

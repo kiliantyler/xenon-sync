@@ -121,9 +121,9 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       vi.useFakeTimers();
       const mockEnqueue = vi.fn();
 
-      const tab1 = { id: 1, windowId: 10, url: "https://helixsync.test/page", title: "Loading...", active: true } as chrome.tabs.Tab;
-      const tab2 = { id: 1, windowId: 10, url: "https://helixsync.test/page", title: "Site Name", active: true } as chrome.tabs.Tab;
-      const tab3 = { id: 1, windowId: 10, url: "https://helixsync.test/page", title: "Article Title - Site Name", active: true } as chrome.tabs.Tab;
+      const tab1 = { id: 1, windowId: 10, url: "https://xenonsync.test/page", title: "Loading...", active: true } as chrome.tabs.Tab;
+      const tab2 = { id: 1, windowId: 10, url: "https://xenonsync.test/page", title: "Site Name", active: true } as chrome.tabs.Tab;
+      const tab3 = { id: 1, windowId: 10, url: "https://xenonsync.test/page", title: "Article Title - Site Name", active: true } as chrome.tabs.Tab;
 
       // Event 1: Initial load title
       handleTabUpdated(1, { title: "Loading..." }, tab1, mockEnqueue);
@@ -161,8 +161,8 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       vi.useFakeTimers();
       const mockEnqueue = vi.fn();
 
-      const tabWithTitle = { id: 1, windowId: 10, url: "https://helixsync.test/old", title: "Old Title", active: true } as chrome.tabs.Tab;
-      const tabWithNewUrl = { id: 1, windowId: 10, url: "https://helixsync.test/new", title: "New Title", active: true } as chrome.tabs.Tab;
+      const tabWithTitle = { id: 1, windowId: 10, url: "https://xenonsync.test/old", title: "Old Title", active: true } as chrome.tabs.Tab;
+      const tabWithNewUrl = { id: 1, windowId: 10, url: "https://xenonsync.test/new", title: "New Title", active: true } as chrome.tabs.Tab;
 
       // Pure title change arms debounce
       handleTabUpdated(1, { title: "Old Title" }, tabWithTitle, mockEnqueue);
@@ -171,7 +171,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
 
       // 100ms later, URL changes: should bypass debounce and enqueue immediately
       vi.advanceTimersByTime(100);
-      handleTabUpdated(1, { url: "https://helixsync.test/new" }, tabWithNewUrl, mockEnqueue);
+      handleTabUpdated(1, { url: "https://xenonsync.test/new" }, tabWithNewUrl, mockEnqueue);
 
       expect(mockEnqueue).toHaveBeenCalledTimes(1);
       expect(mockEnqueue).toHaveBeenCalledWith({
@@ -190,7 +190,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       vi.useFakeTimers();
       const mockEnqueue = vi.fn();
 
-      const tab = { id: 2, windowId: 10, url: "https://helixsync.test", title: "Tab 2", pinned: true, active: true } as chrome.tabs.Tab;
+      const tab = { id: 2, windowId: 10, url: "https://xenonsync.test", title: "Tab 2", pinned: true, active: true } as chrome.tabs.Tab;
 
       handleTabUpdated(2, { title: "Tab 2" }, tab, mockEnqueue);
       expect(pendingTitleDebounce.has(2)).toBe(true);
@@ -268,7 +268,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       vi.useFakeTimers();
       const mockEnqueue = vi.fn();
 
-      const tab = { id: 31, windowId: 1, url: "https://helixsync.test/", title: "New", active: true } as chrome.tabs.Tab;
+      const tab = { id: 31, windowId: 1, url: "https://xenonsync.test/", title: "New", active: true } as chrome.tabs.Tab;
       handleTabUpdated(31, { title: "New" }, tab, mockEnqueue);
       vi.advanceTimersByTime(TAB_TITLE_DEBOUNCE_MS);
       expect(mockEnqueue).toHaveBeenCalledTimes(1);
@@ -345,7 +345,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       vi.useFakeTimers();
       const mockEnqueue = vi.fn();
 
-      const tab = { id: 1, windowId: 1, url: "https://helixsync.test" } as chrome.tabs.Tab;
+      const tab = { id: 1, windowId: 1, url: "https://xenonsync.test" } as chrome.tabs.Tab;
       handleTabUpdated(1, { status: "loading" }, tab, mockEnqueue);
       expect(mockEnqueue).not.toHaveBeenCalled();
       expect(pendingTitleDebounce.has(1)).toBe(false);
@@ -525,7 +525,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
           objectType: "tab",
           objectId: "tab-1",
           operationType: "create",
-          payload: { url: "https://helixsync.test" },
+          payload: { url: "https://xenonsync.test" },
           fields: [],
         },
         {
@@ -620,7 +620,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       getMappingsByLocalIds.mockClear();
       createLocalOperationsBatchMock.mockClear();
 
-      const tab = { id: 300, windowId: 1, url: "https://helixsync.test/p3", title: "Solo" } as chrome.tabs.Tab;
+      const tab = { id: 300, windowId: 1, url: "https://xenonsync.test/p3", title: "Solo" } as chrome.tabs.Tab;
       await flushTabEvents([{ kind: "tabUpdated", tabId: 300, tab }]);
 
       // Before the fast path this paid up to 3 mapping transactions + 2
@@ -633,8 +633,8 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
     });
 
     it("collapses multiple tabUpdated events for the same tab into a single staged operation", async () => {
-      const tab1 = { id: 100, windowId: 1, url: "https://helixsync.test/p1", title: "Version 1" } as chrome.tabs.Tab;
-      const tab2 = { id: 100, windowId: 1, url: "https://helixsync.test/p1", title: "Version 2" } as chrome.tabs.Tab;
+      const tab1 = { id: 100, windowId: 1, url: "https://xenonsync.test/p1", title: "Version 1" } as chrome.tabs.Tab;
+      const tab2 = { id: 100, windowId: 1, url: "https://xenonsync.test/p1", title: "Version 2" } as chrome.tabs.Tab;
 
       await flushTabEvents([
         { kind: "tabUpdated", tabId: 100, tab: tab1 },
@@ -663,7 +663,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       expect(stagedOpsReceived[1]).toMatchObject({ objectType: "window", operationType: "close" });
     });
 
-    it("discards earlier tabUpdated when tabRemoved is in the same batch", async () => {      const tab = { id: 200, windowId: 1, url: "https://helixsync.test/p2", title: "Before Close" } as chrome.tabs.Tab;
+    it("discards earlier tabUpdated when tabRemoved is in the same batch", async () => {      const tab = { id: 200, windowId: 1, url: "https://xenonsync.test/p2", title: "Before Close" } as chrome.tabs.Tab;
 
       await flushTabEvents([
         { kind: "tabUpdated", tabId: 200, tab },
@@ -679,7 +679,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
 
   describe("title-only batches skip the immediate sync nudge", () => {
     it("queues the op but does not nudge a sync for a title-only update", async () => {
-      const tab = { id: 400, windowId: 1, url: "https://helixsync.test/t", title: "Ticker (1)" } as chrome.tabs.Tab;
+      const tab = { id: 400, windowId: 1, url: "https://xenonsync.test/t", title: "Ticker (1)" } as chrome.tabs.Tab;
       await flushTabEvents([{ kind: "tabUpdated", tabId: 400, tab, titleOnly: true }]);
 
       // The op is still durably queued (goes out on the next alarm/push),
@@ -691,7 +691,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
     });
 
     it("still nudges for a real (non-title-only) update", async () => {
-      const tab = { id: 401, windowId: 1, url: "https://helixsync.test/t", title: "T" } as chrome.tabs.Tab;
+      const tab = { id: 401, windowId: 1, url: "https://xenonsync.test/t", title: "T" } as chrome.tabs.Tab;
       await flushTabEvents([{ kind: "tabUpdated", tabId: 401, tab }]);
 
       expect(createLocalOperationsBatchMock).toHaveBeenCalledTimes(1);
@@ -699,8 +699,8 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
     });
 
     it("still nudges for a mixed batch containing a real update", async () => {
-      const ticker = { id: 402, windowId: 1, url: "https://helixsync.test/a", title: "Ticker (2)" } as chrome.tabs.Tab;
-      const nav = { id: 403, windowId: 1, url: "https://helixsync.test/b", title: "Real Nav" } as chrome.tabs.Tab;
+      const ticker = { id: 402, windowId: 1, url: "https://xenonsync.test/a", title: "Ticker (2)" } as chrome.tabs.Tab;
+      const nav = { id: 403, windowId: 1, url: "https://xenonsync.test/b", title: "Real Nav" } as chrome.tabs.Tab;
       await flushTabEvents([
         { kind: "tabUpdated", tabId: 402, tab: ticker, titleOnly: true },
         { kind: "tabUpdated", tabId: 403, tab: nav },
@@ -712,7 +712,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
     it("marks debounced pure-title events titleOnly end to end", () => {
       vi.useFakeTimers();
       const enqueued: QueuedTabEvent[] = [];
-      const tab = { id: 404, windowId: 1, url: "https://helixsync.test/t", title: "T", active: true } as chrome.tabs.Tab;
+      const tab = { id: 404, windowId: 1, url: "https://xenonsync.test/t", title: "T", active: true } as chrome.tabs.Tab;
 
       handleTabUpdated(404, { title: "T" }, tab, (e) => enqueued.push(e));
       vi.advanceTimersByTime(TAB_TITLE_DEBOUNCE_MS);
@@ -723,7 +723,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
 
     it("onSuspend re-enqueue preserves titleOnly without double-enqueue", () => {      vi.useFakeTimers();
       const enqueued: QueuedTabEvent[] = [];
-      const tab = { id: 405, windowId: 1, url: "https://helixsync.test/t", title: "T", active: true } as chrome.tabs.Tab;
+      const tab = { id: 405, windowId: 1, url: "https://xenonsync.test/t", title: "T", active: true } as chrome.tabs.Tab;
 
       handleTabUpdated(405, { title: "T" }, tab, (e) => enqueued.push(e));
       expect(pendingTitleDebounce.has(405)).toBe(true);
@@ -737,7 +737,7 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
 
     it("onSuspend flush also drains background-stashed titles (no timer involved)", () => {
       const enqueued: QueuedTabEvent[] = [];
-      const tab = { id: 406, windowId: 1, url: "https://helixsync.test/b", title: "B", active: false } as chrome.tabs.Tab;
+      const tab = { id: 406, windowId: 1, url: "https://xenonsync.test/b", title: "B", active: false } as chrome.tabs.Tab;
 
       handleTabUpdated(406, { title: "B" }, tab, (e) => enqueued.push(e));
       expect(enqueued).toHaveLength(0);
@@ -773,8 +773,8 @@ describe("EXT-05: Redundant Tab Update Op Churn During Progressive Navigation", 
       expect(onUpdatedListener).toBeDefined();
       expect(onRemovedListener).toBeDefined();
 
-      const tab1 = { id: 77, windowId: 1, url: "https://helixsync.test", title: "T1", active: true } as chrome.tabs.Tab;
-      const tab2 = { id: 77, windowId: 1, url: "https://helixsync.test", title: "T2", active: true } as chrome.tabs.Tab;
+      const tab1 = { id: 77, windowId: 1, url: "https://xenonsync.test", title: "T1", active: true } as chrome.tabs.Tab;
+      const tab2 = { id: 77, windowId: 1, url: "https://xenonsync.test", title: "T2", active: true } as chrome.tabs.Tab;
 
       onUpdatedListener!(77, { title: "T1" }, tab1);
       expect(pendingTitleDebounce.has(77)).toBe(true);

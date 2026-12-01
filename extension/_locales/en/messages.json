@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "Self-hosted, privacy-first browser synchronization for Helium and other Chromium browsers."
@@ -72,7 +72,7 @@
     "message": "Connect this browser"
   },
   "setup_subtitle": {
-    "message": "Sign in with your HelixSync account to start syncing."
+    "message": "Sign in with your Xenon Sync account to start syncing."
   },
   "setup_serverUrl": {
     "message": "Server URL"
@@ -138,7 +138,7 @@
     "message": "Approve on another browser"
   },
   "devicewait_body": {
-    "message": "Open HelixSync on a browser that's already connected to this account and approve the request there. Approve it only if that browser shows this phrase:"
+    "message": "Open Xenon Sync on a browser that's already connected to this account and approve the request there. Approve it only if that browser shows this phrase:"
   },
   "devicewait_waiting": {
     "message": "Waiting for approval…"
@@ -597,7 +597,7 @@
     "message": "This restore point can't be read, so it was not applied."
   },
   "rp_err_updateNeeded": {
-    "message": "Update the HelixSync extension to use this restore point."
+    "message": "Update the Xenon Sync extension to use this restore point."
   },
   "rp_err_offline": {
     "message": "Could not reach the server."

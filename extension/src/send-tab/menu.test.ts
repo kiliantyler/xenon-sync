@@ -55,9 +55,9 @@ describe("refreshSendTabMenu", () => {
     const others = await refreshSendTabMenu();
     expect(others.map((d) => d.id)).toEqual(["a", "b"]);
     expect(created.map((m) => [m.id, m.parentId, m.title])).toEqual([
-      ["helixsync-send-tab", undefined, "sendtab_menuTitle"],
-      ["helixsync-send-tab:a", "helixsync-send-tab", "Phone && Tablet"],
-      ["helixsync-send-tab:b", "helixsync-send-tab", "Desktop"],
+      ["xenonsync-send-tab", undefined, "sendtab_menuTitle"],
+      ["xenonsync-send-tab:a", "xenonsync-send-tab", "Phone && Tablet"],
+      ["xenonsync-send-tab:b", "xenonsync-send-tab", "Desktop"],
     ]);
     expect(created.every((m) => m.contexts.join() === "page,link")).toBe(true);
   });
@@ -92,7 +92,7 @@ describe("handleMenuClick", () => {
 
   it("sends the link when one was clicked, with no title", async () => {
     await handleMenuClick(
-      { menuItemId: "helixsync-send-tab:a", linkUrl: "https://link.test/", pageUrl: "https://page.test/" } as never,
+      { menuItemId: "xenonsync-send-tab:a", linkUrl: "https://link.test/", pageUrl: "https://page.test/" } as never,
       { url: "https://page.test/", title: "Page" } as never,
       hooks,
     );
@@ -102,7 +102,7 @@ describe("handleMenuClick", () => {
 
   it("sends the page with its title otherwise", async () => {
     await handleMenuClick(
-      { menuItemId: "helixsync-send-tab:a", pageUrl: "https://page.test/" } as never,
+      { menuItemId: "xenonsync-send-tab:a", pageUrl: "https://page.test/" } as never,
       { url: "https://page.test/", title: "Page" } as never,
       hooks,
     );
@@ -111,7 +111,7 @@ describe("handleMenuClick", () => {
 
   it("flashes a failure and ignores other menu items", async () => {
     sendTabToDevice.mockResolvedValue({ ok: false, reason: "offline" });
-    await handleMenuClick({ menuItemId: "helixsync-send-tab:a", pageUrl: "https://page.test/" } as never, undefined, hooks);
+    await handleMenuClick({ menuItemId: "xenonsync-send-tab:a", pageUrl: "https://page.test/" } as never, undefined, hooks);
     expect(hooks.flashBadge).toHaveBeenCalledWith("!");
 
     sendTabToDevice.mockClear();

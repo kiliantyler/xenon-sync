@@ -9,7 +9,7 @@
 // a cooldown. `ensureConnected` is cheap and idempotent, so every wake path
 // (including the alarm) calls it to reconnect.
 import { getDevice } from "../storage/db";
-import { fetchSettings, invalidateSettingsCache, refreshAccessToken } from "./client";
+import { SYNC_API_PATH, fetchSettings, invalidateSettingsCache, refreshAccessToken } from "./client";
 
 type ChangesAvailableHandler = () => void;
 type AuthRequestHandler = () => void;
@@ -116,7 +116,7 @@ export function onTabSend(handler: TabSendHandler): void {
 function wsUrlFor(serverUrl: string): string {
   const url = new URL(serverUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.pathname = `${url.pathname.replace(/\/$/, "")}/api/v1/ws`;
+  url.pathname = `${url.pathname.replace(/\/$/, "")}${SYNC_API_PATH}/ws`;
   url.search = "";
   return url.toString();
 }
@@ -153,7 +153,7 @@ function startConnect(): Promise<void> {
   if (!connectPromise) {
     connectPromise = connect()
       .catch((e) => {
-        console.warn("HelixSync: WebSocket reconnect failed", e);
+        console.warn("Xenon Sync: WebSocket reconnect failed", e);
         scheduleReconnect();
       })
       .finally(() => {
@@ -181,7 +181,7 @@ async function connect(): Promise<void> {
     try {
       accessToken = await refreshAccessToken(device.serverUrl);
     } catch (e) {
-      console.warn("HelixSync: failed to refresh access token before WebSocket connect", e);
+      console.warn("Xenon Sync: failed to refresh access token before WebSocket connect", e);
       scheduleReconnect();
       return;
     }
@@ -191,7 +191,7 @@ async function connect(): Promise<void> {
   try {
     ws = new WebSocket(wsUrlFor(device.serverUrl));
   } catch (e) {
-    console.warn("HelixSync: failed to open WebSocket", e);
+    console.warn("Xenon Sync: failed to open WebSocket", e);
     scheduleReconnect();
     return;
   }

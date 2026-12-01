@@ -1,3 +1,4 @@
+import { API_BASE } from "../api/client";
 // The decrypted vault, in memory only. It is dropped when the keyring locks
 // (idle, logout) and never written anywhere.
 import { useSyncExternalStore } from "react";
@@ -39,7 +40,7 @@ export function clearVault(): void {
 
 onLock(clearVault);
 
-const API_BASE: string = import.meta.env.VITE_API_BASE_URL ?? "";
+
 
 /** Downloads the snapshot and decrypts it in a worker. A second call while one
  * is running is ignored. A no-op while locked. */

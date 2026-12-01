@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "面向 Helium 和其他 Chromium 内核浏览器的自托管、隐私优先的浏览器同步工具。"
@@ -72,7 +72,7 @@
     "message": "连接此浏览器"
   },
   "setup_subtitle": {
-    "message": "使用你的 HelixSync 账户登录以开始同步。"
+    "message": "使用你的 Xenon Sync 账户登录以开始同步。"
   },
   "setup_serverUrl": {
     "message": "服务器 URL"
@@ -138,7 +138,7 @@
     "message": "在另一个浏览器上批准"
   },
   "devicewait_body": {
-    "message": "在已连接到此账户的浏览器上打开 HelixSync，并在那里批准该请求。只有当该浏览器显示的短语与下面一致时才批准："
+    "message": "在已连接到此账户的浏览器上打开 Xenon Sync，并在那里批准该请求。只有当该浏览器显示的短语与下面一致时才批准："
   },
   "devicewait_waiting": {
     "message": "等待批准…"
@@ -576,7 +576,7 @@
     "message": "无法读取此还原点，因此未应用。"
   },
   "rp_err_updateNeeded": {
-    "message": "请更新 HelixSync 扩展以使用此还原点。"
+    "message": "请更新 Xenon Sync 扩展以使用此还原点。"
   },
   "rp_err_offline": {
     "message": "无法连接到服务器。"

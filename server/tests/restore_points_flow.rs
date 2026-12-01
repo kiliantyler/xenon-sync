@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::config::{Config, RestorePointLimits};
-use helixsync_server::housekeeping;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::{Config, RestorePointLimits};
+use xenon_sync_server::housekeeping;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -60,10 +60,10 @@ fn state_for(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -75,7 +75,7 @@ fn server_for(state: AppState) -> TestServer {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     TestServer::new_with_config(make_service, config)
 }
 
@@ -89,7 +89,7 @@ fn limits(f: impl FnOnce(&mut RestorePointLimits)) -> Config {
 /// CSRF token.
 async fn register(server: &TestServer, email: &str) -> String {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -107,7 +107,7 @@ async fn register(server: &TestServer, email: &str) -> String {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -145,7 +145,7 @@ fn point_body(id: Uuid, kind: &str, filler: usize) -> Value {
 
 async fn upload(server: &TestServer, token: &str, body: &Value) -> axum_test::TestResponse {
     server
-        .post("/api/v1/restore-points")
+        .post("/api/xenon/v1/restore-points")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(token)
         .json(body)
@@ -160,7 +160,7 @@ async fn upload_ok(server: &TestServer, token: &str, id: Uuid, kind: &str, fille
 
 async fn list_ids(server: &TestServer, token: &str) -> Vec<Uuid> {
     let res = server
-        .get("/api/v1/restore-points")
+        .get("/api/xenon/v1/restore-points")
         .authorization_bearer(token)
         .await;
     res.assert_status_ok();
@@ -180,7 +180,7 @@ async fn set_pinned(
     pinned: bool,
 ) -> axum_test::TestResponse {
     server
-        .patch(&format!("/api/v1/restore-points/{id}"))
+        .patch(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(token)
         .json(&json!({ "pinned": pinned }))
@@ -220,7 +220,7 @@ async fn round_trip_upload_list_get_pin_applied_delete(pool: PgPool) {
     assert_eq!(list_ids(&server, &token).await, vec![id]);
 
     let res = server
-        .get(&format!("/api/v1/restore-points/{id}"))
+        .get(&format!("/api/xenon/v1/restore-points/{id}"))
         .authorization_bearer(&token)
         .await;
     res.assert_status_ok();
@@ -233,21 +233,21 @@ async fn round_trip_upload_list_get_pin_applied_delete(pool: PgPool) {
     assert_eq!(res.json::<Value>()["pinned"], true);
 
     let res = server
-        .post(&format!("/api/v1/restore-points/{id}/applied"))
+        .post(&format!("/api/xenon/v1/restore-points/{id}/applied"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token)
         .json(&json!({ "mode": "merge", "partial": false }))
         .await;
     res.assert_status(StatusCode::NO_CONTENT);
     let listed: Value = server
-        .get("/api/v1/restore-points")
+        .get("/api/xenon/v1/restore-points")
         .authorization_bearer(&token)
         .await
         .json();
     assert!(!listed["points"][0]["lastRestoredAt"].is_null());
 
     let res = server
-        .post(&format!("/api/v1/restore-points/{id}/applied"))
+        .post(&format!("/api/xenon/v1/restore-points/{id}/applied"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token)
         .json(&json!({ "mode": "bogus", "partial": false }))
@@ -259,7 +259,7 @@ async fn round_trip_upload_list_get_pin_applied_delete(pool: PgPool) {
     assert!(actual > 0);
 
     let res = server
-        .delete(&format!("/api/v1/restore-points/{id}"))
+        .delete(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&token)
         .await;
@@ -310,7 +310,7 @@ async fn other_accounts_points_are_not_found(pool: PgPool) {
     upload_ok(&server, &owner, id, "manual", 10).await;
 
     server
-        .get(&format!("/api/v1/restore-points/{id}"))
+        .get(&format!("/api/xenon/v1/restore-points/{id}"))
         .authorization_bearer(&other)
         .await
         .assert_status(StatusCode::NOT_FOUND);
@@ -318,13 +318,13 @@ async fn other_accounts_points_are_not_found(pool: PgPool) {
         .await
         .assert_status(StatusCode::NOT_FOUND);
     server
-        .delete(&format!("/api/v1/restore-points/{id}"))
+        .delete(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&other)
         .await
         .assert_status(StatusCode::NOT_FOUND);
     server
-        .post(&format!("/api/v1/restore-points/{id}/applied"))
+        .post(&format!("/api/xenon/v1/restore-points/{id}/applied"))
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&other)
         .json(&json!({ "mode": "merge", "partial": false }))
@@ -341,7 +341,7 @@ async fn a_revoked_device_is_rejected(pool: PgPool) {
     let (device_id, token) = register_device(&server, "rev@example.com", "Laptop").await;
 
     server
-        .post(&format!("/api/v1/devices/{device_id}/revoke"))
+        .post(&format!("/api/xenon/v1/devices/{device_id}/revoke"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_ok();
@@ -360,25 +360,25 @@ async fn web_session_can_list_pin_and_delete_but_not_download(pool: PgPool) {
     upload_ok(&server, &token, id, "manual", 10).await;
 
     // No bearer token: the saved session cookie authenticates.
-    let res = server.get("/api/v1/restore-points").await;
+    let res = server.get("/api/xenon/v1/restore-points").await;
     res.assert_status_ok();
     assert_eq!(res.json::<Value>()["points"].as_array().unwrap().len(), 1);
 
     server
-        .get(&format!("/api/v1/restore-points/{id}"))
+        .get(&format!("/api/xenon/v1/restore-points/{id}"))
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 
     // CSRF is required on writes.
     server
-        .patch(&format!("/api/v1/restore-points/{id}"))
+        .patch(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .json(&json!({ "pinned": true }))
         .await
         .assert_status(StatusCode::FORBIDDEN);
 
     let res = server
-        .patch(&format!("/api/v1/restore-points/{id}"))
+        .patch(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .add_header("x-csrf-token", &csrf)
         .json(&json!({ "pinned": true }))
@@ -387,7 +387,7 @@ async fn web_session_can_list_pin_and_delete_but_not_download(pool: PgPool) {
     assert_eq!(res.json::<Value>()["pinned"], true);
 
     server
-        .delete(&format!("/api/v1/restore-points/{id}"))
+        .delete(&format!("/api/xenon/v1/restore-points/{id}"))
         .add_header("x-protocol-version", "1")
         .add_header("x-csrf-token", &csrf)
         .await
@@ -452,7 +452,7 @@ async fn writes_need_the_protocol_version_header(pool: PgPool) {
     let (_, token) = register_device(&server, "hdr@example.com", "Laptop").await;
 
     server
-        .post("/api/v1/restore-points")
+        .post("/api/xenon/v1/restore-points")
         .authorization_bearer(&token)
         .json(&point_body(Uuid::now_v7(), "manual", 10))
         .await
@@ -460,7 +460,7 @@ async fn writes_need_the_protocol_version_header(pool: PgPool) {
 
     // Reads still work without it.
     server
-        .get("/api/v1/restore-points")
+        .get("/api/xenon/v1/restore-points")
         .authorization_bearer(&token)
         .await
         .assert_status_ok();
@@ -495,7 +495,7 @@ async fn automatic_kinds_are_refused_when_disabled(pool: PgPool) {
     let (_, token) = register_device(&server, "auto@example.com", "Laptop").await;
 
     let res = server
-        .patch("/api/v1/sync/settings")
+        .patch("/api/xenon/v1/sync/settings")
         .authorization_bearer(&token)
         .json(&json!({ "restorePointsAutomatic": false }))
         .await;
@@ -516,7 +516,7 @@ async fn automatic_kinds_are_refused_when_disabled(pool: PgPool) {
     upload_ok(&server, &token, Uuid::now_v7(), "manual", 10).await;
 
     let settings: Value = server
-        .get("/api/v1/sync/settings")
+        .get("/api/xenon/v1/sync/settings")
         .authorization_bearer(&token)
         .await
         .json();
@@ -701,7 +701,7 @@ async fn account_delete_cascades_and_device_delete_keeps_points(pool: PgPool) {
     assert!(row.device_id.is_none());
 
     // The web session still lists it, with no device name.
-    let listed: Value = server.get("/api/v1/restore-points").await.json();
+    let listed: Value = server.get("/api/xenon/v1/restore-points").await.json();
     assert_eq!(listed["points"][0]["deviceName"], Value::Null);
 
     sqlx::query!("DELETE FROM users WHERE email = 'cas@example.com'")
@@ -721,12 +721,12 @@ async fn version_stats_and_settings_report_restore_points(pool: PgPool) {
     register(&server, "info@example.com").await;
     let (_, token) = register_device(&server, "info@example.com", "Laptop").await;
 
-    let version: Value = server.get("/api/v1/version").await.json();
+    let version: Value = server.get("/api/xenon/v1/version").await.json();
     assert_eq!(version["restorePoints"], true);
 
     upload_ok(&server, &token, Uuid::now_v7(), "manual", 100).await;
     let stats: Value = server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&token)
         .await
         .json();
@@ -740,7 +740,7 @@ async fn version_stats_and_settings_report_restore_points(pool: PgPool) {
     assert_eq!(stats["storageBytes"], 0);
 
     let settings: Value = server
-        .get("/api/v1/sync/settings")
+        .get("/api/xenon/v1/sync/settings")
         .authorization_bearer(&token)
         .await
         .json();

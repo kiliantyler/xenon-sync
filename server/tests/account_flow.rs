@@ -8,17 +8,17 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::auth::account::delete_user_by_email;
-use helixsync_server::auth::extractors::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME};
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::{
-    RateLimiter, ACCOUNT_DELETE_LIMIT, PASSWORD_CHANGE_LIMIT, REGISTER_LIMIT,
-};
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::auth::account::delete_user_by_email;
+use xenon_sync_server::auth::extractors::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME};
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::{
+    RateLimiter, ACCOUNT_DELETE_LIMIT, PASSWORD_CHANGE_LIMIT, REGISTER_LIMIT,
+};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -67,10 +67,10 @@ fn state_for(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -84,7 +84,7 @@ fn browser(state: &AppState) -> TestServer {
         ..Default::default()
     };
     TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         config,
     )
@@ -107,7 +107,7 @@ const PASSWORD: &str = "correct horse battery staple";
 /// Registers `email` through `browser` and returns its CSRF token.
 async fn register(browser: &TestServer, email: &str) -> String {
     let res = browser
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json(email, PASSWORD))
         .await;
     res.assert_status_ok();
@@ -125,7 +125,7 @@ struct DeviceTokens {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> DeviceTokens {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -156,7 +156,7 @@ fn bookmark_op(sequence: i64) -> serde_json::Value {
 
 async fn upload_one_op(server: &TestServer, access_token: &str) {
     let res = server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(access_token)
         .json(&json!({ "operations": [bookmark_op(1)] }))
@@ -248,7 +248,7 @@ async fn disabled_registration_returns_403_with_its_own_error_code(pool: PgPool)
     let server = browser(&state);
 
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&register_json("closed@example.com", PASSWORD))
         .await;
     res.assert_status(StatusCode::FORBIDDEN);
@@ -280,7 +280,7 @@ async fn disabled_registration_is_refused_before_validation_and_hashing(pool: Pg
     let server = browser(&state);
 
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": "not-an-email",
             "authKey": "not-a-valid-auth-key",
@@ -314,7 +314,7 @@ async fn disabled_registration_is_still_rate_limited(pool: PgPool) {
     let mut statuses = Vec::new();
     for i in 0..(REGISTER_LIMIT.limit + 1) {
         let res = server
-            .post("/api/v1/auth/register")
+            .post("/api/xenon/v1/auth/register")
             .json(&register_json(&format!("closed-{i}@example.com"), PASSWORD))
             .await;
         statuses.push(res.status_code());
@@ -355,7 +355,7 @@ async fn disabled_registration_does_not_affect_login_or_device_registration(pool
         },
     ));
     closed
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({
             "email": "existing@example.com",
             "authKey": common::test_auth_key(PASSWORD),
@@ -368,7 +368,7 @@ async fn disabled_registration_does_not_affect_login_or_device_registration(pool
 #[sqlx::test(migrations = "./migrations")]
 async fn version_reports_whether_registration_is_enabled(pool: PgPool) {
     let open = browser(&state_for(pool.clone(), test_config()));
-    let body: serde_json::Value = open.get("/api/v1/version").await.json();
+    let body: serde_json::Value = open.get("/api/xenon/v1/version").await.json();
     assert_eq!(body["registrationEnabled"], true);
     // Additive: the existing fields are unchanged.
     assert_eq!(body["apiVersion"], "v1");
@@ -381,7 +381,7 @@ async fn version_reports_whether_registration_is_enabled(pool: PgPool) {
             ..test_config()
         },
     ));
-    let body: serde_json::Value = closed.get("/api/v1/version").await.json();
+    let body: serde_json::Value = closed.get("/api/xenon/v1/version").await.json();
     assert_eq!(body["registrationEnabled"], false);
 }
 
@@ -399,13 +399,13 @@ async fn self_revoke_kills_the_access_token_and_the_refresh_token_immediately(po
     // Fill the revocation cache with "active", so the assertions below prove
     // the cache was updated and not merely that the DB row changed.
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&device.access_token)
         .await
         .assert_status_ok();
 
     let res = devices
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .authorization_bearer(&device.access_token)
         .await;
     res.assert_status(StatusCode::NO_CONTENT);
@@ -413,12 +413,12 @@ async fn self_revoke_kills_the_access_token_and_the_refresh_token_immediately(po
 
     // The access token stops working right away, not after the cache TTL.
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&device.access_token)
         .await
         .assert_status_unauthorized();
     devices
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&device.access_token)
         .json(&json!({ "operations": [bookmark_op(1)] }))
@@ -427,7 +427,7 @@ async fn self_revoke_kills_the_access_token_and_the_refresh_token_immediately(po
 
     // So does the refresh token, so the device can't mint a new access token.
     server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": device.refresh_token }))
         .await
         .assert_status_unauthorized();
@@ -464,7 +464,7 @@ async fn self_revoke_kills_the_access_token_and_the_refresh_token_immediately(po
 
     // A repeat is just a request from a revoked device.
     devices
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .authorization_bearer(&device.access_token)
         .await
         .assert_status_unauthorized();
@@ -484,14 +484,14 @@ async fn self_revoke_route_is_not_shadowed_by_the_id_route(pool: PgPool) {
     // path-parse 400 or a 404/405.
     server.clear_cookies();
     server
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .await
         .assert_status_unauthorized();
 
     // A web session (even with a valid CSRF token) is not a device, so it
     // cannot use the self route.
     let login = server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({
             "email": "routes@example.com",
             "authKey": common::test_auth_key(PASSWORD),
@@ -503,14 +503,17 @@ async fn self_revoke_route_is_not_shadowed_by_the_id_route(pool: PgPool) {
         .unwrap()
         .to_string();
     server
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_unauthorized();
 
     // The dashboard's revoke-by-id still works.
     server
-        .post(&format!("/api/v1/devices/{}/revoke", device.device_id))
+        .post(&format!(
+            "/api/xenon/v1/devices/{}/revoke",
+            device.device_id
+        ))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_ok();
@@ -526,18 +529,18 @@ async fn self_revoke_only_affects_the_calling_device(pool: PgPool) {
     let phone = register_device(&server, "two-devices@example.com", "Phone").await;
 
     devices
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .authorization_bearer(&laptop.access_token)
         .await
         .assert_status(StatusCode::NO_CONTENT);
 
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&phone.access_token)
         .await
         .assert_status_ok();
     server
-        .post("/api/v1/devices/credentials/refresh")
+        .post("/api/xenon/v1/devices/credentials/refresh")
         .json(&json!({ "refreshToken": phone.refresh_token }))
         .await
         .assert_status_ok();
@@ -551,7 +554,7 @@ async fn self_revoke_disconnects_the_devices_websocket(pool: PgPool) {
     register(&server, "ws-self@example.com").await;
     let device = register_device(&server, "ws-self@example.com", "Laptop").await;
     let user_id: Uuid = {
-        let res = server.get("/api/v1/auth/me").await;
+        let res = server.get("/api/xenon/v1/auth/me").await;
         res.json::<serde_json::Value>()["id"]
             .as_str()
             .unwrap()
@@ -565,7 +568,7 @@ async fn self_revoke_disconnects_the_devices_websocket(pool: PgPool) {
     state.ws_registry.register(user_id, device.device_id, tx);
 
     devices
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .authorization_bearer(&device.access_token)
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -591,7 +594,7 @@ async fn delete_account_with_a_wrong_auth_key_is_refused_and_deletes_nothing(poo
     let before = rows_owned_by(&pool, user_id).await;
 
     let res = server
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", &csrf)
         .json(&delete_json("not the right password"))
         .await;
@@ -601,9 +604,9 @@ async fn delete_account_with_a_wrong_auth_key_is_refused_and_deletes_nothing(poo
     assert_eq!(audit_count(&pool, "account_delete_failed").await, 1);
     assert_eq!(audit_count(&pool, "account_deleted").await, 0);
     // Still logged in, and the device still works.
-    server.get("/api/v1/auth/me").await.assert_status_ok();
+    server.get("/api/xenon/v1/auth/me").await.assert_status_ok();
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&device.access_token)
         .await
         .assert_status_ok();
@@ -617,7 +620,7 @@ async fn delete_account_rejects_something_that_is_not_an_auth_key(pool: PgPool) 
 
     // A raw password sent by mistake must never reach the hash check.
     server
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", &csrf)
         .json(&json!({ "authKey": PASSWORD }))
         .await
@@ -633,13 +636,13 @@ async fn delete_account_requires_a_csrf_token_and_a_session(pool: PgPool) {
 
     // Session cookie present, no CSRF header.
     server
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .json(&delete_json(PASSWORD))
         .await
         .assert_status_forbidden();
     // Wrong CSRF header.
     server
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", "not-the-token")
         .json(&delete_json(PASSWORD))
         .await
@@ -649,7 +652,7 @@ async fn delete_account_requires_a_csrf_token_and_a_session(pool: PgPool) {
     // No session at all, even with a header that would otherwise match.
     server.clear_cookies();
     server
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", &csrf)
         .json(&delete_json(PASSWORD))
         .await
@@ -665,7 +668,7 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
     let browser_b = browser(&state);
     let csrf = register(&browser_a, "doomed@example.com").await;
     browser_b
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({
             "email": "doomed@example.com",
             "authKey": common::test_auth_key(PASSWORD),
@@ -679,11 +682,17 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
 
     // Warm every in-memory cache and fake an open websocket plus the
     // per-device bookkeeping maps, so the purge has something to remove.
-    browser_a.get("/api/v1/auth/me").await.assert_status_ok();
-    browser_b.get("/api/v1/auth/me").await.assert_status_ok();
+    browser_a
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
+    browser_b
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
     for device in [&laptop, &phone] {
         devices
-            .get("/api/v1/devices")
+            .get("/api/xenon/v1/devices")
             .authorization_bearer(&device.access_token)
             .await
             .assert_status_ok();
@@ -709,7 +718,7 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
     );
 
     let res = browser_a
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", &csrf)
         .json(&delete_json(PASSWORD))
         .await;
@@ -755,21 +764,21 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
     // Credentials die immediately, despite the caches having said "valid"
     // a moment ago: both browsers' sessions and both device tokens.
     browser_a
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
     browser_b
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
     for device in [&laptop, &phone] {
         devices
-            .get("/api/v1/devices")
+            .get("/api/xenon/v1/devices")
             .authorization_bearer(&device.access_token)
             .await
             .assert_status_unauthorized();
         browser_a
-            .post("/api/v1/devices/credentials/refresh")
+            .post("/api/xenon/v1/devices/credentials/refresh")
             .json(&json!({ "refreshToken": device.refresh_token }))
             .await
             .assert_status_unauthorized();
@@ -784,7 +793,7 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
 
     // The account can no longer log in...
     browser_b
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({
             "email": "doomed@example.com",
             "authKey": common::test_auth_key(PASSWORD),
@@ -815,7 +824,7 @@ async fn delete_account_leaves_other_accounts_untouched(pool: PgPool) {
         .all(|(table, n)| *n >= 1 || *table == "sync_cursors"));
 
     victim
-        .delete("/api/v1/auth/account")
+        .delete("/api/xenon/v1/auth/account")
         .add_header("x-csrf-token", &victim_csrf)
         .json(&delete_json(PASSWORD))
         .await
@@ -823,14 +832,17 @@ async fn delete_account_leaves_other_accounts_untouched(pool: PgPool) {
 
     assert_eq!(rows_owned_by(&pool, bystander_id).await, before);
     // The other account's session and device token keep working.
-    bystander.get("/api/v1/auth/me").await.assert_status_ok();
+    bystander
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&bystander_device.access_token)
         .await
         .assert_status_ok();
     bystander
-        .post("/api/v1/auth/logout")
+        .post("/api/xenon/v1/auth/logout")
         .add_header("x-csrf-token", &bystander_csrf)
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -847,7 +859,7 @@ async fn delete_account_attempts_are_rate_limited(pool: PgPool) {
     let mut statuses = Vec::new();
     for _ in 0..(ACCOUNT_DELETE_LIMIT.limit + 1) {
         let res = server
-            .delete("/api/v1/auth/account")
+            .delete("/api/xenon/v1/auth/account")
             .add_header("x-csrf-token", &csrf)
             .json(&delete_json("wrong password"))
             .await;
@@ -862,7 +874,7 @@ async fn delete_account_attempts_are_rate_limited(pool: PgPool) {
     assert_eq!(*statuses.last().unwrap(), StatusCode::TOO_MANY_REQUESTS);
     // The throttle is on deletion only: the owner can still log in.
     server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({
             "email": "limited@example.com",
             "authKey": common::test_auth_key(PASSWORD),
@@ -890,7 +902,7 @@ async fn password_change_attempts_are_rate_limited(pool: PgPool) {
     let mut statuses = Vec::new();
     for _ in 0..(PASSWORD_CHANGE_LIMIT.limit + 1) {
         let res = server
-            .patch("/api/v1/auth/password")
+            .patch("/api/xenon/v1/auth/password")
             .add_header("x-csrf-token", &csrf)
             .json(&body)
             .await;
@@ -917,7 +929,7 @@ async fn session_request_whose_account_vanished_mid_request_gets_401(pool: PgPoo
     let server = browser(&state);
     register(&server, "racer@example.com").await;
     // Caches the session as valid.
-    server.get("/api/v1/auth/me").await.assert_status_ok();
+    server.get("/api/xenon/v1/auth/me").await.assert_status_ok();
 
     delete_user_by_email(&pool, "racer@example.com")
         .await
@@ -925,7 +937,7 @@ async fn session_request_whose_account_vanished_mid_request_gets_401(pool: PgPoo
         .expect("the account existed");
 
     server
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
 }
@@ -945,7 +957,7 @@ async fn device_request_whose_account_vanished_mid_request_gets_401(pool: PgPool
         .expect("the account existed");
 
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(&device.access_token)
         .json(&json!({ "operations": [bookmark_op(2)] }))
@@ -953,7 +965,7 @@ async fn device_request_whose_account_vanished_mid_request_gets_401(pool: PgPool
         .assert_status_unauthorized();
 }
 
-// --- Operator delete (`helixsync-server delete-account <email>`) ---
+// --- Operator delete (`xenon-sync-server delete-account <email>`) ---
 
 #[sqlx::test(migrations = "./migrations")]
 async fn operator_delete_removes_the_account_and_frees_the_email(pool: PgPool) {

@@ -68,7 +68,7 @@ pub async fn ensure_no_other_sessions(options: &PgConnectOptions) -> anyhow::Res
     let _ = conn.close().await;
     if others > 0 {
         bail!(
-            "{others} other connection(s) to the database are open: stop the HelixSync server first (for example `docker compose stop server`), then run this again"
+            "{others} other connection(s) to the database are open: stop the Xenon Sync server first (for example `docker compose stop server`), then run this again"
         );
     }
     Ok(())
@@ -141,7 +141,7 @@ pub async fn run(
     let latest = known.iter().copied().max().unwrap_or(0);
     if backup_version > latest {
         bail!(
-            "this backup has schema version {backup_version} but this server only knows up to {latest}: restore it with the same or a newer HelixSync server"
+            "this backup has schema version {backup_version} but this server only knows up to {latest}: restore it with the same or a newer Xenon Sync server"
         );
     }
     if !known.contains(&backup_version) {
@@ -158,7 +158,7 @@ pub async fn run(
     };
     match db_version {
         Some(v) if !known.contains(&v) => bail!(
-            "the database is at schema version {v}, which this server does not know: run the restore with a newer HelixSync server"
+            "the database is at schema version {v}, which this server does not know: run the restore with a newer Xenon Sync server"
         ),
         None if !current_catalog.tables.is_empty() => bail!(
             "the database has tables but no migration history; refusing to replace it"

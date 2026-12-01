@@ -1,6 +1,6 @@
-# HelixSync Deployment
+# Xenon Sync Deployment
 
-This guide covers running and operating a HelixSync server: deployment
+This guide covers running and operating a Xenon Sync server: deployment
 topologies, the reverse proxy, configuration, backups and day-to-day
 operations. The step-by-step install, including the choice between prebuilt
 images, building from source, Portainer and a non-Docker install, is in the
@@ -28,7 +28,7 @@ under `server/migrations/`).
 > reverse proxy in front of `web` (below).
 
 `server` has no host port mapping and is only reachable from other
-containers on the internal `helixsync` docker network. `web`'s nginx
+containers on the internal `xenonsync` docker network. `web`'s nginx
 (`web/nginx.conf`) proxies `/api/*` to `server:8080` and serves the
 dashboard's static assets for everything else, so `web` is the single
 ingress point for both browsers and the extension.
@@ -54,13 +54,13 @@ cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-It pulls `ghcr.io/ghazialibi/helixsync-server:<tag>` and
-`ghcr.io/ghazialibi/helixsync-web:<tag>` (public images, no registry login
+It pulls `ghcr.io/kiliantyler/xenon-sync-server:<tag>` and
+`ghcr.io/kiliantyler/xenon-sync-web:<tag>` (public images, no registry login
 needed — see the
-[server](https://github.com/GhaziAlibi/helixsync/pkgs/container/helixsync-server)
+[server](https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-server)
 and
-[web](https://github.com/GhaziAlibi/helixsync/pkgs/container/helixsync-web)
-package pages for available tags). `HELIXSYNC_VERSION` in `.env` (e.g.
+[web](https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-web)
+package pages for available tags). `XENON_SYNC_VERSION` in `.env` (e.g.
 `1.0.0`) is required and selects the released version to run; the compose
 file refuses to start without it rather than floating on `latest`.
 
@@ -76,7 +76,7 @@ different API origin, you'll need to build your own `web` image with that
 Vite build arg set, rather than using the published one.
 
 Put a reverse proxy (Caddy, Nginx, Traefik, etc.) in front of `web` to
-terminate HTTPS. HelixSync does not bundle TLS termination by default since
+terminate HTTPS. Xenon Sync does not bundle TLS termination by default since
 most self-hosters already run one; a minimal example Caddyfile:
 
 ```caddyfile
@@ -132,7 +132,7 @@ networks and loopback reverse proxies use:
 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.1/32 ::1/128`.
 
 The default is enough for the Caddyfile above, where Caddy joins the same
-`helixsync` docker network as `web` (or reaches it over `localhost`). Only
+`xenonsync` docker network as `web` (or reaches it over `localhost`). Only
 set `WEB_TRUSTED_PROXY_CIDRS` yourself if your reverse proxy connects to
 `web` from outside those ranges, e.g. over a public address or a
 differently-addressed private network.
@@ -187,13 +187,13 @@ being guessed at, and the server logs a warning at startup when it is off.
 ### Closing registration
 
 `ALLOW_REGISTRATION` (default `true`) controls whether
-`POST /api/v1/auth/register` accepts new accounts. **On any
+`POST /api/xenon/v1/auth/register` accepts new accounts. **On any
 internet-reachable instance, create your own account(s) first, then set
 `ALLOW_REGISTRATION=false` and restart `server`.** Otherwise anyone who finds
 the URL can sign up and store data on your server. A closed server answers
 registration attempts with `403` and error code `registration_disabled`
 (before doing any password hashing, but after rate limiting), reports
-`"registrationEnabled": false` from `GET /api/v1/version` — the dashboard uses
+`"registrationEnabled": false` from `GET /api/xenon/v1/version` — the dashboard uses
 that to hide its sign-up form — and keeps serving existing accounts, logins
 and devices as normal.
 
@@ -288,27 +288,27 @@ root can read. The server's settings are the same environment variables as in
 `.env.example`, plus `DATABASE_URL` and `BIND_ADDR` (see `server/.env.example`):
 
 ```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin helixsync
-sudo install -d /opt/helixsync /etc/helixsync
-sudo install -m 0755 server/target/release/helixsync-server /opt/helixsync/
-sudo install -m 0600 /dev/null /etc/helixsync/server.env
-sudoedit /etc/helixsync/server.env     # DATABASE_URL=..., JWT_SIGNING_KEY=..., BIND_ADDR=127.0.0.1:8080, BEHIND_PROXY=true
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin xenonsync
+sudo install -d /opt/xenonsync /etc/xenonsync
+sudo install -m 0755 server/target/release/xenon-sync-server /opt/xenonsync/
+sudo install -m 0600 /dev/null /etc/xenonsync/server.env
+sudoedit /etc/xenonsync/server.env     # DATABASE_URL=..., JWT_SIGNING_KEY=..., BIND_ADDR=127.0.0.1:8080, BEHIND_PROXY=true
 ```
 
-An example systemd unit, `/etc/systemd/system/helixsync.service`:
+An example systemd unit, `/etc/systemd/system/xenonsync.service`:
 
 ```ini
 [Unit]
-Description=HelixSync server
+Description=Xenon Sync server
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
-User=helixsync
-Group=helixsync
-WorkingDirectory=/opt/helixsync
-EnvironmentFile=/etc/helixsync/server.env
-ExecStart=/opt/helixsync/helixsync-server
+User=xenonsync
+Group=xenonsync
+WorkingDirectory=/opt/xenonsync
+EnvironmentFile=/etc/xenonsync/server.env
+ExecStart=/opt/xenonsync/xenon-sync-server
 Restart=on-failure
 NoNewPrivileges=true
 PrivateTmp=true
@@ -318,7 +318,7 @@ ProtectHome=true
 WantedBy=multi-user.target
 ```
 
-Enable it with `sudo systemctl enable --now helixsync`. `GET /readyz` on
+Enable it with `sudo systemctl enable --now xenonsync`. `GET /readyz` on
 `BIND_ADDR` tells you whether it is up and can reach the database.
 
 **What the proxy must do.** The dashboard and the API have to share one origin,
@@ -327,7 +327,7 @@ so one proxy in front of both:
 - serve the dashboard's static files (`web/dist`) for every path, falling back to
   `index.html` for paths that are not a file (the dashboard is a single-page
   app);
-- forward `/api/` to the server, including WebSocket upgrades on `/api/v1/ws`;
+- forward `/api/` to the server, including WebSocket upgrades on `/api/xenon/v1/ws`;
 - terminate TLS and allow request bodies of at least the server's upload limit
   (about 126 MiB; the `web` image's nginx allows 150 MB);
 - overwrite `X-Real-IP` with the real client address. With `BEHIND_PROXY=true`
@@ -358,7 +358,7 @@ database and is not disaster recovery.
 
 ### Turning it on
 
-Set the key in `.env` (both Compose files already mount the `helix-backup`
+Set the key in `.env` (both Compose files already mount the `xenon-backup`
 volume at `/backups`):
 
 ```bash
@@ -387,9 +387,9 @@ that leave the host, not a compromised host.
 ### What gets written
 
 ```
-/backups/helixsync-backup-20261113T030000Z.sql.zst.age            scheduled
-/backups/helixsync-backup-20261113T030000Z-manual.sql.zst.age     backup-now
-/backups/helixsync-backup-20261113T030000Z-prerestore.sql.zst.age before a restore
+/backups/xenonsync-backup-20261113T030000Z.sql.zst.age            scheduled
+/backups/xenonsync-backup-20261113T030000Z-manual.sql.zst.age     backup-now
+/backups/xenonsync-backup-20261113T030000Z-prerestore.sql.zst.age before a restore
 ```
 
 Each file is one consistent snapshot of every table (taken while sync keeps
@@ -419,7 +419,7 @@ key.
 
 The dashboard has a read-only **Backups** page: whether backups are on, the
 schedule and next run, the files in the folder, and the history of recent runs
-(completed, failed, restored). HelixSync has no admin role, so **every account
+(completed, failed, restored). Xenon Sync has no admin role, so **every account
 on the server sees it**; it shows file names, sizes and times, never file
 contents or keys, and it can't start, change or restore anything. Failures show
 only that a run failed; the reason is in the server log. History comes from the
@@ -434,7 +434,7 @@ Run them through Compose; they use the same environment as the server:
 docker compose run --rm server backup-now       # write one backup immediately
 docker compose run --rm server list-backups     # name, time, size, kind
 docker compose run --rm server restore-backup   # restore the newest scheduled or manual file
-docker compose run --rm server restore-backup helixsync-backup-20261113T030000Z.sql.zst.age
+docker compose run --rm server restore-backup xenonsync-backup-20261113T030000Z.sql.zst.age
 ```
 
 Starting, changing or restoring a backup is not possible from the dashboard or
@@ -450,7 +450,7 @@ access to the host can run these commands.
 2. `docker compose run --rm server restore-backup [<file>]`.
 3. The whole file is checked first (decryption, checksum, row counts); a wrong
    key, a damaged or truncated file, a file with anything in it the server did
-   not write, or a backup taken by a newer HelixSync version is refused
+   not write, or a backup taken by a newer Xenon Sync version is refused
    before anything changes.
 4. If the database holds data, you see what will be replaced and must type
    `restore`. A safety backup of the current data
@@ -469,14 +469,14 @@ Restoring on a brand-new server works the same way: start it once so the
 database exists, stop `server`, copy the files into the volume, and run the
 command.
 
-### Reading a backup without HelixSync
+### Reading a backup without Xenon Sync
 
 A file is a plain `psql` script under the encryption and compression, so you
 are not locked in. Into a database that already has the schema (start the
 server once, then stop it):
 
 ```bash
-age -d helixsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U helixsync helixsync
+age -d xenonsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U xenonsync xenonsync
 ```
 
 `age` asks for `BACKUP_ENCRYPTION_KEY` as the passphrase.
@@ -487,8 +487,8 @@ age -d helixsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U helixs
 above:
 
 ```bash
-docker compose exec postgres pg_dump -U helixsync helixsync > backup.sql
-docker compose exec -T postgres psql -U helixsync helixsync < backup.sql   # restore
+docker compose exec postgres pg_dump -U xenonsync xenonsync > backup.sql
+docker compose exec -T postgres psql -U xenonsync xenonsync < backup.sql   # restore
 ```
 
 ### About encrypted data and account removal
@@ -532,7 +532,7 @@ sqlx migrate run --database-url "$DATABASE_URL"
    gone with the host) and the newest backup file from wherever you copy them
    to.
 2. Deploy the stack again, start it once, then `docker compose stop server`.
-3. Put the backup file into the `helix-backup` volume and run
+3. Put the backup file into the `xenon-backup` volume and run
    `docker compose run --rm server restore-backup <file>` (see
    [Restoring](#restoring)). Restoring from a `pg_dump` file instead: load it
    with `psql` into the `postgres` service.
@@ -565,7 +565,7 @@ Compose's container health status) uses this endpoint.
 
 The server logs to standard output: `docker compose logs server`, or the
 journal for the systemd unit above. `RUST_LOG` selects what is logged (default
-`info`; for example `RUST_LOG=info,helixsync_server=debug`), and
+`info`; for example `RUST_LOG=info,xenon_sync_server=debug`), and
 `LOG_FORMAT=json` switches from text lines to one JSON object per line for a
 log collector. The Compose files rotate each container's log at 10 MB, keeping
 three files.
@@ -582,9 +582,9 @@ or through the API, which removes everything under it and takes effect
 immediately:
 
 ```http
-DELETE /api/v1/auth/account
-Cookie: helixsync_session=...; helixsync_csrf=...
-X-CSRF-Token: <the helixsync_csrf value>
+DELETE /api/xenon/v1/auth/account
+Cookie: xenonsync_session=...; xenonsync_csrf=...
+X-CSRF-Token: <the xenonsync_csrf value>
 Content-Type: application/json
 
 { "authKey": "<the account's current authKey>" }
@@ -599,7 +599,7 @@ If an account has to be removed without its holder (a departed user, abuse),
 delete its row; every other table cascades from it:
 
 ```bash
-docker compose exec postgres psql -U helixsync helixsync \
+docker compose exec postgres psql -U xenonsync xenonsync \
   -c "DELETE FROM users WHERE email = 'user@example.com';"
 ```
 
@@ -619,10 +619,10 @@ too, their data on the server can't be decrypted by anyone, and the account
 blocks their email from registering again. Delete it from the server host:
 
 ```bash
-docker compose exec server /app/helixsync-server delete-account user@example.com
+docker compose exec server /app/xenon-sync-server delete-account user@example.com
 ```
 
-(Option E: run `helixsync-server delete-account user@example.com` with the
+(Option E: run `xenon-sync-server delete-account user@example.com` with the
 server's environment.) The command asks you to type `delete`, removes the
 account and everything under it exactly like the dashboard's account
 deletion, and records `account_deleted_by_operator` in the audit log. The

@@ -76,7 +76,7 @@ export function setBulkChunkTargetVisitsForTesting(n: number): void {
 const BULK_HARD_ABORT_BYTES = 90 * 1024 * 1024;
 
 export const HISTORY_IMPORT_TOO_LARGE_MESSAGE =
-  "HelixSync history import too large: narrow the history retention window and retry";
+  "Xenon Sync history import too large: narrow the history retention window and retry";
 
 // A real pause between chunk uploads lowers the CPU duty cycle of a long
 // import (a yield alone wouldn't).
@@ -224,7 +224,7 @@ async function enumerateVisits(
   const urlTimes = new Map<string, Float64Array>();
   for (;;) {
     if (!(await getDevice())) {
-      console.log("HelixSync: bulk history enumerate aborted (device disconnected)", { pageIndex, total });
+      console.log("Xenon Sync: bulk history enumerate aborted (device disconnected)", { pageIndex, total });
       return { total, aborted: true };
     }
     const searchStartedAt = Date.now();
@@ -237,7 +237,7 @@ async function enumerateVisits(
     // Paces only this call's own wait. Pacing a whole page's nested work
     // would compound into sleeps long enough to get the worker idle-killed.
     await paceForWork(Date.now() - searchStartedAt);
-    console.log("HelixSync: bulk history search page", {
+    console.log("Xenon Sync: bulk history search page", {
       pageIndex,
       itemsInPage: items.length,
       queryEndTime,
@@ -311,7 +311,7 @@ async function enumerateVisits(
     }
     let nextQueryEndTime = largestBelow(lastItemTimes, queryEndTime);
     if (nextQueryEndTime === undefined) {
-      console.warn("HelixSync: bulk history page cursor found no in-window time below the current bound", {
+      console.warn("Xenon Sync: bulk history page cursor found no in-window time below the current bound", {
         pageIndex,
         queryEndTime,
         lastItemUrl: lastItem.url,
@@ -319,7 +319,7 @@ async function enumerateVisits(
       nextQueryEndTime = queryEndTime - 1;
     }
     if (!(nextQueryEndTime < queryEndTime)) {
-      console.error("HelixSync: bulk history paging cursor failed to make progress, stopping", {
+      console.error("Xenon Sync: bulk history paging cursor failed to make progress, stopping", {
         pageIndex,
         queryEndTime,
         nextQueryEndTime,
@@ -329,7 +329,7 @@ async function enumerateVisits(
     queryEndTime = nextQueryEndTime;
   }
   await flushSegment();
-  console.log("HelixSync: bulk history enumerate finished", { pages: pageIndex, total });
+  console.log("Xenon Sync: bulk history enumerate finished", { pages: pageIndex, total });
   return { total, aborted: false };
 }
 
@@ -400,7 +400,7 @@ export async function collectHistoryBulk(
   const rulesHash = rules.hash;
   if ((device[fields.rulesetHash] ?? "") !== rulesHash) {
     if (uploadedChunks > 0 || uploadedVisits > 0) {
-      console.log("HelixSync: bulk history rules changed since the checkpoint, restarting the scope", {
+      console.log("Xenon Sync: bulk history rules changed since the checkpoint, restarting the scope", {
         uploadedChunks,
         uploadedVisits,
       });
@@ -416,7 +416,7 @@ export async function collectHistoryBulk(
   }
 
   const startedAt = Date.now();
-  console.log("HelixSync: bulk history collect starting", {
+  console.log("Xenon Sync: bulk history collect starting", {
     cutoffMs,
     effectiveCutoff,
     effectiveEndMs,
@@ -479,12 +479,12 @@ export async function collectHistoryBulk(
     let visitHoursSum = 0;
     for (const count of chunkVisitHours.values()) visitHoursSum += count;
     if (visitHoursSum !== chunkVisitCount) {
-      console.error("HelixSync: bulk history chunk visitHours sum mismatch", {
+      console.error("Xenon Sync: bulk history chunk visitHours sum mismatch", {
         chunkIndex,
         visitHoursSum,
         chunkVisitCount,
       });
-      throw new Error("HelixSync: bulk history chunk visitHours sum mismatch");
+      throw new Error("Xenon Sync: bulk history chunk visitHours sum mismatch");
     }
     const operation: BulkChunkOperation = {
       operationId,
@@ -499,7 +499,7 @@ export async function collectHistoryBulk(
       visitHours: Object.fromEntries(chunkVisitHours),
       chunkBytes,
     };
-    console.log("HelixSync: bulk history chunk ready", {
+    console.log("Xenon Sync: bulk history chunk ready", {
       chunkIndex,
       visitCount: chunkVisitCount,
       segments: chunkSegments.length,
@@ -527,7 +527,7 @@ export async function collectHistoryBulk(
         [fields.uploadedVisits]: uploadedVisits,
       });
     }
-    console.log("HelixSync: bulk history checkpoint persisted", { uploadedChunks, uploadedVisits });
+    console.log("Xenon Sync: bulk history checkpoint persisted", { uploadedChunks, uploadedVisits });
     await sleep(bulkChunkUploadDelayMs);
   };
 
@@ -569,7 +569,7 @@ export async function collectHistoryBulk(
         );
         const encryptMs = Date.now() - encryptStartedAt;
         if (envelope.ciphertext.length > BULK_HARD_ABORT_BYTES) {
-          console.error("HelixSync: bulk history single segment exceeds hard cap", {
+          console.error("Xenon Sync: bulk history single segment exceeds hard cap", {
             ciphertextBytes: envelope.ciphertext.length,
           });
           throw new Error(HISTORY_IMPORT_TOO_LARGE_MESSAGE);
@@ -602,7 +602,7 @@ export async function collectHistoryBulk(
     clearInterval(keepAliveIntervalId);
   }
 
-  console.log("HelixSync: bulk history collect finished", {
+  console.log("Xenon Sync: bulk history collect finished", {
     totalVisitCount,
     chunksFlushedThisRun,
     nextChunkIndex: chunkIndex,
@@ -625,7 +625,7 @@ export async function uploadHistoryBulk(operation: BulkChunkOperation): Promise<
   });
 
   const payloadBytes = operation.chunkBytes;
-  console.log("HelixSync: bulk history upload starting", {
+  console.log("Xenon Sync: bulk history upload starting", {
     operationId: operation.operationId,
     visitCount: operation.visitCount,
     payloadBytes,
@@ -635,12 +635,12 @@ export async function uploadHistoryBulk(operation: BulkChunkOperation): Promise<
   try {
     response = await uploadOperations([operation], BULK_UPLOAD_TIMEOUT_MS);
   } catch (e) {
-    console.error("HelixSync: bulk history upload request failed", e, {
+    console.error("Xenon Sync: bulk history upload request failed", e, {
       elapsedMs: Date.now() - uploadStartedAt,
     });
     throw e;
   }
-  console.log("HelixSync: bulk history upload response", {
+  console.log("Xenon Sync: bulk history upload response", {
     elapsedMs: Date.now() - uploadStartedAt,
     accepted: response.accepted,
     duplicate: response.duplicate,
@@ -653,18 +653,18 @@ export async function uploadHistoryBulk(operation: BulkChunkOperation): Promise<
     throw new Error(HISTORY_IMPORT_TOO_LARGE_MESSAGE);
   }
   if (rejection) {
-    throw new Error(`HelixSync history import rejected: ${rejection.reason}`);
+    throw new Error(`Xenon Sync history import rejected: ${rejection.reason}`);
   }
-  throw new Error("HelixSync history import failed: no acceptance from server");
+  throw new Error("Xenon Sync history import failed: no acceptance from server");
 }
 
 /** One-time bulk import scoped from `cutoffMs`, uploading each chunk as it's
  * ready. Returns without throwing on disconnect. */
 export async function backfillHistoryBulk(cutoffMs: number): Promise<void> {
-  console.log("HelixSync: backfillHistoryBulk called", { cutoffMs });
+  console.log("Xenon Sync: backfillHistoryBulk called", { cutoffMs });
   const device = await getDevice();
   if (!device) {
-    console.log("HelixSync: backfillHistoryBulk skipped (no device)");
+    console.log("Xenon Sync: backfillHistoryBulk skipped (no device)");
     return;
   }
   // The scope is persisted once, before collecting, so every retry derives
@@ -677,21 +677,21 @@ export async function backfillHistoryBulk(cutoffMs: number): Promise<void> {
   if (device.historyBulkCutoffMs === undefined) {
     const current = await getDevice();
     if (!current) {
-      console.log("HelixSync: backfillHistoryBulk skipped (device gone before cutoff persist)");
+      console.log("Xenon Sync: backfillHistoryBulk skipped (device gone before cutoff persist)");
       return;
     }
     await putDevice({ ...current, historyBulkCutoffMs: effectiveCutoff, historyBulkEndMs: effectiveEndMs });
   }
   const result = await collectHistoryBulk(effectiveCutoff, effectiveEndMs, async (operation) => {
     if (!(await getDevice())) {
-      console.log("HelixSync: backfillHistoryBulk skipped chunk upload (device gone)", {
+      console.log("Xenon Sync: backfillHistoryBulk skipped chunk upload (device gone)", {
         objectId: operation.objectId,
       });
       return;
     }
     await uploadHistoryBulk(operation);
   });
-  console.log("HelixSync: backfillHistoryBulk finished", result);
+  console.log("Xenon Sync: backfillHistoryBulk finished", result);
 }
 
 /** Imports visits older than any already imported, down to `cutoffMs`, after
@@ -714,13 +714,13 @@ async function importOlderHistoryPass(cutoffMs: number): Promise<boolean> {
   const device = await getDevice();
   if (!device) return false;
   if (!device.initialImportCompletedAt) {
-    console.log("HelixSync: older history import skipped (initial import not complete)");
+    console.log("Xenon Sync: older history import skipped (initial import not complete)");
     return false;
   }
   if (device.historyOlderCutoffMs === undefined) {
     const coveredFromMs = device.historyBulkCutoffMs;
     if (coveredFromMs === undefined || !(cutoffMs < coveredFromMs)) {
-      console.log("HelixSync: older history import has nothing older than already imported", {
+      console.log("Xenon Sync: older history import has nothing older than already imported", {
         cutoffMs,
         coveredFromMs,
       });
@@ -732,7 +732,7 @@ async function importOlderHistoryPass(cutoffMs: number): Promise<boolean> {
   if (scoped?.historyOlderCutoffMs === undefined || scoped.historyOlderEndMs === undefined) return false;
   const olderCutoff = scoped.historyOlderCutoffMs;
   const olderEnd = scoped.historyOlderEndMs;
-  console.log("HelixSync: older history import starting", { cutoffMs: olderCutoff, endMs: olderEnd });
+  console.log("Xenon Sync: older history import starting", { cutoffMs: olderCutoff, endMs: olderEnd });
   const result = await collectHistoryBulk(
     olderCutoff,
     olderEnd,
@@ -742,7 +742,7 @@ async function importOlderHistoryPass(cutoffMs: number): Promise<boolean> {
     },
     OLDER_SCOPE,
   );
-  console.log("HelixSync: older history import finished", result);
+  console.log("Xenon Sync: older history import finished", result);
   if (result.aborted) return false;
   const current = await getDevice();
   if (!current) return false;

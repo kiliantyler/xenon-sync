@@ -1,165 +1,69 @@
 name: Release
+run-name: Release ${{ inputs.tag }}
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Version to release, such as v1.2.3", required: true, type: string }
+      sha: { description: "Full SHA of the commit to release; empty for the head of main", required: false, type: string }
 
-permissions: {}
+permissions:
+  contents: read
 
-# Serialisation is per job (see each job's `concurrency`), not per workflow
-# run: the `publish-chrome-web-store` job waits for a human approval, and a
-# workflow-level group would keep the whole run — and everything queued behind
-# it — occupied for as long as that approval is pending.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
 
-# Every third-party action is pinned to a full commit SHA (the trailing
-# comment names the release it is), and none runs in a job that can write to
-# the repository or holds publishing secrets. `${{ }}` expressions never go
-# into a `run:` script; they are passed through `env:` and read as "$VAR".
 jobs:
-  # Nothing below that tags, pushes an image or publishes an extension runs
-  # until this passes. Releases run only on main: a manual run from any other
-  # branch skips every job.
-  ci:
-    if: github.ref == 'refs/heads/main'
+  preflight:
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
-
-  # Computes the release version for this run. On a push to main:
-  #   - if VERSION was changed by this push (i.e. bumped by hand), that
-  #     value is used as-is and tagged.
-  #   - otherwise the patch component is bumped automatically, committed
-  #     back to main, and tagged.
-  # On a manual run, the patch component is bumped the same way when VERSION
-  # is already tagged, so re-releasing never reuses a version the stores
-  # have seen (they reject one); an untagged VERSION is used as-is.
-  # On pull requests, nothing is committed/tagged — VERSION is only read,
-  # for build-only validation. On pushes this runs after `ci`, so a tag and
-  # a bump commit only ever follow a green build.
-  # Runs only when server/, web/ or extension/ changed (`ci` detects it; a
-  # manual run or a push that changed VERSION counts as all of them), so a
-  # docs-only push releases nothing and bumps no version.
-  version:
-    needs: ci
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.ci.result == 'success' && (needs.ci.outputs.server == 'true' || needs.ci.outputs.web == 'true' || needs.ci.outputs.extension == 'true') }}
-    runs-on: ubuntu-latest
-    concurrency:
-      group: release-version
-      cancel-in-progress: false
-    permissions:
-      contents: write
+      actions: read # to look up checks that already passed
     outputs:
-      version: ${{ steps.final.outputs.version }}
-      owner: ${{ steps.owner.outputs.lc }}
+      registry_owner: ${{ steps.registry.outputs.owner }}
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      verified: ${{ steps.check.outputs.verified }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: check
+        uses: MaudeCode/.github/actions/release-preflight@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
         with:
-          fetch-depth: 0
+          tag: ${{ inputs.tag }}
+          sha: ${{ inputs.sha }}
+          checks: |
+            ci.yml: Server (fmt, clippy, tests)
+            ci.yml: Extension (typecheck, tests, build)
+            ci.yml: Web (typecheck, tests, build)
+            ci.yml: Audit (npm, cargo)
 
-      - id: owner
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: echo "lc=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - id: registry
+        shell: bash
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
 
-      - name: Check whether VERSION was manually bumped in this push
-        id: diff
-        if: github.event_name == 'push'
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: |
-          # A new branch or a force push leaves no usable "before"; keep VERSION.
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
-            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BEFORE" "$AFTER" | grep -qx 'VERSION'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+  freeze:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    permissions: { statuses: write, pull-requests: read, actions: read }
+    steps:
+      - uses: MaudeCode/.github/actions/release-freeze@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+        with: { mode: start }
 
-      - name: Check whether VERSION is already tagged (manual run)
-        id: tagged
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          tag="v$(tr -d '[:space:]' < VERSION)"
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null \
-            || git ls-remote --exit-code --tags origin "$tag" >/dev/null 2>&1; then
-            echo "tagged=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "tagged=false" >> "$GITHUB_OUTPUT"
-          fi
+  # Runs only when CI has not already passed on this commit.
+  verify:
+    needs: preflight
+    if: needs.preflight.outputs.verified != 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
 
-      - name: Auto-bump patch version
-        if: (github.event_name == 'push' && steps.diff.outputs.changed == 'false') || (github.event_name == 'workflow_dispatch' && steps.tagged.outputs.tagged == 'true')
-        run: |
-          current=$(tr -d '[:space:]' < VERSION)
-          IFS='.' read -r major minor patch <<< "$current"
-          new_version="$major.$minor.$((patch + 1))"
-          echo "$new_version" > VERSION
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add VERSION
-          git commit -m "chore: bump version to $new_version"
-          git push origin HEAD:main
-
-      - name: Sync manifest and Cargo versions with VERSION
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: |
-          version=$(tr -d '[:space:]' < VERSION)
-          changed=false
-          for manifest in extension/chrome/manifest.json extension/firefox/manifest.json; do
-            current=$(jq -r '.version' "$manifest")
-            if [ "$current" != "$version" ]; then
-              jq --arg v "$version" '.version = $v' "$manifest" > "$manifest.tmp"
-              mv "$manifest.tmp" "$manifest"
-              git add "$manifest"
-              changed=true
-            fi
-          done
-          .github/scripts/set-cargo-version.sh "$version"
-          if ! git diff --quiet -- server/Cargo.toml server/Cargo.lock; then
-            git add server/Cargo.toml server/Cargo.lock
-            changed=true
-          fi
-          if [ "$changed" = true ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git commit -m "chore: sync manifest and Cargo versions to $version"
-            git push origin HEAD:main
-          fi
-
-      - name: Tag release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          version=$(tr -d '[:space:]' < VERSION)
-          tag="v$version"
-          if git rev-parse "$tag" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "$tag" >/dev/null 2>&1; then
-            echo "Tag $tag already exists, skipping"
-          else
-            git tag "$tag"
-            git push origin "$tag"
-          fi
-
-      - name: Set output version
-        id: final
-        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
-
-  # One build per architecture, on a runner of that architecture, pushing a
-  # single-platform image addressed by digest. The `server-manifest` job below
-  # merges the two digests into the multi-arch manifest users pull. Emulating
-  # arm64 with QEMU on an amd64 runner instead would mean compiling the Rust
-  # server that way, which takes hours rather than minutes.
   server:
-    needs: [ci, version]
-    # Pushed images require a green `ci`; a PR build pushes nothing.
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.ci.result == 'success' || github.event_name == 'pull_request') && needs.ci.outputs.server == 'true' }}
+    needs: [preflight, freeze, verify]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +84,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -191,12 +97,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # This job builds the pushed commit, not the version-sync commit the
-      # `version` job may have added after it, so stamp the release version
-      # here too (as the extension job does with its manifests).
       - name: Stamp Cargo version
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: .github/scripts/set-cargo-version.sh "$VERSION"
 
       - name: Build and push server image by digest
@@ -205,7 +108,7 @@ jobs:
         with:
           context: ./server
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-server,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.preflight.outputs.registry_owner }}/xenon-sync-server,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           cache-from: type=gha,scope=server-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=server-${{ matrix.arch }}
 
@@ -230,8 +133,8 @@ jobs:
   # from the per-architecture digests, so the tag can never point at a release
   # that only got one architecture out.
   server-manifest:
-    needs: [version, server]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.server.result == 'success' }}
+    needs: [preflight, server]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -256,14 +159,14 @@ jobs:
 
       - name: Publish the multi-arch manifest
         env:
-          OWNER: ${{ needs.version.outputs.owner }}
-          VERSION: ${{ needs.version.outputs.version }}
+          OWNER: ${{ needs.preflight.outputs.registry_owner }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           cd /tmp/digests
-          docker buildx imagetools create \
-            -t "$REGISTRY/$OWNER/helixsync-server:latest" \
-            -t "$REGISTRY/$OWNER/helixsync-server:$VERSION" \
-            $(printf "$REGISTRY/$OWNER/helixsync-server@sha256:%s " *)
+          tags=(-t "$REGISTRY/$OWNER/xenon-sync-server:$VERSION")
+          if [[ "$VERSION" != *-* ]]; then tags+=(-t "$REGISTRY/$OWNER/xenon-sync-server:latest"); fi
+          digests=(*)
+          docker buildx imagetools create "${tags[@]}" "${digests[@]/#/$REGISTRY\/$OWNER\/xenon-sync-server@sha256:}"
 
   # One build per architecture, on a runner of that architecture, pushing a
   # single-platform image addressed by digest. The `web-manifest` job below
@@ -271,9 +174,8 @@ jobs:
   # arm64 with QEMU on an amd64 runner instead would mean compiling the Rust
   # server that way, which takes hours rather than minutes.
   web:
-    needs: [ci, version]
-    # Pushed images require a green `ci`; a PR build pushes nothing.
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.ci.result == 'success' || github.event_name == 'pull_request') && needs.ci.outputs.web == 'true' }}
+    needs: [preflight, freeze, verify]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -294,6 +196,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -311,7 +215,7 @@ jobs:
         with:
           context: ./web
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/helixsync-web,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.preflight.outputs.registry_owner }}/xenon-sync-web,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           cache-from: type=gha,scope=web-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=web-${{ matrix.arch }}
 
@@ -336,8 +240,8 @@ jobs:
   # from the per-architecture digests, so the tag can never point at a release
   # that only got one architecture out.
   web-manifest:
-    needs: [version, web]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.web.result == 'success' }}
+    needs: [preflight, web]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -362,14 +266,14 @@ jobs:
 
       - name: Publish the multi-arch manifest
         env:
-          OWNER: ${{ needs.version.outputs.owner }}
-          VERSION: ${{ needs.version.outputs.version }}
+          OWNER: ${{ needs.preflight.outputs.registry_owner }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           cd /tmp/digests
-          docker buildx imagetools create \
-            -t "$REGISTRY/$OWNER/helixsync-web:latest" \
-            -t "$REGISTRY/$OWNER/helixsync-web:$VERSION" \
-            $(printf "$REGISTRY/$OWNER/helixsync-web@sha256:%s " *)
+          tags=(-t "$REGISTRY/$OWNER/xenon-sync-web:$VERSION")
+          if [[ "$VERSION" != *-* ]]; then tags+=(-t "$REGISTRY/$OWNER/xenon-sync-web:latest"); fi
+          digests=(*)
+          docker buildx imagetools create "${tags[@]}" "${digests[@]/#/$REGISTRY\/$OWNER\/xenon-sync-web@sha256:}"
 
   # Builds the extension zip. Read-only and holds no secrets: it runs
   # `npm ci` (and so install scripts), which is why releasing and publishing
@@ -378,18 +282,20 @@ jobs:
   # `extension-changes` decides by content what to publish, so changes a
   # failed run never released are picked up by the next release.
   extension:
-    needs: [ci, version]
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.ci.result == 'success' || github.event_name == 'pull_request') }}
+    needs: [preflight, freeze, verify]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.preflight.outputs.version }}
     defaults:
       run:
         working-directory: extension
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.preflight.outputs.sha }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -400,7 +306,7 @@ jobs:
       - name: Stamp manifest versions
         run: |
           for manifest in chrome/manifest.json firefox/manifest.json; do
-            jq --arg v "$VERSION" '.version = $v' "$manifest" > "$manifest.tmp"
+            jq --arg v "${VERSION%%-*}" '.version = $v' "$manifest" > "$manifest.tmp"
             mv "$manifest.tmp" "$manifest"
           done
 
@@ -412,199 +318,38 @@ jobs:
       - name: Package extension
         run: |
           set -x
-          (cd dist && zip -r "../helixsync-extension-${VERSION}.zip" .)
-          (cd dist-firefox && zip -r "../helixsync-extension-firefox-${VERSION}.zip" .)
+          (cd dist && zip -r "../xenon-sync-extension-${VERSION}.zip" .)
+          (cd dist-firefox && zip -r "../xenon-sync-extension-firefox-${VERSION}.zip" .)
           # Source for AMO's reviewers: the commit plus the stamped manifest
           # versions, so their build matches the package exactly.
           ref=$(git -c user.name=ci -c user.email=ci@localhost stash create)
-          git -C .. archive --format=zip -o "extension/helixsync-extension-firefox-source-${VERSION}.zip" "${ref:-HEAD}"
+          git -C .. archive --format=zip -o "extension/xenon-sync-extension-firefox-source-${VERSION}.zip" "${ref:-HEAD}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: helixsync-extension
-          path: extension/helixsync-extension-${{ needs.version.outputs.version }}.zip
+          name: xenon-sync-extension
+          path: extension/xenon-sync-extension-${{ needs.preflight.outputs.version }}.zip
           retention-days: 30
 
       # Unsigned: Firefox installs it only once AMO has signed it.
       - name: Upload Firefox build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: helixsync-extension-firefox
-          path: extension/helixsync-extension-firefox-${{ needs.version.outputs.version }}.zip
+          name: xenon-sync-extension-firefox
+          path: extension/xenon-sync-extension-firefox-${{ needs.preflight.outputs.version }}.zip
           retention-days: 30
 
       - name: Upload Firefox source artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: helixsync-extension-firefox-source
-          path: extension/helixsync-extension-firefox-source-${{ needs.version.outputs.version }}.zip
+          name: xenon-sync-extension-firefox-source
+          path: extension/xenon-sync-extension-firefox-source-${{ needs.preflight.outputs.version }}.zip
           retention-days: 30
 
-  # Decides which browsers this run releases: a package is released only when
-  # it differs from the one in the last GitHub release that shipped it. Most
-  # changes are to shared code (extension/src/), so the paths a push touched
-  # can't tell which package changed; the built files can. Chrome and Firefox
-  # code is kept apart (extension/chrome/, extension/firefox/, `@platform`),
-  # so a Firefox-only change leaves the Chrome package byte-identical and
-  # nothing is published to the Chrome Web Store. The manifest's version is
-  # ignored, since every run stamps a new one. No install step, no
-  # third-party action: it only downloads zips and compares them.
-  # A forced run (manual, or a push that changed VERSION) releases both.
-  extension-changes:
-    needs: [ci, version, extension]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.ci.result == 'success' && needs.extension.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      chrome: ${{ steps.compare.outputs.chrome }}
-      firefox: ${{ steps.compare.outputs.firefox }}
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.version.outputs.version }}
-      FORCE: ${{ needs.ci.outputs.force }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helixsync-extension
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helixsync-extension-firefox
-
-      - name: Compare with the last released packages
-        id: compare
-        run: |
-          if [ "$FORCE" = true ]; then
-            echo "Forced run: releasing both packages"
-            echo "chrome=true" >> "$GITHUB_OUTPUT"
-            echo "firefox=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A failure inside $(changed ...) fails the step rather than being
-          # read as an answer.
-          shopt -s inherit_errexit
-          # Prints "true" unless <zip> has the same files as the newest
-          # earlier release asset matching <pattern>.
-          changed() {
-            local zip="$1" pattern="$2" label="$3" tag asset=""
-            for tag in $(gh release list --limit 100 --json tagName,isDraft \
-              | jq -r '.[] | select(.isDraft | not) | .tagName'); do
-              [ "$tag" = "v$VERSION" ] && continue
-              asset=$(gh release view "$tag" --json assets \
-                | jq -r --arg p "$pattern" '[.assets[].name | select(test($p))][0] // empty')
-              [ -n "$asset" ] && break
-            done
-            if [ -z "$asset" ]; then
-              echo "$label: no earlier release has this package" >&2
-              echo true
-              return
-            fi
-            rm -rf "cmp-$label" && mkdir -p "cmp-$label/old" "cmp-$label/new"
-            gh release download "$tag" --pattern "$asset" --dir "cmp-$label"
-            unzip -q "cmp-$label/$asset" -d "cmp-$label/old"
-            unzip -q "$zip" -d "cmp-$label/new"
-            for side in old new; do
-              jq -S 'del(.version)' "cmp-$label/$side/manifest.json" > "cmp-$label/$side/manifest.norm"
-              rm "cmp-$label/$side/manifest.json"
-            done
-            if diff -r "cmp-$label/old" "cmp-$label/new" >&2; then
-              echo "$label: same as $asset ($tag), not releasing" >&2
-              echo false
-            else
-              echo "$label: differs from $asset ($tag)" >&2
-              echo true
-            fi
-          }
-          chrome=$(changed "helixsync-extension-${VERSION}.zip" '^helixsync-extension-[0-9]+\.[0-9]+\.[0-9]+\.zip$' chrome)
-          firefox=$(changed "helixsync-extension-firefox-${VERSION}.zip" '^helixsync-extension-firefox-[0-9]+\.[0-9]+\.[0-9]+\.zip$' firefox)
-          echo "chrome=$chrome" >> "$GITHUB_OUTPUT"
-          echo "firefox=$firefox" >> "$GITHUB_OUTPUT"
-
-  # Attaches the changed zips to the GitHub release. Can write to the
-  # repository, so it only downloads the artifacts and calls the preinstalled
-  # `gh`: no install step, no third-party action.
-  #
-  # Runs after the publish jobs, because `extension-changes` compares with the
-  # zips attached to the last release: a zip attached although its publish
-  # failed or was rejected would make the next run see "unchanged" and never
-  # retry it. A browser's zip is therefore attached only when its publish job
-  # succeeded or did not run (nothing changed, or its secret is unset, which
-  # the job reports as a success). `!cancelled()` lets this job run when a
-  # publish job was skipped; a failed or cancelled one just leaves its zip off.
-  # The cost: the release appears only once any pending publish approval is
-  # given.
-  release-extension:
-    needs: [ci, version, extension, extension-changes, publish-chrome-web-store, publish-firefox-amo]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.ci.result == 'success' && needs.extension.result == 'success' && needs.extension-changes.result == 'success' && (needs.extension-changes.outputs.chrome == 'true' || needs.extension-changes.outputs.firefox == 'true') }}
-    runs-on: ubuntu-latest
-    concurrency:
-      group: release-extension
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.version.outputs.version }}
-      TARGET_SHA: ${{ github.sha }}
-      CHROME_CHANGED: ${{ needs.extension-changes.outputs.chrome }}
-      FIREFOX_CHANGED: ${{ needs.extension-changes.outputs.firefox }}
-      CHROME_PUBLISH: ${{ needs.publish-chrome-web-store.result }}
-      FIREFOX_PUBLISH: ${{ needs.publish-firefox-amo.result }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helixsync-extension
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helixsync-extension-firefox
-
-      - name: Attach to GitHub Release
-        run: |
-          tag="v${VERSION}"
-          zips=()
-          # Not a failed or cancelled publish: see the job comment.
-          published() { [ "$1" = success ] || [ "$1" = skipped ]; }
-          if [ "$CHROME_CHANGED" = true ] && published "$CHROME_PUBLISH"; then
-            zips+=("helixsync-extension-${VERSION}.zip")
-          fi
-          if [ "$FIREFOX_CHANGED" = true ] && published "$FIREFOX_PUBLISH"; then
-            zips+=("helixsync-extension-firefox-${VERSION}.zip")
-          fi
-          if [ "${#zips[@]}" -eq 0 ]; then
-            echo "No package to attach: every changed package failed to publish"
-            exit 0
-          fi
-          # The release normally exists already (the version job pushed the
-          # tag); create it if not, and replace the assets on a re-run.
-          gh release create "$tag" "${zips[@]}" --target "$TARGET_SHA" --title "$tag" --generate-notes \
-            || gh release upload "$tag" "${zips[@]}" --clobber
-
-  # Pushes this version to the Chrome Web Store. Holds the CHROME_* secrets, so
-  # it is deliberately tiny: read-only token, a protected `chrome-web-store`
-  # environment (put the secrets there and require a reviewer, see
-  # docs/releasing.md), and it only downloads the already-built zip. It
-  # installs and builds nothing, so no package install script ever runs next
-  # to these secrets.
-  #
-  # The environment should also restrict deployment branches to `main`
-  # (repo Settings -> Environments). Repo-level secrets of the same names are
-  # still readable from here, so the job works before that is set up.
-  #
-  # Skips itself while CHROME_EXTENSION_ID is unset, so this is safe to ship
-  # before the one-time OAuth setup. The item must already exist in the Web
-  # Store dashboard from a prior manual submission; this API can only publish
-  # updates to it, not create it the first time.
-  #
-  # Runs only when the Chrome package changed (`extension-changes`), so a
-  # Firefox-only change never reaches the Web Store.
   publish-chrome-web-store:
-    needs: [ci, version, extension, extension-changes]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.ci.result == 'success' && needs.extension.result == 'success' && needs.extension-changes.outputs.chrome == 'true' }}
+    needs: [preflight, extension]
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
     environment: chrome-web-store
     concurrency:
@@ -613,11 +358,11 @@ jobs:
     permissions:
       contents: read
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helixsync-extension
+          name: xenon-sync-extension
 
       - name: Publish to Chrome Web Store
         env:
@@ -663,9 +408,18 @@ jobs:
             exit 1
           fi
 
+          item="https://chromewebstore.googleapis.com/v2/publishers/$CHROME_PUBLISHER_ID/items/$CHROME_EXTENSION_ID"
+          revision=$(call GET "$item:fetchStatus" -H "Authorization: Bearer $access_token")
+          if jq -e --arg v "$VERSION" 'any((.publishedItemRevisionStatus, .submittedItemRevisionStatus) | objects;
+            (.state == "STAGED" or .state == "PUBLISHED" or .state == "PENDING_REVIEW") and
+            any(.distributionChannels[]?; .crxVersion == $v))' <<<"$revision" >/dev/null; then
+            echo "Chrome already accepted $VERSION"
+            exit 0
+          fi
+
           call POST "https://chromewebstore.googleapis.com/upload/v2/publishers/$CHROME_PUBLISHER_ID/items/$CHROME_EXTENSION_ID:upload" \
             -H "Authorization: Bearer $access_token" \
-            -T "helixsync-extension-${VERSION}.zip" > /dev/null
+            -T "xenon-sync-extension-${VERSION}.zip" > /dev/null
 
           # STAGED_PUBLISH: once the store approves the upload it is staged,
           # not released. Publishing it is a manual click in the Web Store
@@ -685,8 +439,8 @@ jobs:
   #
   # Runs only when the Firefox package changed (`extension-changes`).
   publish-firefox-amo:
-    needs: [ci, version, extension, extension-changes]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.ci.result == 'success' && needs.extension.result == 'success' && needs.extension-changes.outputs.firefox == 'true' }}
+    needs: [preflight, extension]
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
     environment: firefox-amo
     concurrency:
@@ -695,15 +449,15 @@ jobs:
     permissions:
       contents: read
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helixsync-extension-firefox
+          name: xenon-sync-extension-firefox
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helixsync-extension-firefox-source
+          name: xenon-sync-extension-firefox-source
 
       - name: Submit to addons.mozilla.org
         env:
@@ -715,8 +469,8 @@ jobs:
             exit 0
           fi
           api=https://addons.mozilla.org/api/v5/addons
-          zip="helixsync-extension-firefox-${VERSION}.zip"
-          source="helixsync-extension-firefox-source-${VERSION}.zip"
+          zip="xenon-sync-extension-firefox-${VERSION}.zip"
+          source="xenon-sync-extension-firefox-source-${VERSION}.zip"
           guid=$(unzip -p "$zip" manifest.json | jq -er '.browser_specific_settings.gecko.id')
 
           b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -745,31 +499,74 @@ jobs:
             cat /tmp/amo_response.json
           }
 
-          uuid=$(call POST "$api/upload/" -F "upload=@$zip" -F channel=listed | jq -er '.uuid')
+          # AMO accepts a version string in place of a numeric version id.
+          status=$(curl -sS -o /tmp/amo_version.json -w '%{http_code}' \
+            -H "Authorization: JWT $(token)" "$api/addon/$guid/versions/$VERSION/")
+          case "$status" in
+            200) version_id=$(jq -er --arg v "$VERSION" 'select(.version == $v and .file.status != "disabled") | .id' /tmp/amo_version.json) ;;
+            404) version_id="" ;;
+            *) echo "AMO version lookup failed (HTTP $status)" >&2; exit 1 ;;
+          esac
+          if [[ -z "$version_id" ]]; then
+            uuid=$(call POST "$api/upload/" -F "upload=@$zip" -F channel=listed | jq -er '.uuid')
 
-          # Wait for AMO's validator (usually under a minute).
-          for _ in $(seq 60); do
-            upload=$(call GET "$api/upload/$uuid/")
-            [ "$(echo "$upload" | jq -r '.processed')" = true ] && break
-            sleep 10
-          done
-          if [ "$(echo "$upload" | jq -r '.processed')" != true ]; then
-            echo "AMO did not finish validating upload $uuid in time" >&2
-            exit 1
+            # Wait for AMO's validator (usually under a minute).
+            for _ in $(seq 60); do
+              upload=$(call GET "$api/upload/$uuid/")
+              [ "$(echo "$upload" | jq -r '.processed')" = true ] && break
+              sleep 10
+            done
+            if [ "$(echo "$upload" | jq -r '.processed')" != true ]; then
+              echo "AMO did not finish validating upload $uuid in time" >&2
+              exit 1
+            fi
+            if [ "$(echo "$upload" | jq -r '.valid')" != true ]; then
+              echo "AMO rejected the package:" >&2
+              echo "$upload" | jq '.validation' >&2
+              exit 1
+            fi
+
+            # The license is inherited from the previous version.
+            version_id=$(call POST "$api/addon/$guid/versions/" \
+              -F "upload=$uuid" -F "source=@$source" | jq -er '.id')
           fi
-          if [ "$(echo "$upload" | jq -r '.valid')" != true ]; then
-            echo "AMO rejected the package:" >&2
-            echo "$upload" | jq '.validation' >&2
-            exit 1
-          fi
 
-          # The license is inherited from the previous version.
-          version_id=$(call POST "$api/addon/$guid/versions/" \
-            -F "upload=$uuid" -F "source=@$source" | jq -er '.id')
-
-          notes='Build: Node.js 22, npm 10. From the source root: cd extension && npm ci && npm run build:firefox. Output: extension/dist-firefox/, identical to the package. Testing needs a HelixSync server: docker compose up (see README.md). innerHTML values in the popup are escaped (src/popup/main.ts, th/esc helpers).'
+          notes='Build: Node.js 22, npm 10. From the source root: cd extension && npm ci && npm run build:firefox. Output: extension/dist-firefox/, identical to the package. Testing needs a Xenon Sync server: docker compose up (see README.md). innerHTML values in the popup are escaped (src/popup/main.ts, th/esc helpers).'
           call PATCH "$api/addon/$guid/versions/$version_id/" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg n "$notes" '{approval_notes: $n}')" > /dev/null
 
           echo "Submitted $VERSION to AMO for review (version $version_id)"
+
+  release:
+    needs: [preflight, server-manifest, web-manifest, extension, publish-chrome-web-store, publish-firefox-amo]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: xenon-sync-extension*
+          merge-multiple: true
+      - uses: MaudeCode/.github/actions/release-tag@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+        with:
+          tag: ${{ inputs.tag }}
+          sha: ${{ needs.preflight.outputs.sha }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+        run: |
+          flags=(--verify-tag --generate-notes)
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" ./*.zip --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+
+  # In release.yml: after everything else, whatever happened.
+  thaw:
+    needs: [freeze, release]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: { statuses: write, pull-requests: read, actions: read }
+    steps:
+      - uses: MaudeCode/.github/actions/release-freeze@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+        with: { mode: end }

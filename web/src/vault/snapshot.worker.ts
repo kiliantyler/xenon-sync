@@ -8,7 +8,7 @@ import { packVaultData, type WireVaultData } from "./wire";
 
 export interface WorkerRequest {
   accountKey: Uint8Array;
-  /** Prefix for API paths (empty when the API is same-origin). */
+  /** Base URL including the Xenon Sync API path. */
   apiBase: string;
 }
 
@@ -27,7 +27,7 @@ const scope = self as unknown as {
 scope.onmessage = async (event) => {
   const { accountKey, apiBase } = event.data;
   try {
-    const res = await fetch(`${apiBase}/api/v1/sync/snapshot`, { credentials: "include" });
+    const res = await fetch(`${apiBase}/sync/snapshot`, { credentials: "include" });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       scope.postMessage({ ok: false, failure: { kind: "http", status: res.status, code: body.error, message: body.message } });

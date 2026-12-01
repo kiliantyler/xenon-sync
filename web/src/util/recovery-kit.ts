@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import i18n from "../i18n";
 
-/** The text of the HelixSync recovery kit (docs/encryption.md §9.1): what a
+/** The text of the Xenon Sync recovery kit (docs/encryption.md §9.1): what a
  * user prints or saves next to their recovery code. Built in the browser and
  * never sent anywhere. Worded in the interface language. */
 export interface RecoveryKit {

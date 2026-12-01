@@ -1,14 +1,14 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use helixsync_server::audit;
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
+use xenon_sync_server::audit;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -57,10 +57,10 @@ fn state_for(pool: PgPool) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }

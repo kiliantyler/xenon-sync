@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "Sincronización de navegador autoalojada y centrada en la privacidad para Helium y otros navegadores Chromium."
@@ -72,7 +72,7 @@
     "message": "Conectar este navegador"
   },
   "setup_subtitle": {
-    "message": "Inicia sesión con tu cuenta de HelixSync para empezar a sincronizar."
+    "message": "Inicia sesión con tu cuenta de Xenon Sync para empezar a sincronizar."
   },
   "setup_serverUrl": {
     "message": "URL del servidor"
@@ -138,7 +138,7 @@
     "message": "Aprueba en otro navegador"
   },
   "devicewait_body": {
-    "message": "Abre HelixSync en un navegador que ya esté conectado a esta cuenta y aprueba allí la solicitud. Apruébala solo si ese navegador muestra esta frase:"
+    "message": "Abre Xenon Sync en un navegador que ya esté conectado a esta cuenta y aprueba allí la solicitud. Apruébala solo si ese navegador muestra esta frase:"
   },
   "devicewait_waiting": {
     "message": "Esperando aprobación…"
@@ -597,7 +597,7 @@
     "message": "No se puede leer este punto de restauración, por lo que no se aplicó."
   },
   "rp_err_updateNeeded": {
-    "message": "Actualiza la extensión de HelixSync para usar este punto de restauración."
+    "message": "Actualiza la extensión de Xenon Sync para usar este punto de restauración."
   },
   "rp_err_offline": {
     "message": "No se pudo conectar con el servidor."

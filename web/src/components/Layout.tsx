@@ -21,7 +21,7 @@ export default function Layout() {
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
       <aside className="md:w-56 border-b md:border-b-0 md:border-e border-slate-200 bg-white p-4 flex flex-col">
-        <div className="text-lg font-semibold mb-3 md:mb-6">HelixSync</div>
+        <div className="text-lg font-semibold mb-3 md:mb-6">Xenon Sync</div>
         <nav className="flex flex-row flex-wrap md:flex-col gap-1 md:flex-1 mb-3 md:mb-0">
           {navItems.map((item) => (
             <NavLink

@@ -1,8 +1,8 @@
 // Backup file names and the folder they live in.
 //
-//   helixsync-backup-20261113T030000Z.sql.zst.age              scheduled
-//   helixsync-backup-20261113T030000Z-manual.sql.zst.age       `backup-now`
-//   helixsync-backup-20261113T030000Z-prerestore.sql.zst.age   safety copy
+//   xenonsync-backup-20261113T030000Z.sql.zst.age              scheduled
+//   xenonsync-backup-20261113T030000Z-manual.sql.zst.age       `backup-now`
+//   xenonsync-backup-20261113T030000Z-prerestore.sql.zst.age   safety copy
 //
 // The folder is the only state the scheduler keeps, so nothing but a name
 // that matches exactly is ever read, listed or deleted: foreign files and
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 
-pub const PREFIX: &str = "helixsync-backup-";
+pub const PREFIX: &str = "xenonsync-backup-";
 pub const SUFFIX: &str = ".sql.zst.age";
 pub const PARTIAL_SUFFIX: &str = ".partial";
 
@@ -150,7 +150,7 @@ pub fn prune(dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
     Ok(removed)
 }
 
-/// Deletes `helixsync-backup-*.partial` files: what a run that crashed left
+/// Deletes `xenonsync-backup-*.partial` files: what a run that crashed left
 /// behind. Callers hold the backup lock, so no live run is writing one.
 pub fn remove_partials(dir: &Path) -> io::Result<usize> {
     let mut removed = 0;
@@ -206,7 +206,7 @@ mod tests {
         }
         assert_eq!(
             file_name(at(3, 0, 0), Kind::Scheduled),
-            "helixsync-backup-20261113T030000Z.sql.zst.age"
+            "xenonsync-backup-20261113T030000Z.sql.zst.age"
         );
     }
 
@@ -214,13 +214,13 @@ mod tests {
     fn foreign_and_partial_names_are_not_backups() {
         for name in [
             "notes.txt",
-            "helixsync-backup-20261113T030000Z.sql.zst.age.partial",
-            "helixsync-backup-20261113T030000Z.sql.zst",
-            "helixsync-backup-20261113T030000Z-other.sql.zst.age",
-            "helixsync-backup-2026-11-13.sql.zst.age",
-            "helixsync-backup-20261313T030000Z.sql.zst.age",
-            "helixsync-backup-.sql.zst.age",
-            "helixsync-backup-éééééééééééééééé.sql.zst.age",
+            "xenonsync-backup-20261113T030000Z.sql.zst.age.partial",
+            "xenonsync-backup-20261113T030000Z.sql.zst",
+            "xenonsync-backup-20261113T030000Z-other.sql.zst.age",
+            "xenonsync-backup-2026-11-13.sql.zst.age",
+            "xenonsync-backup-20261313T030000Z.sql.zst.age",
+            "xenonsync-backup-.sql.zst.age",
+            "xenonsync-backup-éééééééééééééééé.sql.zst.age",
             "other-backup-20261113T030000Z.sql.zst.age",
         ] {
             assert_eq!(parse_file_name(name), None, "{name}");

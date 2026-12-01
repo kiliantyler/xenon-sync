@@ -48,7 +48,7 @@ vi.mock("../history", () => ({
 }));
 
 vi.mock("../restore-points/triggers", () => ({
-  RESTORE_POINT_ALARM: "helixsync-restore-point",
+  RESTORE_POINT_ALARM: "xenonsync-restore-point",
   clearRestorePointTriggerState: vi.fn(async () => {}),
   createPreImportPoint: vi.fn(async () => {}),
   drainRestorePointOutbox: vi.fn(async () => {}),

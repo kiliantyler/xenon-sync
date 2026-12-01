@@ -1,13 +1,13 @@
-# HelixSync Security Model
+# Xenon Sync Security Model
 
-This document describes how HelixSync authenticates users and devices, what it
+This document describes how Xenon Sync authenticates users and devices, what it
 protects against, and where its limits are. The encryption design is in
 [`encryption.md`](encryption.md); to report a vulnerability, see
 [`SECURITY.md`](../SECURITY.md).
 
 ## Overview and threat model
 
-HelixSync assumes the network is hostile and that the **server may be curious
+Xenon Sync assumes the network is hostile and that the **server may be curious
 or compromised**. It does not assume the user's own browser profile is
 compromised: an attacker who controls a signed-in device can do what that device
 can do.
@@ -94,7 +94,7 @@ The web UI's state-changing requests are protected by:
 
 - `SameSite=Lax` on the session cookie (blocks cross-site form/script
   submission from third-party origins in the common case), plus
-- a double-submit CSRF token: a `helixsync_csrf` cookie (readable by the
+- a double-submit CSRF token: a `xenonsync_csrf` cookie (readable by the
   dashboard's JavaScript, `Secure`, `SameSite=Lax`) whose value must be
   echoed in an `X-CSRF-Token` header on every mutating web-session-
   authenticated request (logout, password change, session and device
@@ -106,7 +106,7 @@ protection is exactly the two layers above. Cross-origin browser requests are
 additionally constrained by the CORS allowlist (§4), which governs what a
 foreign origin can read, not what the server will accept.
 
-One sync route also accepts the web session: `GET /api/v1/sync/snapshot`,
+One sync route also accepts the web session: `GET /api/xenon/v1/sync/snapshot`,
 which the dashboard's read-only Vault page uses. It is a `GET` and the body is
 ciphertext, so it needs no CSRF token. A session cannot call `/sync/changes`
 (it writes the device's cursor) or `/sync/operations`, which still need a
@@ -259,15 +259,7 @@ and publishes the browser extension (the procedure and one-time setup are in
 installed copy, the pipeline is set up so that no single compromised step can
 ship one:
 
-- Every action is pinned to a full commit SHA, and no third-party action runs
-  in a job that holds a write-scoped token or store credentials (path
-  detection and GitHub Release upload use plain `git` and `gh`).
-- The extension is built and tested in the `extension` job, which has a
-  read-only token and holds no secrets. The `release-extension` job attaches
-  the built zip to the GitHub Release; it can write to the repository, so it
-  only downloads the artifact and runs `gh`. The `publish-chrome-web-store`
-  job downloads the same zip and is the only place the `CHROME_*` secrets are
-  used; it runs no npm and no third-party code.
+- The extension build runs with read-only repository access. Separate jobs use the store credentials to submit its packaged artifacts. The final job tags the verified commit and attaches those packages to the GitHub release.
 - `publish-chrome-web-store` targets the `chrome-web-store` GitHub
   environment. Store the
   `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`,
@@ -278,14 +270,12 @@ ship one:
 - The publish call uses `STAGED_PUBLISH`: after the store approves an upload,
   it is staged and must be released with the Publish button in the Web Store
   developer dashboard.
-- Jobs are serialised per job, not per workflow run. A publish that waits for
-  approval would otherwise keep the whole run, and every run queued behind it,
-  occupied.
+- Releases are serialized. Pull request CI runs independently.
 
 ## 9. Non-Goals
 
 The following are explicitly out of scope and must never be handled by
-HelixSync:
+Xenon Sync:
 
 ```text
 passwords, passkeys, cookies, auth/session tokens (of *other* sites),
@@ -293,7 +283,7 @@ payment credentials, browser cache, downloads, temporary browser files
 ```
 
 Password management should be handled by a dedicated password manager
-(such as Vaultwarden or Bitwarden); HelixSync does not manage browser passwords.
+(such as Vaultwarden or Bitwarden); Xenon Sync does not manage browser passwords.
 
 ## 10. Known Limitations
 
@@ -418,7 +408,7 @@ key material. Expired requests are deleted by housekeeping.
 
 ### Operator account delete
 
-`helixsync-server delete-account <email>`, run on the server host, deletes an
+`xenon-sync-server delete-account <email>`, run on the server host, deletes an
 account without its password: the way back for an owner who lost both the
 password and the recovery code. It asks for confirmation, uses the same
 transaction as `DELETE /auth/account`, and records

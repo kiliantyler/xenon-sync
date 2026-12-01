@@ -6,6 +6,8 @@ name: CI
 on:
   pull_request:
   workflow_call:
+    inputs:
+      sha: { type: string, required: false }
     # Read by release.yml to decide what this push releases.
     outputs:
       server:
@@ -51,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 0
 
       - id: changes
@@ -96,18 +99,18 @@ jobs:
         image: postgres:16-alpine
         env:
           # A superuser, because `sqlx::test` creates a database per test.
-          POSTGRES_USER: helix
-          POSTGRES_PASSWORD: helix
-          POSTGRES_DB: helixsync_test
+          POSTGRES_USER: xenon
+          POSTGRES_PASSWORD: xenon
+          POSTGRES_DB: xenonsync_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U helix -d helixsync_test"
+          --health-cmd "pg_isready -U xenon -d xenonsync_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://helix:helix@localhost:5432/helixsync_test
+      DATABASE_URL: postgres://xenon:xenon@localhost:5432/xenonsync_test
       # Not a secret: only the throwaway CI database uses it. Must be at least
       # 32 characters and must not look like a placeholder (config.rs).
       JWT_SIGNING_KEY: ci-only-signing-key-0123456789abcdefghij
@@ -116,6 +119,8 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -156,6 +161,8 @@ jobs:
         working-directory: extension
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -182,6 +189,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -206,6 +215,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

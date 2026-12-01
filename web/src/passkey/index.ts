@@ -16,7 +16,7 @@ export interface PasskeyRecord {
   createdAt: string;
 }
 
-const STORAGE_KEY = "helixsync.passkey.v1";
+const STORAGE_KEY = "xenonsync.passkey.v1";
 
 function isRecord(value: unknown): value is PasskeyRecord {
   if (typeof value !== "object" || value === null) return false;
@@ -73,7 +73,7 @@ export function downloadRescueFile(record: PasskeyRecord): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "helixsync-passkey-rescue.json";
+  link.download = "xenonsync-passkey-rescue.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -106,10 +106,10 @@ function nativeCredentials(): CredentialsContainer {
   const native = (fn: unknown) => typeof fn === "function" && /\[native code\]/.test(Function.prototype.toString.call(fn));
   if (native(navigator.credentials.create) && native(navigator.credentials.get)) return navigator.credentials;
   try {
-    let frame = document.getElementById("helixsync-native-credentials") as HTMLIFrameElement | null;
+    let frame = document.getElementById("xenonsync-native-credentials") as HTMLIFrameElement | null;
     if (!frame) {
       frame = document.createElement("iframe");
-      frame.id = "helixsync-native-credentials";
+      frame.id = "xenonsync-native-credentials";
       frame.style.display = "none";
       frame.setAttribute("aria-hidden", "true");
       document.body.appendChild(frame);
@@ -184,7 +184,7 @@ async function createPasskey(
   const prfSalt = toB64(salt);
   const credential = (await ceremony(() => nativeCredentials().create({
     publicKey: {
-      rp: { id: window.location.hostname, name: "HelixSync" },
+      rp: { id: window.location.hostname, name: "Xenon Sync" },
       user: { id: randomBytes(16) as BufferSource, name: email, displayName: email },
       challenge: randomBytes(32) as BufferSource,
       pubKeyCredParams: [

@@ -9,7 +9,7 @@ import {
   putFieldState,
   putFieldStatesBatch,
   type FieldStateRecord,
-  type HelixSyncDB,
+  type XenonSyncDB,
 } from "../storage/db";
 import type { OperationType } from "./types";
 
@@ -45,7 +45,7 @@ export interface ResolveResult {
   value: unknown;
 }
 
-type FieldStateTx = IDBPTransaction<HelixSyncDB, ["field_state"], "readwrite">;
+type FieldStateTx = IDBPTransaction<XenonSyncDB, ["field_state"], "readwrite">;
 
 const IDB_BATCH_CHUNK = 200;
 

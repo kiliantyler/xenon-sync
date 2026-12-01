@@ -88,7 +88,7 @@ pub fn app(state: AppState) -> Router {
     );
 
     Router::new()
-        .nest("/api/v1", api_v1)
+        .nest("/api/xenon/v1", api_v1)
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         // Inside the trace layer so the logged status is the final one.

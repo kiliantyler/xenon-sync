@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .me()
       .then((u) => {
         setUser(u);
-        const match = document.cookie.match(/helixsync_csrf=([^;]+)/);
+        const match = document.cookie.match(/xenonsync_csrf=([^;]+)/);
         if (match) api.setCsrfToken(decodeURIComponent(match[1]));
       })
       .catch(() => setUser(null))

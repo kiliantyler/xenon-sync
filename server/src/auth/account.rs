@@ -1,5 +1,5 @@
 //! Account deletion, shared by `DELETE /auth/account` and the operator's
-//! `helixsync-server delete-account <email>` command (docs/security.md §11).
+//! `xenon-sync-server delete-account <email>` command (docs/security.md §11).
 
 use sqlx::PgPool;
 use uuid::Uuid;

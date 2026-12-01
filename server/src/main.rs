@@ -3,13 +3,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use helixsync_server::auth::account::delete_user_by_email;
-use helixsync_server::auth::normalize_email;
-use helixsync_server::config::{BackupOff, Config, LogFormat};
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
-use helixsync_server::{app, backup, database};
+use xenon_sync_server::auth::account::delete_user_by_email;
+use xenon_sync_server::auth::normalize_email;
+use xenon_sync_server::config::{BackupOff, Config, LogFormat};
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
+use xenon_sync_server::{app, backup, database};
 
 /// How long shutdown waits for in-use database connections to be returned
 /// before exiting anyway (e.g. a compaction pass still running).
@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
 
     if !config.require_encryption {
         tracing::warn!(
-            "HelixSync is running WITHOUT end-to-end encryption enforcement (REQUIRE_ENCRYPTION=false) — this deployment is NOT production-ready. See docs/encryption.md."
+            "Xenon Sync is running WITHOUT end-to-end encryption enforcement (REQUIRE_ENCRYPTION=false) — this deployment is NOT production-ready. See docs/encryption.md."
         );
     }
 
@@ -72,15 +72,15 @@ async fn main() -> anyhow::Result<()> {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
 
-    helixsync_server::sync::compaction::spawn(state.clone());
-    helixsync_server::housekeeping::spawn(state.clone());
+    xenon_sync_server::sync::compaction::spawn(state.clone());
+    xenon_sync_server::housekeeping::spawn(state.clone());
     if state.config.backup.enabled() {
         tracing::info!(
             cron = %state.config.backup.cron,
@@ -90,15 +90,15 @@ async fn main() -> anyhow::Result<()> {
         );
         backup::scheduler::spawn(state.clone());
     }
-    helixsync_server::middleware::rate_limit::spawn_sweeper(state.rate_limiter.clone());
-    helixsync_server::auth::extractors::spawn_web_session_cache_sweeper(
+    xenon_sync_server::middleware::rate_limit::spawn_sweeper(state.rate_limiter.clone());
+    xenon_sync_server::auth::extractors::spawn_web_session_cache_sweeper(
         state.web_session_cache.clone(),
     );
 
     let db = state.db.clone();
     let router = app(state);
 
-    tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "starting HelixSync server");
+    tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "starting Xenon Sync server");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
 
@@ -175,12 +175,12 @@ async fn run_command(config: &Config, args: &[String]) -> anyhow::Result<()> {
             backup::cli::restore_backup(config, Some(file)).await
         }
         _ => anyhow::bail!(
-            "usage: helixsync-server [delete-account <email> | backup-now | list-backups | restore-backup [<file>]]"
+            "usage: xenon-sync-server [delete-account <email> | backup-now | list-backups | restore-backup [<file>]]"
         ),
     }
 }
 
-/// `helixsync-server delete-account <email>`: removes an account whose owner
+/// `xenon-sync-server delete-account <email>`: removes an account whose owner
 /// lost both the password and the recovery code, so the email can register
 /// again (docs/security.md §11). The server never sends email, so the
 /// operator is the one who checks who's asking. Asks for confirmation first.

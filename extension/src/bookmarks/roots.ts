@@ -178,7 +178,7 @@ async function resolveRoots(guard: SuppressionGuard): Promise<BookmarkRoots> {
     if (lazy && !storedId && !wanted.has(rootId)) continue;
 
     const hostId = hostFor(hosts ?? HOST_ROOT_PREFERENCE);
-    if (!hostId) throw new Error("HelixSync: no bookmark root is shown to hold stand-in folders");
+    if (!hostId) throw new Error("Xenon Sync: no bookmark root is shown to hold stand-in folders");
     let standInId = storedId;
     if (!standInId || !(await bookmarkExists(standInId))) {
       const childCount = (await chrome.bookmarks.getChildren(hostId)).length;

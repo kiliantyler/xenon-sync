@@ -13,8 +13,8 @@ use crate::error::AppError;
 use crate::middleware::deleted_account::record_request_user;
 use crate::state::{AppState, DeviceRevocationCache, WebSessionCache};
 
-pub const SESSION_COOKIE_NAME: &str = "helixsync_session";
-pub const CSRF_COOKIE_NAME: &str = "helixsync_csrf";
+pub const SESSION_COOKIE_NAME: &str = "xenonsync_session";
+pub const CSRF_COOKIE_NAME: &str = "xenonsync_csrf";
 pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
 
 /// Kept short: a stale entry lets a revoked device through until it expires

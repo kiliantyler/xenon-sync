@@ -1,6 +1,6 @@
-# Why HelixSync doesn't support Safari
+# Why Xenon Sync doesn't support Safari
 
-HelixSync syncs through a browser extension, and Safari's extension platform
+Xenon Sync syncs through a browser extension, and Safari's extension platform
 doesn't offer the APIs that sync is built on. A native macOS app that edits
 Safari's files directly was looked into as well, and it doesn't hold up
 either. This page explains both, then shows how to move from Safari to a
@@ -9,11 +9,11 @@ Chromium-based browser and keep your bookmarks.
 ## The extension APIs Safari lacks
 
 Safari runs Manifest V3 extensions, but it leaves out several of the
-`chrome.*` APIs HelixSync depends on. Support per [MDN's browser compatibility
+`chrome.*` APIs Xenon Sync depends on. Support per [MDN's browser compatibility
 data](https://github.com/mdn/browser-compat-data), for Safari on macOS and
 iOS:
 
-| API HelixSync uses | Used for | Safari |
+| API Xenon Sync uses | Used for | Safari |
 |--------------------|----------|--------|
 | `bookmarks` | Reading, writing and watching bookmarks | Not supported |
 | `history` (`search`, `getVisits`, `addUrl`, `onVisited`) | Reading visits and adding synced ones | Not supported |
@@ -26,7 +26,7 @@ Other bookmark sync extensions are stuck on the same gap: Floccus, for
 example, [lists Safari as unsupported](https://addons.mozilla.org/firefox/addon/floccus/).
 
 A Safari build of the extension could therefore sync only tabs and windows.
-Bookmarks, history and tab groups, which are most of what HelixSync does,
+Bookmarks, history and tab groups, which are most of what Xenon Sync does,
 would be missing.
 
 ## Why not a native macOS app instead
@@ -70,11 +70,11 @@ Store.
 
 In short, a native app would give two-way bookmark sync that depends on
 reverse engineering Apple can break every year, one-way history, and no tab
-groups. That isn't a foundation HelixSync can promise to keep working.
+groups. That isn't a foundation Xenon Sync can promise to keep working.
 
 ## Moving from Safari to a Chromium-based browser
 
-To use HelixSync, switch to Helium or another Chromium-based browser (Chrome,
+To use Xenon Sync, switch to Helium or another Chromium-based browser (Chrome,
 Brave, Edge, Vivaldi, ...), bring your Safari bookmarks over, then install the
 extension.
 
@@ -90,7 +90,7 @@ extension.
 3. **Delete the export.** The exported files
    [are not encrypted](https://support.apple.com/guide/safari/ibrwebf10132/mac),
    so delete the `.zip` and the unzipped folder once the import is done.
-4. **Install and connect HelixSync.** Follow
+4. **Install and connect Xenon Sync.** Follow
    [Install the extension](installation.md#3-install-the-extension) and
    [Connect your browser](installation.md#4-connect-your-browser-and-lock-the-server-down).
    Bookmarks already in the browser are uploaded on first connect, and any
@@ -98,4 +98,4 @@ extension.
 
 Safari history doesn't carry over. Chromium imports only bookmarks from
 Safari, both from an HTML file and through its built-in Safari importer, so
-HelixSync syncs the history the new browser records from then on.
+Xenon Sync syncs the history the new browser records from then on.

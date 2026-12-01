@@ -1,6 +1,6 @@
 // The text inside a backup file: a `psql`-loadable data script.
 //
-//   -- HelixSync backup
+//   -- Xenon Sync backup
 //   -- format: 1
 //   -- server_version: 1.0.0
 //   -- migration_version: 3
@@ -45,7 +45,7 @@ pub struct Header {
 
 pub fn header_text(header: &Header) -> String {
     format!(
-        "-- HelixSync backup\n-- format: {}\n-- server_version: {}\n-- migration_version: {}\n-- created_at: {}\n\n",
+        "-- Xenon Sync backup\n-- format: {}\n-- server_version: {}\n-- migration_version: {}\n-- created_at: {}\n\n",
         header.format,
         header.server_version,
         header.migration_version,
@@ -145,7 +145,7 @@ impl HeaderParts {
         let format = self.format.ok_or_else(|| missing("format"))?;
         if format > FORMAT_VERSION {
             bail!(
-                "backup uses format {format}, newer than this server understands ({FORMAT_VERSION}); use a newer HelixSync server to restore it"
+                "backup uses format {format}, newer than this server understands ({FORMAT_VERSION}); use a newer Xenon Sync server to restore it"
             );
         }
         Ok(Header {
@@ -361,7 +361,7 @@ pub fn parse<R: BufRead>(
             })?;
         } else {
             let shown: String = line.chars().take(60).collect();
-            bail!("backup contains a statement HelixSync did not write (line {line_no}: {shown:?}); refusing to run it");
+            bail!("backup contains a statement Xenon Sync did not write (line {line_no}: {shown:?}); refusing to run it");
         }
     }
 

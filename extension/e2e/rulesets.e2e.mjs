@@ -9,24 +9,24 @@
 // receives and uploads, that history is filtered, the dashboard's per-device
 // test, and that lifting the folder rule merges both folders without a copy.
 //
-//   HELIXSYNC_E2E_BROWSER    Chromium-based browser (required)
-//   HELIXSYNC_E2E_URL        the stack's dashboard origin (default http://localhost:5173)
+//   XENON_SYNC_E2E_BROWSER    Chromium-based browser (required)
+//   XENON_SYNC_E2E_URL        the stack's dashboard origin (default http://localhost:5173)
 import { chromium } from "playwright-core";
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { randomBytes } from "crypto";
 
-const BASE = (process.env.HELIXSYNC_E2E_URL ?? "http://localhost:5173").replace(/\/$/, "");
-const BROWSER = process.env.HELIXSYNC_E2E_BROWSER;
+const BASE = (process.env.XENON_SYNC_E2E_URL ?? "http://localhost:5173").replace(/\/$/, "");
+const BROWSER = process.env.XENON_SYNC_E2E_BROWSER;
 const DIST = resolve(import.meta.dirname, "../dist");
 
 if (!BROWSER) {
-  console.error("Set HELIXSYNC_E2E_BROWSER to a Chromium-based browser, e.g. /usr/bin/chromium.");
+  console.error("Set XENON_SYNC_E2E_BROWSER to a Chromium-based browser, e.g. /usr/bin/chromium.");
   process.exit(2);
 }
 if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(BASE).hostname)) {
-  console.error(`HELIXSYNC_E2E_URL must be a local address, got ${BASE}.`);
+  console.error(`XENON_SYNC_E2E_URL must be a local address, got ${BASE}.`);
   process.exit(2);
 }
 if (!existsSync(join(DIST, "manifest.json"))) {
@@ -34,7 +34,7 @@ if (!existsSync(join(DIST, "manifest.json"))) {
   process.exit(2);
 }
 
-const WORK = mkdtempSync(join(tmpdir(), "helixsync-rulesets-e2e-"));
+const WORK = mkdtempSync(join(tmpdir(), "xenonsync-rulesets-e2e-"));
 const LOG = join(WORK, "console.log");
 writeFileSync(LOG, "");
 
@@ -189,7 +189,7 @@ try {
   const codeBox = dash.locator("code").first();
   await codeBox.waitFor({ timeout: 60_000 });
   await dash.locator('input[placeholder^="XXXX-"]').fill((await codeBox.innerText()).trim());
-  await dash.getByRole("button", { name: "Continue to HelixSync" }).click();
+  await dash.getByRole("button", { name: "Continue to Xenon Sync" }).click();
   await dash.waitForURL(`${BASE}/`, { timeout: 30_000 }).catch(() => {});
   check("setup: account registered", dash.url() === `${BASE}/`, dash.url());
 

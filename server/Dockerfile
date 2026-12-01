@@ -12,6 +12,7 @@ WORKDIR /build
 RUN cargo install cargo-about --locked --version 0.9.2 --features cli
 
 # Cache dependency compilation separately from application source.
+COPY .cargo/config.toml .cargo/config.toml
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && echo "fn main() {}" > src/main.rs && echo "" > src/lib.rs
 RUN cargo build --release --locked || true
@@ -28,17 +29,18 @@ RUN cargo about generate --locked about.hbs -o THIRD_PARTY_LICENSES.txt
 FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587 AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --no-create-home --uid 10001 helixsync \
+    && useradd --system --no-create-home --uid 10001 xenonsync \
     # Where scheduled backups are written (BACKUP_DIR). A named volume mounted
     # here starts with this directory's owner, so the non-root server can write.
     && mkdir /backups && chown 10001:10001 /backups
 
 WORKDIR /app
-COPY --from=builder /build/target/release/helixsync-server /app/helixsync-server
+COPY --from=builder /build/target/release/xenon-sync-server /app/xenon-sync-server
 COPY --from=builder /build/migrations /app/migrations
+COPY --from=builder /build/LICENSE /app/LICENSE
 COPY --from=builder /build/THIRD_PARTY_LICENSES.txt /app/THIRD_PARTY_LICENSES.txt
 
-USER helixsync
+USER xenonsync
 # The binary defaults to loopback; in a container it has to listen on the
 # container's own interface to be reachable from `web`.
 ENV BIND_ADDR=0.0.0.0:8080
@@ -47,4 +49,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -sf http://127.0.0.1:8080/readyz || exit 1
 
-ENTRYPOINT ["/app/helixsync-server"]
+ENTRYPOINT ["/app/xenon-sync-server"]

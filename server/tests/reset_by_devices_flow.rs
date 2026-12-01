@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -63,10 +63,10 @@ fn state_for(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -79,7 +79,7 @@ fn browser(state: &AppState) -> TestServer {
         ..Default::default()
     };
     TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         config,
     )
@@ -93,7 +93,7 @@ const NEW_KDF_SALT: &str = "EBESExQVFhcYGRobHB0eHw";
 /// Registers `email` and returns the CSRF token.
 async fn register(browser: &TestServer, email: &str) -> String {
     let res = browser
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -114,7 +114,7 @@ async fn register(browser: &TestServer, email: &str) -> String {
 /// Connects a device with the password and returns `(device_id, access_token)`.
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -139,7 +139,7 @@ fn public_key(seed: u8) -> String {
 /// Starts a reset request and returns `(id, secret)`.
 async fn create_reset(server: &TestServer, email: &str) -> (String, String) {
     let res = server
-        .post("/api/v1/auth/requests")
+        .post("/api/xenon/v1/auth/requests")
         .json(&json!({ "email": email, "kind": "reset", "publicKey": public_key(1) }))
         .await;
     res.assert_status_ok();
@@ -152,7 +152,7 @@ async fn create_reset(server: &TestServer, email: &str) -> (String, String) {
 
 async fn poll(server: &TestServer, id: &str, secret: &str) -> serde_json::Value {
     let res = server
-        .post(&format!("/api/v1/auth/requests/{id}/poll"))
+        .post(&format!("/api/xenon/v1/auth/requests/{id}/poll"))
         .json(&json!({ "secret": secret }))
         .await;
     res.assert_status_ok();
@@ -174,7 +174,7 @@ async fn respond(
     body: serde_json::Value,
 ) -> axum_test::TestResponse {
     server
-        .post(&format!("/api/v1/devices/auth-requests/{id}/respond"))
+        .post(&format!("/api/xenon/v1/devices/auth-requests/{id}/respond"))
         .authorization_bearer(access_token)
         .json(&body)
         .await
@@ -182,7 +182,7 @@ async fn respond(
 
 async fn pending_for(server: &TestServer, access_token: &str) -> Vec<serde_json::Value> {
     let res = server
-        .get("/api/v1/devices/auth-requests")
+        .get("/api/xenon/v1/devices/auth-requests")
         .authorization_bearer(access_token)
         .await;
     res.assert_status_ok();
@@ -207,7 +207,7 @@ async fn complete(
     body: serde_json::Value,
 ) -> axum_test::TestResponse {
     server
-        .post(&format!("/api/v1/auth/requests/{id}/reset"))
+        .post(&format!("/api/xenon/v1/auth/requests/{id}/reset"))
         .json(&body)
         .await
 }
@@ -241,7 +241,7 @@ async fn account_with_two_devices(state: &AppState) -> Account {
 
 async fn login_status(server: &TestServer, password: &str) -> StatusCode {
     server
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({ "email": EMAIL, "authKey": common::test_auth_key(password) }))
         .await
         .status_code()
@@ -348,24 +348,24 @@ async fn two_distinct_devices_approve_and_the_reset_completes_once(pool: PgPool)
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(login_status(&fresh, NEW_PASSWORD).await, StatusCode::OK);
-    let me: serde_json::Value = fresh.get("/api/v1/auth/me").await.json();
+    let me: serde_json::Value = fresh.get("/api/xenon/v1/auth/me").await.json();
     assert_eq!(me["wrappedAk"], "new-wrapped-account-key");
     assert_eq!(me["recoveryCodeConfirmed"], false);
 
     // Sessions from before are gone; device credentials still work.
     a.server
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
     a.server
-        .get("/api/v1/devices/auth-requests")
+        .get("/api/xenon/v1/devices/auth-requests")
         .authorization_bearer(&a.first.1)
         .await
         .assert_status_ok();
 
     // The new recovery code works for recovery, and the request is consumed.
     fresh
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&json!({ "email": EMAIL, "recoveryAuthKey": common::test_auth_key("fresh code") }))
         .await
         .assert_status_ok();

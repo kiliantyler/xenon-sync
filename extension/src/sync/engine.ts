@@ -70,7 +70,7 @@ export function registerBatchApplier(objectType: ObjectType, applier: BatchObjec
 async function dispatchToApplier(op: OperationOut, payload: unknown): Promise<void> {
   const applier = appliers.get(op.objectType);
   if (!applier) {
-    console.warn("HelixSync: no applier registered for object type", op.objectType);
+    console.warn("Xenon Sync: no applier registered for object type", op.objectType);
     return;
   }
 
@@ -247,7 +247,7 @@ async function reissueRestoresAsCreate(records: PendingOperationRecord[]): Promi
       ) as BookmarkPayload;
       decoded.push({ record, payload });
     } catch (err) {
-      console.error("HelixSync: dropping a restore that cannot be re-issued", operation.operationId, err);
+      console.error("Xenon Sync: dropping a restore that cannot be re-issued", operation.operationId, err);
       unreadable.push(operation.operationId);
     }
   }
@@ -313,7 +313,7 @@ export async function uploadPending(): Promise<boolean> {
     const stuck = pending.filter((p) => p.attempts >= MAX_UPLOAD_ATTEMPTS);
     if (stuck.length > 0) {
       console.error(
-        "HelixSync: dropping operations stuck after max upload attempts",
+        "Xenon Sync: dropping operations stuck after max upload attempts",
         stuck.map((p) => p.operation.operationId),
       );
       await removeFromQueue(stuck.map((p) => p.operation.operationId));
@@ -351,7 +351,7 @@ export async function uploadPending(): Promise<boolean> {
       const { toRequeue, toRemove } = classifyRejections(response.rejected);
       for (const rejection of response.rejected) {
         if (rejection.reason !== "object_not_found") {
-          console.error("HelixSync: dropping operation after rejection", rejection);
+          console.error("Xenon Sync: dropping operation after rejection", rejection);
         }
       }
 
@@ -454,7 +454,7 @@ async function decryptWithResolver(
   resolveSdek: (keyVersion: number) => Promise<Uint8Array>,
 ): Promise<{ payload: unknown } | undefined> {
   if (op.encryptionVersion < 1) {
-    console.warn("HelixSync: rejecting unencrypted operation, skipping", op.operationId);
+    console.warn("Xenon Sync: rejecting unencrypted operation, skipping", op.operationId);
     return undefined;
   }
   assertEnvelopeVersionsSupported(op);
@@ -464,7 +464,7 @@ async function decryptWithResolver(
     // as-is. Anything else claiming to be a bulk import is rejected here,
     // rather than reaching the applier as an unauthenticated payload.
     if (isBulkContainer(op.payload)) return { payload: op.payload };
-    console.warn("HelixSync: bulk history operation without a container, skipping", op.operationId);
+    console.warn("Xenon Sync: bulk history operation without a container, skipping", op.operationId);
     return undefined;
   }
   try {
@@ -473,7 +473,7 @@ async function decryptWithResolver(
     const aad = buildOperationAad(op.objectType, op.objectId, op.operationType);
     return { payload: decryptWithSdek(envelope, sdek, aad) };
   } catch (err) {
-    console.warn("HelixSync: could not decrypt operation, skipping", op.operationId, err);
+    console.warn("Xenon Sync: could not decrypt operation, skipping", op.operationId, err);
     return undefined;
   }
 }
@@ -699,7 +699,7 @@ export async function applySnapshot(snapshot: SnapshotResponse, device: DeviceRe
     try {
       await hook();
     } catch (err) {
-      console.warn("HelixSync: pre-snapshot hook failed", err);
+      console.warn("Xenon Sync: pre-snapshot hook failed", err);
     }
   }
 
@@ -937,13 +937,13 @@ export async function runSyncCycle(): Promise<void> {
           // Not a fault: the server no longer accepts this device (revoked,
           // account deleted, session expired). The popup says so and offers
           // Disconnect; nothing here can fix it, so no error is logged.
-          console.info("HelixSync: sync needs re-authorization", err.message);
+          console.info("Xenon Sync: sync needs re-authorization", err.message);
           emitStatus("needs_reauth", err.message);
           emptyCycleStreak++;
           rerunRequested = false;
           break;
         }
-        console.error("HelixSync: sync cycle failed", err);
+        console.error("Xenon Sync: sync cycle failed", err);
         if (err instanceof ApiError && err.status === 429) {
           const cooldownSeconds = err.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS;
           void setSyncBlockedUntil(Date.now() + cooldownSeconds * 1000);
@@ -977,7 +977,7 @@ export async function downloadEverything(): Promise<void> {
   }
   await ensureSyncBlockedUntilHydrated();
   if (Date.now() < syncBlockedUntil) {
-    throw new Error("HelixSync: sync is rate limited, account download postponed");
+    throw new Error("Xenon Sync: sync is rate limited, account download postponed");
   }
   syncInFlight = true;
   try {

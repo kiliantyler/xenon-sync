@@ -1,6 +1,6 @@
-# HelixSync Encryption Model
+# Xenon Sync Encryption Model
 
-HelixSync uses end-to-end encryption (E2E) by default (`encryptionVersion >= 1`).
+Xenon Sync uses end-to-end encryption (E2E) by default (`encryptionVersion >= 1`).
 Encryption enforcement (`REQUIRE_ENCRYPTION`, enforced server-side, see §7) is
 on by default, and production deployments MUST leave it on. Plaintext payloads
 (`encryptionVersion: 0`) are supported only for local testing and debugging
@@ -34,19 +34,19 @@ Password (never leaves the client, never sent anywhere)
    |
    +-- Argon2id --> Master key (M, never leaves the client)
                        |
-                       +-- HKDF "helixsync-auth-v1" --> authKey (sent to the server instead of the password)
+                       +-- HKDF "xenonsync-auth-v1" --> authKey (sent to the server instead of the password)
                        |
-                       +-- HKDF "helixsync-kek-v1"  --> KEK (never leaves the client)
+                       +-- HKDF "xenonsync-kek-v1"  --> KEK (never leaves the client)
                                                             |
                                                             +-- wraps/unwraps --> Account key (AK)
                                                                                      |
-                                                                                     +-- HKDF "helixsync-sdek-v<N>" --> SDEK_v(N), actually encrypts payloads
+                                                                                     +-- HKDF "xenonsync-sdek-v<N>" --> SDEK_v(N), actually encrypts payloads
 
 Recovery code (160 random bits, shown once, never sent anywhere)
    |
-   +-- HKDF "helixsync-recovery-auth-v1" --> recoveryAuthKey (sent to the server, stored only as SHA-256)
+   +-- HKDF "xenonsync-recovery-auth-v1" --> recoveryAuthKey (sent to the server, stored only as SHA-256)
    |
-   +-- HKDF "helixsync-recovery-kek-v1"  --> recoveryKek (never leaves the client)
+   +-- HKDF "xenonsync-recovery-kek-v1"  --> recoveryKek (never leaves the client)
                                                 |
                                                 +-- wraps/unwraps --> the same Account key (AK)
 ```
@@ -54,13 +54,13 @@ Recovery code (160 random bits, shown once, never sent anywhere)
 - **Master key (M)**: derived client-side from the account password via
   Argon2id (§2), keyed to a per-account `kdfSalt`. Never leaves the client,
   never sent anywhere — it exists only to derive `authKey` and `KEK`.
-- **authKey**: `HKDF-SHA256(M, info="helixsync-auth-v1")`. The *only* secret
+- **authKey**: `HKDF-SHA256(M, info="xenonsync-auth-v1")`. The *only* secret
   the client ever sends to the server, in place of a password (register,
   login, device registration, password change). The server hashes it with
   its own independent Argon2id salt (`users.password_hash`) for
   authentication, as it would a password, but never sees the password
   itself, or `M`, or `KEK`.
-- **KEK (key-encryption key)**: `HKDF-SHA256(M, info="helixsync-kek-v1")`.
+- **KEK (key-encryption key)**: `HKDF-SHA256(M, info="xenonsync-kek-v1")`.
   Never leaves the client, never sent anywhere. Used only to wrap/unwrap the
   account key.
 - **Account key (AK)**: 32 random bytes (CSPRNG), generated once by whichever
@@ -76,7 +76,7 @@ Recovery code (160 random bits, shown once, never sent anywhere)
   copy of AK, so the code can set a new password without losing data.
 - **SDEK**: the key that actually encrypts operation payloads. `SDEK_v1` is
   derived from AK via HKDF-SHA256 with a per-key-version `info` string
-  (`"helixsync-sdek-v" || keyVersion`). Rotation (§4) introduces `SDEK_v2`,
+  (`"xenonsync-sdek-v" || keyVersion`). Rotation (§4) introduces `SDEK_v2`,
   etc., without needing a new AK.
 
 The server persists, per user: `kdf_salt` (the Argon2id salt for deriving
@@ -100,11 +100,11 @@ accounts, only registers devices on an existing one):
 1. Client generates a random kdfSalt and picks kdfParams (the fixed
    constants below).
 2. Client derives M = Argon2id(password, kdfSalt, kdfParams), then
-   authKey = HKDF(M, "helixsync-auth-v1") and KEK = HKDF(M, "helixsync-kek-v1").
+   authKey = HKDF(M, "xenonsync-auth-v1") and KEK = HKDF(M, "xenonsync-kek-v1").
 3. Client generates AK (32 random bytes) and wrappedAK = wrap(KEK, AK).
 4. Client generates a recovery code and derives recoveryAuthKey and
    recoveryKek from it (§9.1); recoveryWrappedAK = wrap(recoveryKek, AK).
-5. Client calls POST /api/v1/auth/register with
+5. Client calls POST /api/xenon/v1/auth/register with
    { email, authKey, kdfSalt, kdfParams, wrappedAK, recoveryAuthKey,
    recoveryWrappedAK } — never the password, never the recovery code.
 6. The dashboard shows the recovery code once and won't continue until the
@@ -115,12 +115,12 @@ accounts, only registers devices on an existing one):
 first:
 
 ```text
-1. Client calls POST /api/v1/auth/prelogin { email } to fetch this
+1. Client calls POST /api/xenon/v1/auth/prelogin { email } to fetch this
    account's kdfSalt/kdfParams (docs/protocol.md §7). An unknown email
    still gets a plausible-looking response, so prelogin can't be used to
    enumerate accounts.
 2. Client derives M, authKey, and KEK exactly as at registration.
-3. Client calls POST /api/v1/auth/login or POST /api/v1/devices/register
+3. Client calls POST /api/xenon/v1/auth/login or POST /api/xenon/v1/devices/register
    with { email, authKey } — never the password.
 4. The response includes wrappedAK; the client unwraps it locally with KEK
    to recover AK. A wrong password surfaces as a 401 from the server (the
@@ -185,7 +185,7 @@ old key (SDEK_v(n))
       is still derivable from AK, which every authorized device still holds
 ```
 
-**Password change** (`PATCH /api/v1/auth/password`, web dashboard):
+**Password change** (`PATCH /api/xenon/v1/auth/password`, web dashboard):
 because the data key is not derived from the password, this does **not**
 change what any device can decrypt. The client derives the old `authKey`/`KEK` (via a fresh
 prelogin call) to unwrap the current AK, picks a *new* `kdfSalt`, derives a
@@ -227,7 +227,7 @@ most commonly because it was encrypted under an AK it doesn't hold (e.g. it
 was set up against a different account, or account key rotation — §4 — is
 implemented in the future and this device hasn't picked up the new AK yet),
 or because the ciphertext or its metadata was tampered with (§6, AAD) — that
-single operation is logged (`console.warn("HelixSync: could not decrypt
+single operation is logged (`console.warn("Xenon Sync: could not decrypt
 operation, skipping", ...)`), marked applied, and skipped
 (`extension/src/sync/engine.ts::decryptWithResolver`). Sync itself continues
 normally: the download cursor still advances and every other operation in
@@ -256,7 +256,7 @@ client speaking a different format, and this client simply cannot read it
 *yet*. Skipping it would mark it applied and lose it for this device forever,
 even after the user updates, so the engine does the opposite: it raises
 `UnsupportedEnvelopeVersionError`, stops the sync cycle with an error status
-("update the HelixSync extension"), leaves the operation unmarked and the
+("update the Xenon Sync extension"), leaves the operation unmarked and the
 download cursor behind it, and retries on every later cycle. Everything
 before the unreadable operation in the same page is applied and recorded
 first; nothing at or after it is. A snapshot resync containing such an
@@ -529,12 +529,12 @@ list with reason `encryption_required` and are not stored. Only an explicit
 startup rather than being guessed at. In local testing or development
 environments it can be set to `false` to permit plaintext payloads, but the
 server then logs a startup warning
-(`"HelixSync is running WITHOUT end-to-end encryption enforcement (REQUIRE_ENCRYPTION=false) — this deployment is NOT production-ready"`)
+(`"Xenon Sync is running WITHOUT end-to-end encryption enforcement (REQUIRE_ENCRYPTION=false) — this deployment is NOT production-ready"`)
 whenever `REQUIRE_ENCRYPTION=false`.
 
 The same rule applies when the per-account `user_settings.require_encryption`
 column is set (nothing in the API sets it today). `GET` and `PATCH
-/api/v1/sync/settings` report the effective value, the server flag OR the
+/api/xenon/v1/sync/settings` report the effective value, the server flag OR the
 account column, as `requireEncryption`, which is what the dashboard's Security
 page shows.
 
@@ -556,7 +556,7 @@ Only use the dashboard on a server you trust.
 ## 9. Account Recovery
 
 A forgotten password can't be reset by the server, which never has the
-password, AK, or anything that unwraps AK. HelixSync offers the same kinds
+password, AK, or anything that unwraps AK. Xenon Sync offers the same kinds
 of way back as Bitwarden, a widely used end-to-end encrypted password
 manager, adapted to a self-hosted server that sends no email:
 
@@ -578,25 +578,25 @@ and I/L read as 1 and O as 0, so a code copied by hand still works.
 From the code's bytes the client derives, with the same HKDF-SHA256 as the
 password path:
 
-- `recoveryAuthKey = HKDF(code, "helixsync-recovery-auth-v1")`, the only
+- `recoveryAuthKey = HKDF(code, "xenonsync-recovery-auth-v1")`, the only
   value derived from the code that is ever sent. The server stores
   `hash_token(recoveryAuthKey)` (SHA-256, like refresh tokens and session
   ids) and compares in constant time. Argon2 isn't needed: the input has
   160 bits of entropy.
-- `recoveryKek = HKDF(code, "helixsync-recovery-kek-v1")`, which never
+- `recoveryKek = HKDF(code, "xenonsync-recovery-kek-v1")`, which never
   leaves the client and wraps the second copy of AK (the same envelope as
   the password wrap).
 
 **Resetting the password** (dashboard: *Forgot your password?*):
 
 ```text
-1. POST /api/v1/auth/recover/prepare { email, recoveryAuthKey }
+1. POST /api/xenon/v1/auth/recover/prepare { email, recoveryAuthKey }
    -> { recoveryWrappedAk }. An unknown email and a wrong code are the same 401.
 2. Client unwraps AK with recoveryKek.
 3. Client picks a new kdfSalt, derives the new authKey/KEK from the new
    password, and wraps AK under the new KEK. It also generates a NEW
    recovery code and wraps AK under its recoveryKek.
-4. POST /api/v1/auth/recover/complete { email, recoveryAuthKey, newAuthKey,
+4. POST /api/xenon/v1/auth/recover/complete { email, recoveryAuthKey, newAuthKey,
    newKdfSalt, newKdfParams, newWrappedAk, newRecoveryAuthKey,
    newRecoveryWrappedAk }. The server checks the code again and, in one
    transaction, swaps in every new field and revokes every web session.
@@ -608,7 +608,7 @@ even two racing completions can't both use it. AK, and so every SDEK, is
 unchanged, exactly as with a password change (§4); device credentials keep
 working.
 
-**Regenerating the code** (`PATCH /api/v1/auth/recovery-code`, dashboard:
+**Regenerating the code** (`PATCH /api/xenon/v1/auth/recovery-code`, dashboard:
 Security page) needs the current password: the dashboard unwraps AK with it
 and sends the current `authKey`, so a stolen session cookie alone can't
 replace the code with one the attacker knows.
@@ -623,7 +623,7 @@ recovery, regeneration) and will not continue until the user types it back
 is allowed, since this checks that they hold a copy, not their memory). It
 offers a printable recovery kit (account email, server address, code, date,
 steps, a warning that each code works once) and the same as a `.txt`, both
-built in the browser. `POST /api/v1/auth/recovery-code/confirm
+built in the browser. `POST /api/xenon/v1/auth/recovery-code/confirm
 { recoveryAuthKey }` (session + CSRF) compares the key with the stored hash
 in constant time and sets `users.recovery_code_confirmed_at`; `GET /auth/me`
 returns `recoveryCodeConfirmed`. Every place that replaces the code (register,
@@ -635,35 +635,35 @@ code typed back there is confirmed on the next visit to the Security page.
 ### 9.2 Login with device
 
 Modeled on Bitwarden's "Log in with device". A browser that has no
-password at hand asks to sign in, and the HelixSync extension on a browser
+password at hand asks to sign in, and the Xenon Sync extension on a browser
 that's already connected approves. Only extensions can approve: they are the
 only clients that hold AK.
 
 ```text
 1. The requester creates a one-time ECDH P-256 key pair (WebCrypto) and
-   sends POST /api/v1/auth/requests { email, kind, publicKey, deviceName? }.
+   sends POST /api/xenon/v1/auth/requests { email, kind, publicKey, deviceName? }.
    kind is "web" (a dashboard sign-in) or "device" (a new extension).
    The response carries { id, secret, expiresAt }; requests expire after 15
    minutes. The server pushes {"type":"auth_request"} to the account's
    connected extensions.
 2. Both sides show the fingerprint phrase:
-   SHA-256("helixsync-auth-request-v1" || requesterPublicKey), first 80 bits,
+   SHA-256("xenonsync-auth-request-v1" || requesterPublicKey), first 80 bits,
    in Crockford base32 as XXXX-XXXX-XXXX-XXXX. The user approves only if the
    two match.
 3. The approving extension answers through
-   POST /api/v1/devices/auth-requests/{id}/respond. For a "device" request
+   POST /api/xenon/v1/devices/auth-requests/{id}/respond. For a "device" request
    it creates its own one-time key pair, computes
-   key = HKDF(ECDH(approverPrivate, requesterPublic), "helixsync-auth-request-v1"),
+   key = HKDF(ECDH(approverPrivate, requesterPublic), "xenonsync-auth-request-v1"),
    and sends encryptedAccountKey = XChaCha20-Poly1305(key, AK) with the
    request id as associated data, plus its public key. A "web" approval
    carries no key: the dashboard never holds AK.
-4. The requester polls POST /api/v1/auth/requests/{id}/poll { secret }. An
+4. The requester polls POST /api/xenon/v1/auth/requests/{id}/poll { secret }. An
    approval is handed out once: for "web" it starts a web session; for
    "device" it registers the device and returns its credentials,
    encryptedAccountKey and approverPublicKey. The new extension derives the
    same key from its private key and decrypts AK.
 5. For a "device" request, both sides show a key check phrase:
-   HKDF(AK, "helixsync-key-check-v1"), first 80 bits, in the same Crockford
+   HKDF(AK, "xenonsync-key-check-v1"), first 80 bits, in the same Crockford
    format. The approving extension shows it next to the fingerprint; the new
    extension shows it after decrypting and adopts AK only once the user
    confirms it matches.
@@ -693,7 +693,7 @@ server can't be decrypted by anyone. The operator can then delete the
 account so its email can register again:
 
 ```bash
-docker compose exec server /app/helixsync-server delete-account user@example.com
+docker compose exec server /app/xenon-sync-server delete-account user@example.com
 ```
 
 The server sends no email, so unlike Bitwarden's email-confirmed deletion,
@@ -715,7 +715,7 @@ stored on the server beyond the request and who approved it.
 
 ```text
 1. Dashboard: Forgot your password? -> Reset with two of my browsers. It
-   creates a one-time ECDH key pair and sends POST /api/v1/auth/requests
+   creates a one-time ECDH key pair and sends POST /api/xenon/v1/auth/requests
    { email, kind: "reset", publicKey }. An unknown email gets the same
    response with nothing stored, as in §9.2.
 2. Each connected extension lists it, marked PASSWORD RESET with a strong
@@ -725,11 +725,11 @@ stored on the server beyond the request and who approved it.
 4. Second approval, from a different device: carries encryptedAccountKey and
    approverPublicKey, built as in §9.2. The request becomes approved.
 5. The dashboard polls, decrypts AK and shows the key check phrase
-   (HKDF(AK, "helixsync-key-check-v1")); the user confirms it matches the
+   (HKDF(AK, "xenonsync-key-check-v1")); the user confirms it matches the
    one the second approving extension shows.
 6. The user picks a new password. The dashboard derives the new
    authKey/KEK, wraps AK, generates a NEW recovery code and wraps AK under it.
-7. POST /api/v1/auth/requests/{id}/reset { secret, newAuthKey, newKdfSalt,
+7. POST /api/xenon/v1/auth/requests/{id}/reset { secret, newAuthKey, newKdfSalt,
    newKdfParams, newWrappedAk, newRecoveryAuthKey, newRecoveryWrappedAk }.
    In one transaction the server consumes the request, requires it approved,
    unexpired and approved by two distinct devices that are still active,
@@ -766,7 +766,7 @@ Enrol (Security page, after typing the current code):
    userVerification "required", extensions.prf.eval.first = prfSalt
    (32 random bytes).
 3. If create() returned no PRF output, get() once to obtain it.
-4. sealKey = HKDF(prfOutput, "helixsync-passkey-seal-v1");
+4. sealKey = HKDF(prfOutput, "xenonsync-passkey-seal-v1");
    sealed = XChaCha20-Poly1305(sealKey, recoveryCodeBytes),
    AAD = lowercase(email) || "\n" || credentialId.
 5. Keep { v: 1, email, serverUrl, credentialId, prfSalt, sealed, createdAt }

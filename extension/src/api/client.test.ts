@@ -391,7 +391,7 @@ describe("revokeThisDevice (Disconnect revokes server-side)", () => {
 
   function revokeCalls(): Array<[string, RequestInit]> {
     return (fetchMock.mock.calls as Array<[string, RequestInit]>).filter(([url]) =>
-      url.endsWith("/api/v1/devices/self/revoke"),
+      url.endsWith("/api/xenon/v1/devices/self/revoke"),
     );
   }
 
@@ -403,7 +403,7 @@ describe("revokeThisDevice (Disconnect revokes server-side)", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = revokeCalls()[0];
-    expect(url).toBe("https://example.test/api/v1/devices/self/revoke");
+    expect(url).toBe("https://example.test/api/xenon/v1/devices/self/revoke");
     expect(init.method).toBe("POST");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token");
     expect(warnSpy).not.toHaveBeenCalled();

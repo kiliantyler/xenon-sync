@@ -1,4 +1,4 @@
-# Using HelixSync
+# Using Xenon Sync
 
 ## Extension popup
 
@@ -99,7 +99,7 @@ your recovery code and a new password. Your data stays readable, every web sessi
 is signed out, and you get a new recovery code (each one works once). To just
 get into the dashboard, **Log in with a device** lets a connected browser
 approve you. If you lost the recovery code as well, the server's operator can
-delete the account with `helixsync-server delete-account <email>` so you can
+delete the account with `xenon-sync-server delete-account <email>` so you can
 register again; your browsers upload their bookmarks and history again when
 you reconnect them. See [`encryption.md`](encryption.md) §9.
 

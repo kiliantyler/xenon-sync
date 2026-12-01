@@ -247,7 +247,7 @@ export default function ResetWithDevices() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
       <div className="w-full max-w-sm bg-white rounded-lg shadow-sm p-8">
-        <h1 className="text-xl font-semibold mb-1">HelixSync</h1>
+        <h1 className="text-xl font-semibold mb-1">Xenon Sync</h1>
         {body}
       </div>
       <LanguageSelect />

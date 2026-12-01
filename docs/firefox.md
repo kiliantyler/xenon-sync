@@ -1,6 +1,6 @@
-# HelixSync on Firefox
+# Xenon Sync on Firefox
 
-HelixSync runs on Firefox desktop, version 159 or newer, and syncs with
+Xenon Sync runs on Firefox desktop, version 159 or newer, and syncs with
 Chromium-based browsers on the same account.
 
 ## What's different from Chromium

@@ -95,7 +95,7 @@ import { refreshSendTabMenu, registerSendTabMenu } from "../send-tab/menu";
 import { singleFlight } from "../util/single-flight";
 import { platform } from "@platform";
 
-const SYNC_ALARM = "helixsync-periodic-sync";
+const SYNC_ALARM = "xenonsync-periodic-sync";
 // A backstop only: WebSocket pushes and local nudges provide the low
 // latency, and every tick costs a wake plus an HTTPS round trip.
 const SYNC_INTERVAL_MINUTES = 5;
@@ -119,7 +119,7 @@ onStatusChange((status, detail, code) => {
 onChangesAvailable(() => {
   notifyPeerChanges();
   scheduleLocalSync();
-  void updateBadge().catch((e) => console.error("HelixSync: WebSocket-triggered badge update failed", e));
+  void updateBadge().catch((e) => console.error("Xenon Sync: WebSocket-triggered badge update failed", e));
 });
 
 // A login-with-device request was created or answered: recount right away,
@@ -127,7 +127,7 @@ onChangesAvailable(() => {
 onAuthRequest(() => {
   void refreshPendingAuthRequests()
     .then((changed) => (changed ? updateBadge(true) : undefined))
-    .catch((e) => console.error("HelixSync: sign-in request badge update failed", e));
+    .catch((e) => console.error("Xenon Sync: sign-in request badge update failed", e));
 });
 
 // A tab another device sent to this one (docs/protocol.md §12.5).
@@ -138,13 +138,13 @@ onTabSend((frame) => {
 // A ruleset this device is in changed, or its assignment did (docs/protocol.md
 // §17). The periodic sync checks too, in case this hint was missed.
 onRulesetChanged(() => {
-  void refreshRulesets(true).catch((e) => console.warn("HelixSync: could not fetch rulesets after a push", e));
+  void refreshRulesets(true).catch((e) => console.warn("Xenon Sync: could not fetch rulesets after a push", e));
 });
 
 // New effective rules: bookmarks are caught up with any folder the rules now
 // let through. Narrowing needs nothing (nothing is deleted).
 onRulesChanged(() => {
-  void reconcileFolderRules().catch((e) => console.error("HelixSync: could not apply the changed folder rules", e));
+  void reconcileFolderRules().catch((e) => console.error("Xenon Sync: could not apply the changed folder rules", e));
 });
 
 // Recounting walks every live remote tab and this runs on every tick and
@@ -184,7 +184,7 @@ function flashSendBadge(text: string): void {
 registerSendTabMenu({ flashBadge: flashSendBadge });
 
 function refreshSendTabMenuQuietly(): void {
-  void refreshSendTabMenu().catch((e) => console.warn("HelixSync: send-tab menu refresh failed", e));
+  void refreshSendTabMenu().catch((e) => console.warn("Xenon Sync: send-tab menu refresh failed", e));
 }
 
 /** Re-checks the account's waiting sign-in requests. Runs on the WebSocket
@@ -196,7 +196,7 @@ async function refreshPendingAuthRequests(): Promise<boolean> {
   try {
     count = (await listAuthRequests()).length;
   } catch (e) {
-    console.warn("HelixSync: could not check for sign-in requests", e);
+    console.warn("Xenon Sync: could not check for sign-in requests", e);
     return false;
   }
   const changed = count !== pendingAuthRequestCount;
@@ -250,7 +250,7 @@ export async function updateBadge(force = false): Promise<void> {
       await platform.toolbarAction().setBadgeText({ text: nextText });
     }
   } catch (e) {
-    console.warn("HelixSync: failed to update restore badge", e);
+    console.warn("Xenon Sync: failed to update restore badge", e);
   }
 }
 
@@ -275,11 +275,11 @@ function applyCaptureToggles(settings: UserSettingsDto): void {
 
 async function runInitialImport(device: DeviceRecord): Promise<void> {
   if (initialImportInFlight) {
-    console.log("HelixSync: initial import already in flight on this worker, awaiting it instead of re-running");
+    console.log("Xenon Sync: initial import already in flight on this worker, awaiting it instead of re-running");
     await initialImportInFlight;
     return;
   }
-  console.log("HelixSync: initial import starting (initialImportCompletedAt unset)");
+  console.log("Xenon Sync: initial import starting (initialImportCompletedAt unset)");
   const importStartedAt = Date.now();
   initialImportInFlight = (async () => {
     try {
@@ -293,7 +293,7 @@ async function runInitialImport(device: DeviceRecord): Promise<void> {
       } finally {
         setLinkExistingBookmarks(false);
       }
-      console.log("HelixSync: account download before import returned", { elapsedMs: Date.now() - importStartedAt });
+      console.log("Xenon Sync: account download before import returned", { elapsedMs: Date.now() - importStartedAt });
       // The account's own bookmarks are in; this browser's are not uploaded
       // yet. If the two differ, a point of the account's state is the way
       // back from what the import adds.
@@ -301,23 +301,23 @@ async function runInitialImport(device: DeviceRecord): Promise<void> {
       // Sequential: both saturate the same thread, so running them together
       // only doubles peak memory.
       await backfillBookmarks();
-      console.log("HelixSync: bookmark backfill returned", { elapsedMs: Date.now() - importStartedAt });
+      console.log("Xenon Sync: bookmark backfill returned", { elapsedMs: Date.now() - importStartedAt });
       await backfillHistory();
-      console.log("HelixSync: history backfill returned", { elapsedMs: Date.now() - importStartedAt });
+      console.log("Xenon Sync: history backfill returned", { elapsedMs: Date.now() - importStartedAt });
       // SEC-15: re-read, and stamp only if it's still the same device.
       // Writing the stale snapshot back after a mid-import disconnect would
       // resurrect the wiped credentials.
       const current = await getDevice();
       if (current && current.deviceId === device.deviceId) {
         await putDevice({ ...current, initialImportCompletedAt: new Date().toISOString() });
-        console.log("HelixSync: initial import completed, initialImportCompletedAt stamped");
+        console.log("Xenon Sync: initial import completed, initialImportCompletedAt stamped");
       } else {
-        console.log("HelixSync: device disconnected or replaced during initial import, not stamping completion");
+        console.log("Xenon Sync: device disconnected or replaced during initial import, not stamping completion");
       }
     } catch (e) {
       // Left unstamped so the next startup retries; both backfills are safe
       // to re-run.
-      console.error("HelixSync: initial bookmark/history import failed", e, {
+      console.error("Xenon Sync: initial bookmark/history import failed", e, {
         elapsedMs: Date.now() - importStartedAt,
       });
     } finally {
@@ -335,7 +335,7 @@ const runOlderHistoryImport = singleFlight(async (): Promise<void> => {
   try {
     await importOlderHistory();
   } catch (e) {
-    console.error("HelixSync: older history import failed", e);
+    console.error("Xenon Sync: older history import failed", e);
   }
 });
 
@@ -390,24 +390,24 @@ async function initializeCaptureForSettings(): Promise<void> {
       rulesetsDelayedImport = false;
     } catch (e) {
       rulesetsDelayedImport = true;
-      console.warn("HelixSync: rulesets could not be fetched, delaying the initial import", e);
+      console.warn("Xenon Sync: rulesets could not be fetched, delaying the initial import", e);
       return;
     }
-    await reconcileFolderRules().catch((e) => console.error("HelixSync: could not record the folder rules", e));
+    await reconcileFolderRules().catch((e) => console.error("Xenon Sync: could not record the folder rules", e));
     await runInitialImport(device);
     // The server's push announces only changes made after this device
     // connected, so nothing would prompt its first pull until the periodic
     // alarm, minutes away. Pull what the account already holds now.
-    void runSyncCycle().catch((e) => console.error("HelixSync: first sync after connecting failed", e));
+    void runSyncCycle().catch((e) => console.error("Xenon Sync: first sync after connecting failed", e));
   } else {
-    console.log("HelixSync: initial import already completed at", device.initialImportCompletedAt);
+    console.log("Xenon Sync: initial import already completed at", device.initialImportCompletedAt);
     // Not awaited: what was last fetched keeps applying meanwhile. A change
     // since is announced to `onRulesChanged`; folder rules the bookmarks have
     // not been caught up with (an interrupted catch-up) are finished here.
     void refreshRulesets()
-      .catch((e) => console.warn("HelixSync: could not refresh rulesets", e))
+      .catch((e) => console.warn("Xenon Sync: could not refresh rulesets", e))
       .then(() => reconcileFolderRules())
-      .catch((e) => console.error("HelixSync: could not apply the folder rules", e));
+      .catch((e) => console.error("Xenon Sync: could not apply the folder rules", e));
     // Resume an older-history import a worker restart interrupted. Detached:
     // it can run for minutes, and this function is awaited by settings save.
     if (device.historyOlderCutoffMs !== undefined) void runOlderHistoryImport();
@@ -457,16 +457,16 @@ async function runPeriodicSync(): Promise<void> {
       await initializeCaptureForSettings();
     } else {
       // Cheap: skipped while the last fetch is under a minute old.
-      await refreshRulesets().catch((e) => console.warn("HelixSync: could not refresh rulesets", e));
+      await refreshRulesets().catch((e) => console.warn("Xenon Sync: could not refresh rulesets", e));
     }
     await runSyncCycle();
     await updateBadge(await refreshPendingAuthRequests());
     await runMaintenanceIfDue().catch((e) =>
-      console.error("HelixSync: storage maintenance failed", e),
+      console.error("Xenon Sync: storage maintenance failed", e),
     );
     await drainRestorePointOutbox();
   } catch (e) {
-    console.error("HelixSync: periodic sync failed", e);
+    console.error("Xenon Sync: periodic sync failed", e);
   }
 }
 
@@ -497,7 +497,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === SYNC_ALARM) {
     void runPeriodicSync();
   } else if (alarm.name === RESTORE_POINT_ALARM) {
-    void runScheduledRestorePoint().catch((e) => console.error("HelixSync: scheduled restore point failed", e));
+    void runScheduledRestorePoint().catch((e) => console.error("Xenon Sync: scheduled restore point failed", e));
   }
 });
 
@@ -640,7 +640,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message)
     .then(sendResponse)
     .catch((e) => {
-      console.error("HelixSync: message handling failed", e);
+      console.error("Xenon Sync: message handling failed", e);
       sendResponse({ error: "internal_error" });
     });
   return true; // keep the channel open for the async response
@@ -649,7 +649,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // No upload can survive a worker restart, so in-flight rows are reset on
 // every start. Independent of crypto, so it runs as early as possible.
 resetInFlightOperations().catch((e) =>
-  console.error("HelixSync: failed to reset in-flight operations", e),
+  console.error("Xenon Sync: failed to reset in-flight operations", e),
 );
 
 ensureCryptoReady()
@@ -658,10 +658,10 @@ ensureCryptoReady()
     const device = await getDevice();
     if (!device?.initialImportCompletedAt) return;
     // Once per browser: mappings of nodes a deleted folder took with it.
-    await sweepStaleBookmarkMappingsOnce().catch((e) => console.error("HelixSync: bookmark mapping sweep failed", e));
-    await materializeWaitingLazyRoots().catch((e) => console.error("HelixSync: could not apply bookmarks waiting on a root", e));
-    await resumeInterruptedRestore().catch((e) => console.error("HelixSync: could not resume the restore", e));
+    await sweepStaleBookmarkMappingsOnce().catch((e) => console.error("Xenon Sync: bookmark mapping sweep failed", e));
+    await materializeWaitingLazyRoots().catch((e) => console.error("Xenon Sync: could not apply bookmarks waiting on a root", e));
+    await resumeInterruptedRestore().catch((e) => console.error("Xenon Sync: could not resume the restore", e));
     await drainRestorePointOutbox();
   })
   .then(() => updateBadge())
-  .catch((e) => console.error("HelixSync: startup failed", e));
+  .catch((e) => console.error("Xenon Sync: startup failed", e));

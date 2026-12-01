@@ -50,7 +50,7 @@ describe("materializeTab via restoreTab (EXT-02)", () => {
   // A remote update for a tab closed here meanwhile threw "No tab with id"
   // and failed the whole sync cycle (found end to end).
   it("leaves a tab closed here meanwhile closed, keeping its link for the queued close, without failing", async () => {
-    getFieldStateMock.mockResolvedValueOnce({ value: { url: "https://helixsync.test", pinned: false } });
+    getFieldStateMock.mockResolvedValueOnce({ value: { url: "https://xenonsync.test", pinned: false } });
     lookupChromiumLocalIdMock.mockResolvedValueOnce("43");
     chromeTabsUpdateMock.mockRejectedValueOnce(new Error("No tab with id: 43."));
     chromeTabsGetMock.mockRejectedValueOnce(new Error("No tab with id: 43."));
@@ -63,7 +63,7 @@ describe("materializeTab via restoreTab (EXT-02)", () => {
   });
 
   it("still reports an update failure for a tab that is open", async () => {
-    getFieldStateMock.mockResolvedValueOnce({ value: { url: "https://helixsync.test", pinned: false } });
+    getFieldStateMock.mockResolvedValueOnce({ value: { url: "https://xenonsync.test", pinned: false } });
     lookupChromiumLocalIdMock.mockResolvedValueOnce("44");
     chromeTabsUpdateMock.mockRejectedValueOnce(new Error("Tabs cannot be edited right now"));
 
@@ -72,7 +72,7 @@ describe("materializeTab via restoreTab (EXT-02)", () => {
 
   it("converts existingChromiumId string to a number when updating an existing tab", async () => {
     getFieldStateMock.mockResolvedValueOnce({
-      value: { url: "https://helixsync.test", pinned: true },
+      value: { url: "https://xenonsync.test", pinned: true },
     });
     // Mapping returns a string ID, which is the storage format
     lookupChromiumLocalIdMock.mockResolvedValueOnce("42");
@@ -84,12 +84,12 @@ describe("materializeTab via restoreTab (EXT-02)", () => {
     const [tabIdArg, updateProps] = chromeTabsUpdateMock.mock.calls[0];
     expect(typeof tabIdArg).toBe("number");
     expect(tabIdArg).toBe(42);
-    expect(updateProps).toEqual({ url: "https://helixsync.test", pinned: true });
+    expect(updateProps).toEqual({ url: "https://xenonsync.test", pinned: true });
   });
 
   it("throws an error if existingChromiumId cannot be parsed to a safe integer", async () => {
     getFieldStateMock.mockResolvedValueOnce({
-      value: { url: "https://helixsync.test", pinned: false },
+      value: { url: "https://xenonsync.test", pinned: false },
     });
     lookupChromiumLocalIdMock.mockResolvedValueOnce("not-a-number");
 

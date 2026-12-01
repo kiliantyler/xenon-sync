@@ -416,8 +416,8 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       ]);
       getMappingsByLocalIdsMock.mockResolvedValueOnce(fakeMappings);
       getMock
-        .mockResolvedValueOnce([{ syncing: false, id: "bm-10", title: "Updated title", url: "https://helixsync.test" }])
-        .mockResolvedValueOnce([{ syncing: false, id: "bm-11", title: "Other", url: "https://helixsync.test/2" }]);
+        .mockResolvedValueOnce([{ syncing: false, id: "bm-10", title: "Updated title", url: "https://xenonsync.test" }])
+        .mockResolvedValueOnce([{ syncing: false, id: "bm-11", title: "Other", url: "https://xenonsync.test/2" }]);
 
       // Two events: batch prefetch still applies (the singleton fast path
       // below only kicks in for a lone single event).
@@ -448,7 +448,7 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
     it("skips all batch prefetch for a singleton changed event (singleton fast path)", async () => {
       getMappingsByLocalIdsMock.mockClear();
       getFieldStatesForObjectsMock.mockClear();
-      getMock.mockResolvedValueOnce([{ syncing: false, id: "bm-10", title: "Updated title", url: "https://helixsync.test" }]);
+      getMock.mockResolvedValueOnce([{ syncing: false, id: "bm-10", title: "Updated title", url: "https://xenonsync.test" }]);
       getFieldStateMock.mockResolvedValue({ value: "Old title" });
 
       await flushBookmarkEvents([

@@ -4,14 +4,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum_test::{TestServer, TestServerConfig, Transport, WsMessage};
-use helixsync_server::config::Config;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use tokio::sync::{mpsc, Barrier};
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -69,17 +69,17 @@ fn harness_for_with_cache(
     let state = AppState {
         db: pool,
         config: Arc::new(config),
-        rate_limiter: Arc::new(helixsync_server::middleware::rate_limit::RateLimiter::new()),
+        rate_limiter: Arc::new(xenon_sync_server::middleware::rate_limit::RateLimiter::new()),
         ws_registry: Arc::new(ConnectionRegistry::new()),
         last_seen_cache: Arc::new(dashmap::DashMap::new()),
         device_revocation_cache,
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     let test_server_config = TestServerConfig {
@@ -87,7 +87,7 @@ fn harness_for_with_cache(
         save_cookies: true,
         ..Default::default()
     };
-    let make_service = helixsync_server::app(state.clone())
+    let make_service = xenon_sync_server::app(state.clone())
         .into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = TestServer::new_with_config(make_service, test_server_config);
     Harness { server, state }
@@ -96,7 +96,7 @@ fn harness_for_with_cache(
 /// Returns the web session's CSRF token.
 async fn register_and_login(server: &TestServer, email: &str) -> String {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -124,13 +124,13 @@ async fn ws_handshake_ipv6_rate_limit_is_grouped_by_slash_64(pool: PgPool) {
 
     let mut hit_rate_limit = false;
     for i in
-        0..(helixsync_server::middleware::rate_limit::WEBSOCKET_HANDSHAKE_LIMIT.limit as usize + 5)
+        0..(xenon_sync_server::middleware::rate_limit::WEBSOCKET_HANDSHAKE_LIMIT.limit as usize + 5)
     {
         // A different IPv6 address within the same /64 on every handshake
         // attempt.
         let res = harness
             .server
-            .get_websocket("/api/v1/ws")
+            .get_websocket("/api/xenon/v1/ws")
             .add_header(
                 "x-forwarded-for",
                 format!("2001:db8:1234:5678::{:x}", i + 1),
@@ -152,7 +152,7 @@ async fn ws_handshake_ipv6_rate_limit_is_grouped_by_slash_64(pool: PgPool) {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -180,7 +180,7 @@ async fn revoked_device_socket_closes_on_next_ping_tick(pool: PgPool) {
 
     let mut ws = harness
         .server
-        .get_websocket("/api/v1/ws")
+        .get_websocket("/api/xenon/v1/ws")
         .await
         .into_websocket()
         .await;
@@ -230,7 +230,7 @@ async fn expired_token_socket_closes_on_next_ping_tick(pool: PgPool) {
 
     let mut ws = harness
         .server
-        .get_websocket("/api/v1/ws")
+        .get_websocket("/api/xenon/v1/ws")
         .await
         .into_websocket()
         .await;
@@ -269,7 +269,7 @@ async fn unexpected_data_frame_closes_the_socket(pool: PgPool) {
 
     let mut ws = harness
         .server
-        .get_websocket("/api/v1/ws")
+        .get_websocket("/api/xenon/v1/ws")
         .await
         .into_websocket()
         .await;
@@ -327,7 +327,7 @@ async fn db_error_on_ws_check_does_not_poison_http_revocation_cache(pool: PgPool
     // left alone and the socket closed.
     let mut ws = broken
         .server
-        .get_websocket("/api/v1/ws")
+        .get_websocket("/api/xenon/v1/ws")
         .await
         .into_websocket()
         .await;
@@ -353,7 +353,7 @@ async fn db_error_on_ws_check_does_not_poison_http_revocation_cache(pool: PgPool
     // So HTTP from the same device on the healthy DB is not a 401.
     let stats_res = healthy
         .server
-        .get("/api/v1/sync/stats")
+        .get("/api/xenon/v1/sync/stats")
         .authorization_bearer(&access_token)
         .await;
     stats_res.assert_status_ok();
@@ -478,7 +478,7 @@ fn send_tab_body(id: Uuid) -> serde_json::Value {
 async fn connect_ws(harness: &Harness, token: &str) -> axum_test::TestWebSocket {
     let mut ws = harness
         .server
-        .get_websocket("/api/v1/ws")
+        .get_websocket("/api/xenon/v1/ws")
         .await
         .into_websocket()
         .await;
@@ -507,7 +507,7 @@ async fn post_send_tab(
 ) -> axum_test::TestResponse {
     harness
         .server
-        .post(&format!("/api/v1/devices/{target}/send-tab"))
+        .post(&format!("/api/xenon/v1/devices/{target}/send-tab"))
         .authorization_bearer(token)
         .add_header("x-protocol-version", "1")
         .json(body)
@@ -615,7 +615,7 @@ async fn send_tab_to_revoked_device_is_404(pool: PgPool) {
 
     harness
         .server
-        .post(&format!("/api/v1/devices/{target_id}/revoke"))
+        .post(&format!("/api/xenon/v1/devices/{target_id}/revoke"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_ok();
@@ -686,7 +686,7 @@ async fn send_tab_is_rate_limited_per_sending_device(pool: PgPool) {
     let (_sender_id, sender_token) = register_device(&harness.server, email, "Laptop").await;
     let (target_id, _target_token) = register_device(&harness.server, email, "Phone").await;
 
-    let limit = helixsync_server::middleware::rate_limit::TAB_SEND_LIMIT.limit;
+    let limit = xenon_sync_server::middleware::rate_limit::TAB_SEND_LIMIT.limit;
     for _ in 0..limit {
         post_send_tab(
             &harness,
@@ -715,7 +715,7 @@ async fn send_tab_rejects_web_session_and_old_protocol(pool: PgPool) {
     let (_sender_id, sender_token) = register_device(&harness.server, email, "Laptop").await;
     let (target_id, _target_token) = register_device(&harness.server, email, "Phone").await;
     let body = send_tab_body(Uuid::new_v4());
-    let path = format!("/api/v1/devices/{target_id}/send-tab");
+    let path = format!("/api/xenon/v1/devices/{target_id}/send-tab");
 
     // The test server keeps the web session cookie from `register_and_login`.
     harness
@@ -748,7 +748,7 @@ async fn device_list_reports_online_state_and_version_advertises_send_tab(pool: 
 
     let res = harness
         .server
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&online_token)
         .await;
     res.assert_status_ok();
@@ -761,6 +761,6 @@ async fn device_list_reports_online_state_and_version_advertises_send_tab(pool: 
     assert_eq!(online_of(online_id), Some(json!(true)));
     assert_eq!(online_of(offline_id), Some(json!(false)));
 
-    let version: serde_json::Value = harness.server.get("/api/v1/version").await.json();
+    let version: serde_json::Value = harness.server.get("/api/xenon/v1/version").await.json();
     assert_eq!(version["sendTab"], true);
 }

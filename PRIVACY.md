@@ -1,8 +1,8 @@
-# HelixSync Privacy Policy
+# Xenon Sync Privacy Policy
 
 _Last updated: 2026-11-22_
 
-HelixSync is a self-hosted browser extension. There is no HelixSync-operated
+Xenon Sync is a self-hosted browser extension. There is no Xenon Sync-operated
 service, and the developer does not collect, receive, or have access to any
 of your data.
 
@@ -23,8 +23,8 @@ of your data.
 ## Where your data goes
 
 The extension only ever communicates with the server address **you**
-configure — a HelixSync server that you run yourself (or that someone you
-trust runs). It never sends data to the developer, to any HelixSync-operated
+configure — a Xenon Sync server that you run yourself (or that someone you
+trust runs). It never sends data to the developer, to any Xenon Sync-operated
 service (none exists), or to any third party.
 
 With encryption enabled (the default for any real deployment, see
@@ -83,7 +83,7 @@ your control.
 **Deleting your account.** You can delete your account at any time, yourself:
 in the web dashboard under **Security → Danger zone** (you confirm with your
 password and by typing `DELETE`), or with the API call
-`DELETE /api/v1/auth/account` described in
+`DELETE /api/xenon/v1/auth/account` described in
 [`docs/protocol.md`](docs/protocol.md). Deletion is immediate and permanent: it
 removes the account and every device, synced bookmark, history entry and tab
 record, and every sign-in session from the server's database, and the server
@@ -109,12 +109,12 @@ advertising code of any kind.
 ## Changes to this policy
 
 Changes will be made via pull requests to this file in the
-[HelixSync repository](https://github.com/GhaziAlibi/helixsync), visible in
+[Xenon Sync repository](https://github.com/kiliantyler/xenon-sync), visible in
 its commit history.
 
 ## Contact
 
 Open an issue at
-[github.com/GhaziAlibi/helixsync](https://github.com/GhaziAlibi/helixsync/issues)
+[github.com/kiliantyler/xenon-sync](https://github.com/kiliantyler/xenon-sync/issues)
 for privacy-related questions. For security issues, see
 [`SECURITY.md`](SECURITY.md).

@@ -46,7 +46,7 @@ export function createMicroBatchQueue<T>(flush: (items: T[]) => Promise<void>): 
     try {
       await flush(batch);
     } catch (e) {
-      console.error("HelixSync: micro-batch flush failed", e);
+      console.error("Xenon Sync: micro-batch flush failed", e);
     }
   }
 

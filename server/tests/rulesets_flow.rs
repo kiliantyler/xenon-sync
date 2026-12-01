@@ -1,4 +1,4 @@
-//! Selective-sync rulesets (docs/protocol.md §17): `/api/v1/rulesets`.
+//! Selective-sync rulesets (docs/protocol.md §17): `/api/xenon/v1/rulesets`.
 
 mod common;
 
@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::{RateLimiter, RULESET_WRITE_LIMIT};
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::{RateLimiter, RULESET_WRITE_LIMIT};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -61,10 +61,10 @@ fn state_for(pool: PgPool) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -77,7 +77,7 @@ fn browser(state: &AppState) -> TestServer {
         ..Default::default()
     };
     TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         config,
     )
@@ -88,7 +88,7 @@ const PASSWORD: &str = "correct horse battery staple";
 /// Registers `email` in `server`; returns its CSRF token.
 async fn register(server: &TestServer, email: &str) -> String {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -108,7 +108,7 @@ async fn register(server: &TestServer, email: &str) -> String {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -134,14 +134,14 @@ fn envelope(tag: &str) -> Value {
 }
 
 async fn list(server: &TestServer) -> Vec<Value> {
-    let res = server.get("/api/v1/rulesets").await;
+    let res = server.get("/api/xenon/v1/rulesets").await;
     res.assert_status_ok();
     res.json::<Value>()["rulesets"].as_array().unwrap().clone()
 }
 
 async fn create(server: &TestServer, csrf: &str, id: Uuid, tag: &str) -> axum_test::TestResponse {
     server
-        .post("/api/v1/rulesets")
+        .post("/api/xenon/v1/rulesets")
         .add_header("x-csrf-token", csrf)
         .json(&json!({ "id": id, "envelope": envelope(tag) }))
         .await
@@ -155,7 +155,7 @@ async fn update(
     tag: &str,
 ) -> axum_test::TestResponse {
     let mut req = server
-        .put(&format!("/api/v1/rulesets/{id}"))
+        .put(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", csrf);
     if let Some(rev) = if_match {
         req = req.add_header("if-match", rev.to_string());
@@ -170,7 +170,7 @@ async fn assign(
     device_ids: &[Uuid],
 ) -> axum_test::TestResponse {
     server
-        .put(&format!("/api/v1/rulesets/{id}/devices"))
+        .put(&format!("/api/xenon/v1/rulesets/{id}/devices"))
         .add_header("x-csrf-token", csrf)
         .json(&json!({ "deviceIds": device_ids }))
         .await
@@ -178,7 +178,7 @@ async fn assign(
 
 async fn device_rulesets(server: &TestServer, token: &str) -> Vec<Value> {
     let res = server
-        .get("/api/v1/rulesets/self")
+        .get("/api/xenon/v1/rulesets/self")
         .authorization_bearer(token)
         .await;
     res.assert_status_ok();
@@ -271,7 +271,7 @@ async fn create_update_and_delete_a_ruleset(pool: PgPool) {
 
     // A quoted If-Match is accepted too.
     let res = server
-        .put(&format!("/api/v1/rulesets/{id}"))
+        .put(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", &csrf)
         .add_header("if-match", "\"2\"")
         .json(&json!({ "envelope": envelope("v3") }))
@@ -280,13 +280,13 @@ async fn create_update_and_delete_a_ruleset(pool: PgPool) {
     assert_eq!(res.json::<Value>()["revision"], 3);
 
     server
-        .delete(&format!("/api/v1/rulesets/{id}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(list(&server).await.len(), 1);
     server
-        .delete(&format!("/api/v1/rulesets/{id}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_not_found();
@@ -335,7 +335,7 @@ async fn the_default_can_be_edited_but_not_deleted(pool: PgPool) {
         .unwrap();
 
     server
-        .delete(&format!("/api/v1/rulesets/{default_id}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{default_id}"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status(StatusCode::CONFLICT);
@@ -360,7 +360,7 @@ async fn envelopes_are_validated(pool: PgPool) {
         let csrf = csrf.clone();
         async move {
             server
-                .post("/api/v1/rulesets")
+                .post("/api/xenon/v1/rulesets")
                 .add_header("x-csrf-token", &csrf)
                 .json(&body)
                 .await
@@ -440,7 +440,7 @@ async fn rulesets_belong_to_their_account(pool: PgPool) {
     update(&bob, &bob_csrf, id, Some(1), "x")
         .await
         .assert_status_not_found();
-    bob.delete(&format!("/api/v1/rulesets/{id}"))
+    bob.delete(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", &bob_csrf)
         .await
         .assert_status_not_found();
@@ -550,7 +550,7 @@ async fn deleting_a_ruleset_removes_its_assignments(pool: PgPool) {
     assert_eq!(device_rulesets(&server, &t1).await.len(), 2);
 
     server
-        .delete(&format!("/api/v1/rulesets/{work}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{work}"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -581,13 +581,13 @@ async fn revoking_a_device_drops_its_assignments(pool: PgPool) {
 
     // Revoked from the dashboard.
     server
-        .post(&format!("/api/v1/devices/{d1}/revoke"))
+        .post(&format!("/api/xenon/v1/devices/{d1}/revoke"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_ok();
     // Revoked by the device itself.
     server
-        .post("/api/v1/devices/self/revoke")
+        .post("/api/xenon/v1/devices/self/revoke")
         .authorization_bearer(&t2)
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -620,44 +620,44 @@ async fn dashboard_routes_need_a_session_and_a_csrf_token_and_self_needs_a_devic
 
     // Mutations without the CSRF header.
     server
-        .post("/api/v1/rulesets")
+        .post("/api/xenon/v1/rulesets")
         .json(&json!({ "id": Uuid::now_v7(), "envelope": envelope("x") }))
         .await
         .assert_status_forbidden();
     server
-        .put(&format!("/api/v1/rulesets/{id}"))
+        .put(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("if-match", "1")
         .json(&json!({ "envelope": envelope("y") }))
         .await
         .assert_status_forbidden();
     server
-        .put(&format!("/api/v1/rulesets/{id}/devices"))
+        .put(&format!("/api/xenon/v1/rulesets/{id}/devices"))
         .json(&json!({ "deviceIds": [d1] }))
         .await
         .assert_status_forbidden();
     server
-        .delete(&format!("/api/v1/rulesets/{id}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{id}"))
         .await
         .assert_status_forbidden();
 
     // No credentials at all.
     let anon = browser(&state);
-    anon.get("/api/v1/rulesets")
+    anon.get("/api/xenon/v1/rulesets")
         .await
         .assert_status_unauthorized();
-    anon.get("/api/v1/rulesets/self")
+    anon.get("/api/xenon/v1/rulesets/self")
         .await
         .assert_status_unauthorized();
 
     // A device token is not a dashboard session.
     let device_only = browser(&state);
     device_only
-        .get("/api/v1/rulesets")
+        .get("/api/xenon/v1/rulesets")
         .authorization_bearer(&token)
         .await
         .assert_status_unauthorized();
     device_only
-        .post("/api/v1/rulesets")
+        .post("/api/xenon/v1/rulesets")
         .authorization_bearer(&token)
         .json(&json!({ "id": Uuid::now_v7(), "envelope": envelope("x") }))
         .await
@@ -666,12 +666,12 @@ async fn dashboard_routes_need_a_session_and_a_csrf_token_and_self_needs_a_devic
     // A dashboard session is not a device.
     let session_only = browser(&state);
     session_only
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({ "email": "a@example.com", "authKey": common::test_auth_key(PASSWORD) }))
         .await
         .assert_status_ok();
     session_only
-        .get("/api/v1/rulesets/self")
+        .get("/api/xenon/v1/rulesets/self")
         .await
         .assert_status_unauthorized();
 }
@@ -724,7 +724,7 @@ async fn affected_devices_are_pinged_over_the_websocket(pool: PgPool) {
 
     // Deleting pings the devices that were in it.
     server
-        .delete(&format!("/api/v1/rulesets/{work}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{work}"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status(StatusCode::NO_CONTENT);
@@ -744,7 +744,7 @@ async fn changes_are_audited(pool: PgPool) {
     update(&server, &csrf, id, Some(1), "b").await;
     assign(&server, &csrf, id, &[d1]).await;
     server
-        .delete(&format!("/api/v1/rulesets/{id}"))
+        .delete(&format!("/api/xenon/v1/rulesets/{id}"))
         .add_header("x-csrf-token", &csrf)
         .await;
 
@@ -791,7 +791,7 @@ async fn writes_are_rate_limited(pool: PgPool) {
 async fn the_version_endpoint_advertises_rulesets(pool: PgPool) {
     let state = state_for(pool);
     let server = browser(&state);
-    let res = server.get("/api/v1/version").await;
+    let res = server.get("/api/xenon/v1/version").await;
     res.assert_status_ok();
     assert_eq!(res.json::<Value>()["rulesets"], true);
 }

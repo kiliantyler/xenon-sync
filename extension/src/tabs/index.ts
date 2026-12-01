@@ -727,7 +727,7 @@ export async function flushTabEvents(events: QueuedTabEvent[]): Promise<void> {
       if (op) staged.push(op);
     } catch (e) {
       // One bad event must not drop the rest of the burst.
-      console.error(`HelixSync tabs capture (${event.kind})`, e);
+      console.error(`Xenon Sync tabs capture (${event.kind})`, e);
     }
   }
   if (staged.length === 0) return;
@@ -902,7 +902,7 @@ export function captureOpenTabs(): void {
         if (tab.id !== undefined) enqueueTabEvent({ kind: "tabUpdated", tabId: tab.id, tab });
       }
     })
-    .catch((e) => console.error("HelixSync: could not read open tabs", e));
+    .catch((e) => console.error("Xenon Sync: could not read open tabs", e));
 }
 
 /** Adds the tab group listeners once chrome.tabGroups exists: at startup when

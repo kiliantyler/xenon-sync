@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -59,10 +59,10 @@ fn state_for(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -74,7 +74,7 @@ fn server_for(state: AppState) -> TestServer {
         ..Default::default()
     };
     let make_service =
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
     TestServer::new_with_config(make_service, config)
 }
 
@@ -82,7 +82,7 @@ fn server_for(state: AppState) -> TestServer {
 /// CSRF token.
 async fn register(server: &TestServer, email: &str) -> String {
     let res = server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -100,7 +100,7 @@ async fn register(server: &TestServer, email: &str) -> String {
 
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("correct horse battery staple"),
@@ -131,7 +131,7 @@ fn bookmark_op(object_id: Uuid) -> Value {
 async fn upload_bookmark(server: &TestServer, token: &str) -> Uuid {
     let object_id = Uuid::now_v7();
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .authorization_bearer(token)
         .json(&json!({ "operations": [bookmark_op(object_id)] }))
@@ -157,7 +157,7 @@ async fn session_cookie_reads_snapshot(pool: PgPool) {
 
     // `server` holds the web session cookie from `register`, and this call
     // carries no bearer token.
-    let res = server.get("/api/v1/sync/snapshot").await;
+    let res = server.get("/api/xenon/v1/sync/snapshot").await;
     res.assert_status_ok();
     let body: Value = res.json();
     let objects = body["objects"].as_array().unwrap();
@@ -173,7 +173,7 @@ async fn device_token_still_reads_snapshot(pool: PgPool) {
     upload_bookmark(&server, &token).await;
 
     let res = server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token)
         .await;
     res.assert_status_ok();
@@ -185,7 +185,7 @@ async fn device_token_still_reads_snapshot(pool: PgPool) {
 async fn no_credentials_is_unauthorized(pool: PgPool) {
     let server = server_for(state_for(pool, test_config()));
     server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -199,12 +199,12 @@ async fn session_cookie_cannot_use_changes_or_operations(pool: PgPool) {
     let csrf = register(&server, "snap-readonly@example.com").await;
 
     server
-        .get("/api/v1/sync/changes")
+        .get("/api/xenon/v1/sync/changes")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 
     server
-        .post("/api/v1/sync/operations")
+        .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
         .add_header("x-csrf-token", &csrf)
         .json(&json!({ "operations": [bookmark_op(Uuid::now_v7())] }))
@@ -216,16 +216,19 @@ async fn session_cookie_cannot_use_changes_or_operations(pool: PgPool) {
 async fn logged_out_session_is_unauthorized(pool: PgPool) {
     let server = server_for(state_for(pool, test_config()));
     let csrf = register(&server, "snap-logout@example.com").await;
-    server.get("/api/v1/sync/snapshot").await.assert_status_ok();
+    server
+        .get("/api/xenon/v1/sync/snapshot")
+        .await
+        .assert_status_ok();
 
     server
-        .post("/api/v1/auth/logout")
+        .post("/api/xenon/v1/auth/logout")
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status(StatusCode::NO_CONTENT);
 
     server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -241,7 +244,7 @@ async fn expired_session_is_unauthorized(pool: PgPool) {
         .unwrap();
 
     server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -255,7 +258,10 @@ async fn session_call_does_not_touch_last_seen(pool: PgPool) {
     let (device_id, token) = register_device(&server, "snap-lastseen@example.com", "Laptop").await;
     assert!(last_seen_is_null(&pool, device_id).await);
 
-    server.get("/api/v1/sync/snapshot").await.assert_status_ok();
+    server
+        .get("/api/xenon/v1/sync/snapshot")
+        .await
+        .assert_status_ok();
     // The device touch is a background task; give a wrongly spawned one time to land.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert!(
@@ -264,7 +270,7 @@ async fn session_call_does_not_touch_last_seen(pool: PgPool) {
     );
 
     server
-        .get("/api/v1/sync/snapshot")
+        .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&token)
         .await
         .assert_status_ok();

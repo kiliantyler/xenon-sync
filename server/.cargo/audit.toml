@@ -1,5 +1,9 @@
 [advisories]
 ignore = [
+    # age 0.12 and jsonwebtoken 11 require dalek 4. The affected AVX-512
+    # backend is excluded by .cargo/config.toml on x86-64; ARM is unaffected.
+    # Remove when both dependency paths can use curve25519-dalek >=5.1.
+    "RUSTSEC-2026-0620",
     # `rsa` (Marvin timing side channel) is compiled in as a dependency of
     # `jsonwebtoken`'s `rust_crypto` backend, which jsonwebtoken 11 needs in
     # order to sign and verify anything. The server only issues and verifies

@@ -1,12 +1,12 @@
 # Accessibility
 
-HelixSync should be usable by everyone who wants to sync their own browser
+Xenon Sync should be usable by everyone who wants to sync their own browser
 data, whatever input method, assistive technology, language or reading
 direction they use. This applies to the browser extension popup and the web
 dashboard. This document says what we aim for, what has and hasn't been
 checked, how to report a barrier, and what we expect from contributors.
 
-If something in HelixSync stopped you from doing a task, please tell us (see
+If something in Xenon Sync stopped you from doing a task, please tell us (see
 [Reporting accessibility issues](#reporting-accessibility-issues)). You don't
 need to explain why you hit it.
 
@@ -22,7 +22,7 @@ need to explain why you hit it.
   Hungarian, German, Spanish, French, Simplified Chinese and Arabic, and
   Arabic is laid out right-to-left.
 
-We use WCAG 2.2 level AA as an aspirational target. **HelixSync has not been
+We use WCAG 2.2 level AA as an aspirational target. **Xenon Sync has not been
 formally evaluated against it and makes no conformance claim.**
 
 ## Contributor expectations
@@ -46,7 +46,7 @@ the expectation until one is added.
 
 ## Reporting accessibility issues
 
-Open a [GitHub issue](https://github.com/GhaziAlibi/helixsync/issues/new/choose)
+Open a [GitHub issue](https://github.com/kiliantyler/xenon-sync/issues/new/choose)
 using the bug report form and choose the *Browser extension* or *Web dashboard*
 component. Please include, as far as you know:
 
@@ -58,7 +58,7 @@ component. Please include, as far as you know:
 Screenshots or recordings are optional. You don't have to disclose a
 disability. Don't paste passwords, tokens or synced browsing data. If you
 can't use GitHub, contact the maintainer through the profile at
-<https://github.com/GhaziAlibi>.
+<https://github.com/kiliantyler>.
 
 ### Severity
 
@@ -73,14 +73,14 @@ The maintainer assigns or confirms severity; reporters don't need to.
 
 ### How we respond
 
-HelixSync is maintained by an individual, so we can't promise fixed
+Xenon Sync is maintained by an individual, so we can't promise fixed
 timelines. We will read each accessibility report, reply on the issue, share a
 workaround when one exists, treat blockers ahead of other work, and ask you to
 confirm the fix when it ships.
 
 ## Ownership and maintenance
 
-The project maintainer ([@GhaziAlibi](https://github.com/GhaziAlibi)) owns
+The project maintainer ([@kiliantyler](https://github.com/kiliantyler)) owns
 accessibility: triaging reports, reviewing user-facing changes against the
 expectations above, and keeping this document accurate. It is reviewed when
 the interface changes significantly. If ownership changes, the new owner is
@@ -88,7 +88,7 @@ named here.
 
 ## Supported environments
 
-HelixSync has not been systematically tested with specific browser and
+Xenon Sync has not been systematically tested with specific browser and
 assistive-technology combinations. The extension targets current
 Chromium-based browsers (it is on the Chrome Web Store) and Firefox desktop
 (see [docs/firefox.md](docs/firefox.md)); Safari is not supported (see

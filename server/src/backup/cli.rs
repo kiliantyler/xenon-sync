@@ -1,7 +1,7 @@
 // The operator commands:
-//   helixsync-server backup-now
-//   helixsync-server list-backups
-//   helixsync-server restore-backup [<file>]
+//   xenon-sync-server backup-now
+//   xenon-sync-server list-backups
+//   xenon-sync-server restore-backup [<file>]
 use std::io::Write;
 
 use anyhow::Context;
@@ -12,7 +12,7 @@ use crate::backup::{self, files, restore};
 use crate::config::Config;
 use crate::database;
 
-/// `helixsync-server backup-now`: writes one backup immediately.
+/// `xenon-sync-server backup-now`: writes one backup immediately.
 pub async fn backup_now(config: &Config) -> anyhow::Result<()> {
     let backup = &config.backup;
     backup.key()?;
@@ -29,7 +29,7 @@ pub async fn backup_now(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `helixsync-server list-backups`: lists the backup files. Needs no key and
+/// `xenon-sync-server list-backups`: lists the backup files. Needs no key and
 /// no database.
 pub fn list_backups(config: &Config) -> anyhow::Result<()> {
     let dir = &config.backup.dir;
@@ -51,7 +51,7 @@ pub fn list_backups(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `helixsync-server restore-backup [<file>]`: replaces the data with a
+/// `xenon-sync-server restore-backup [<file>]`: replaces the data with a
 /// backup. Refuses while the server is connected; asks for a typed
 /// confirmation when it would replace data.
 pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Result<()> {

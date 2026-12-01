@@ -1,6 +1,6 @@
 {
   "extName": {
-    "message": "HelixSync"
+    "message": "Xenon Sync"
   },
   "extDescription": {
     "message": "Selbst gehostete, datenschutzorientierte Browser-Synchronisierung für Helium und andere Chromium-Browser."
@@ -72,7 +72,7 @@
     "message": "Diesen Browser verbinden"
   },
   "setup_subtitle": {
-    "message": "Melde dich mit deinem HelixSync-Konto an, um die Synchronisierung zu starten."
+    "message": "Melde dich mit deinem Xenon Sync-Konto an, um die Synchronisierung zu starten."
   },
   "setup_serverUrl": {
     "message": "Server-URL"
@@ -138,7 +138,7 @@
     "message": "In einem anderen Browser genehmigen"
   },
   "devicewait_body": {
-    "message": "Öffne HelixSync in einem Browser, der bereits mit diesem Konto verbunden ist, und genehmige die Anfrage dort. Genehmige sie nur, wenn dieser Browser diese Wortfolge anzeigt:"
+    "message": "Öffne Xenon Sync in einem Browser, der bereits mit diesem Konto verbunden ist, und genehmige die Anfrage dort. Genehmige sie nur, wenn dieser Browser diese Wortfolge anzeigt:"
   },
   "devicewait_waiting": {
     "message": "Warte auf Genehmigung…"
@@ -597,7 +597,7 @@
     "message": "Dieser Wiederherstellungspunkt kann nicht gelesen werden und wurde daher nicht angewendet."
   },
   "rp_err_updateNeeded": {
-    "message": "Aktualisiere die HelixSync-Erweiterung, um diesen Wiederherstellungspunkt zu verwenden."
+    "message": "Aktualisiere die Xenon Sync-Erweiterung, um diesen Wiederherstellungspunkt zu verwenden."
   },
   "rp_err_offline": {
     "message": "Der Server ist nicht erreichbar."

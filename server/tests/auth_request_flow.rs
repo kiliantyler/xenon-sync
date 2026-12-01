@@ -8,14 +8,14 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::auth::extractors::SESSION_COOKIE_NAME;
-use helixsync_server::config::Config;
-use helixsync_server::middleware::rate_limit::{RateLimiter, AUTH_REQUEST_EMAIL_LIMIT};
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::auth::extractors::SESSION_COOKIE_NAME;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::middleware::rate_limit::{RateLimiter, AUTH_REQUEST_EMAIL_LIMIT};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -64,10 +64,10 @@ fn state_for(pool: PgPool, config: Config) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -80,7 +80,7 @@ fn browser(state: &AppState) -> TestServer {
         ..Default::default()
     };
     TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         config,
     )
@@ -92,7 +92,7 @@ const PASSWORD: &str = "correct horse battery staple";
 /// Registers `email` and returns the CSRF token.
 async fn register(browser: &TestServer, email: &str) -> String {
     let res = browser
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -113,7 +113,7 @@ async fn register(browser: &TestServer, email: &str) -> String {
 /// Connects a device with the password and returns `(device_id, access_token)`.
 async fn register_device(server: &TestServer, email: &str, name: &str) -> (Uuid, String) {
     let res = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key(PASSWORD),
@@ -142,7 +142,7 @@ async fn create(server: &TestServer, email: &str, kind: &str) -> (String, String
     if kind == "device" {
         body["deviceName"] = json!("New laptop");
     }
-    let res = server.post("/api/v1/auth/requests").json(&body).await;
+    let res = server.post("/api/xenon/v1/auth/requests").json(&body).await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert!(body["expiresAt"].is_string());
@@ -154,7 +154,7 @@ async fn create(server: &TestServer, email: &str, kind: &str) -> (String, String
 
 async fn poll(server: &TestServer, id: &str, secret: &str) -> axum_test::TestResponse {
     server
-        .post(&format!("/api/v1/auth/requests/{id}/poll"))
+        .post(&format!("/api/xenon/v1/auth/requests/{id}/poll"))
         .json(&json!({
             "secret": secret,
             "browser": "helium",
@@ -187,7 +187,7 @@ async fn respond(
     body: serde_json::Value,
 ) -> axum_test::TestResponse {
     server
-        .post(&format!("/api/v1/devices/auth-requests/{id}/respond"))
+        .post(&format!("/api/xenon/v1/devices/auth-requests/{id}/respond"))
         .authorization_bearer(access_token)
         .json(&body)
         .await
@@ -195,7 +195,7 @@ async fn respond(
 
 async fn pending_for(server: &TestServer, access_token: &str) -> Vec<serde_json::Value> {
     let res = server
-        .get("/api/v1/devices/auth-requests")
+        .get("/api/xenon/v1/devices/auth-requests")
         .authorization_bearer(access_token)
         .await;
     res.assert_status_ok();
@@ -277,7 +277,7 @@ async fn an_approved_new_browser_gets_its_device_and_the_encrypted_key_once(pool
 
     // The new credentials work, and the device row carries the reported details.
     new_browser
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(access_token)
         .await
         .assert_status_ok();
@@ -310,7 +310,7 @@ async fn an_approved_dashboard_login_starts_a_session(pool: PgPool) {
 
     let (id, secret) = create(&dashboard, EMAIL, "web").await;
     dashboard
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
 
@@ -329,7 +329,10 @@ async fn an_approved_dashboard_login_starts_a_session(pool: PgPool) {
         body.get("encryptedAccountKey").is_none(),
         "a dashboard never receives the account key"
     );
-    dashboard.get("/api/v1/auth/me").await.assert_status_ok();
+    dashboard
+        .get("/api/xenon/v1/auth/me")
+        .await
+        .assert_status_ok();
     assert_eq!(poll_status(&dashboard, &id, &secret).await, "expired");
 }
 
@@ -408,7 +411,7 @@ async fn an_expired_request_cannot_be_answered_or_collected(pool: PgPool) {
         .await
         .assert_status_not_found();
 
-    helixsync_server::housekeeping::run_once(&state).await;
+    xenon_sync_server::housekeeping::run_once(&state).await;
     assert_eq!(request_count(&pool).await, 0);
 }
 
@@ -495,7 +498,7 @@ async fn an_approval_waits_out_the_device_cap(pool: PgPool) {
     );
 
     dashboard
-        .post(&format!("/api/v1/devices/{approver_id}/revoke"))
+        .post(&format!("/api/xenon/v1/devices/{approver_id}/revoke"))
         .add_header("x-csrf-token", &csrf)
         .await
         .assert_status_ok();
@@ -509,12 +512,12 @@ async fn requests_are_validated(pool: PgPool) {
     register(&server, EMAIL).await;
 
     server
-        .post("/api/v1/auth/requests")
+        .post("/api/xenon/v1/auth/requests")
         .json(&json!({ "email": EMAIL, "kind": "web", "publicKey": "short" }))
         .await
         .assert_status(StatusCode::BAD_REQUEST);
     server
-        .post("/api/v1/auth/requests")
+        .post("/api/xenon/v1/auth/requests")
         .json(&json!({ "email": EMAIL, "kind": "device", "publicKey": public_key(1) }))
         .await
         .assert_status(StatusCode::BAD_REQUEST);
@@ -530,7 +533,7 @@ async fn requests_are_rate_limited_per_email(pool: PgPool) {
         create(&server, EMAIL, "web").await;
     }
     server
-        .post("/api/v1/auth/requests")
+        .post("/api/xenon/v1/auth/requests")
         .json(&json!({ "email": EMAIL, "kind": "web", "publicKey": public_key(1) }))
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS);

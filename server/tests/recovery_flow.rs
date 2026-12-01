@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
-use helixsync_server::config::Config;
-use helixsync_server::crypto::hash_token;
-use helixsync_server::middleware::rate_limit::{RateLimiter, RECOVER_EMAIL_LIMIT};
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
+use xenon_sync_server::config::Config;
+use xenon_sync_server::crypto::hash_token;
+use xenon_sync_server::middleware::rate_limit::{RateLimiter, RECOVER_EMAIL_LIMIT};
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -63,10 +63,10 @@ fn state_for(pool: PgPool) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -79,7 +79,7 @@ fn browser(state: &AppState) -> TestServer {
         ..Default::default()
     };
     TestServer::new_with_config(
-        helixsync_server::app(state.clone())
+        xenon_sync_server::app(state.clone())
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
         config,
     )
@@ -96,7 +96,7 @@ const NEW_KDF_SALT: &str = "EBESExQVFhcYGRobHB0eHw";
 /// recovery code and returns the CSRF token.
 async fn register(browser: &TestServer) -> String {
     let res = browser
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": EMAIL,
             "authKey": common::test_auth_key(PASSWORD),
@@ -116,7 +116,7 @@ async fn register(browser: &TestServer) -> String {
 
 async fn login(browser: &TestServer, password_seed: &str) -> StatusCode {
     browser
-        .post("/api/v1/auth/login")
+        .post("/api/xenon/v1/auth/login")
         .json(&json!({ "email": EMAIL, "authKey": common::test_auth_key(password_seed) }))
         .await
         .status_code()
@@ -178,7 +178,7 @@ async fn register_stores_only_a_hash_of_the_recovery_auth_key(pool: PgPool) {
 async fn register_rejects_a_recovery_auth_key_that_is_not_32_bytes(pool: PgPool) {
     let state = state_for(pool.clone());
     let res = browser(&state)
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": EMAIL,
             "authKey": common::test_auth_key(PASSWORD),
@@ -204,7 +204,7 @@ async fn prepare_returns_the_recovery_wrapped_key_for_the_right_code(pool: PgPoo
     register(&server).await;
 
     let res = server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_recovery_auth_key()))
         .await;
     res.assert_status_ok();
@@ -221,11 +221,11 @@ async fn prepare_refuses_a_wrong_code_and_an_unknown_email_alike(pool: PgPool) {
     register(&server).await;
 
     let wrong_code = server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_auth_key("wrong code")))
         .await;
     let unknown_email = server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(
             "nobody@example.com",
             &common::test_recovery_auth_key(),
@@ -262,7 +262,7 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
     register(&first).await;
     assert_eq!(login(&second, PASSWORD).await, StatusCode::OK);
     let device = devices
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({
             "email": EMAIL,
             "authKey": common::test_auth_key(PASSWORD),
@@ -276,7 +276,7 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
         .to_string();
 
     let res = first
-        .post("/api/v1/auth/recover/complete")
+        .post("/api/xenon/v1/auth/recover/complete")
         .json(&complete_json(
             &common::test_recovery_auth_key(),
             "second code",
@@ -288,7 +288,7 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
     let fresh = browser(&state);
     assert_eq!(login(&fresh, PASSWORD).await, StatusCode::UNAUTHORIZED);
     assert_eq!(login(&fresh, NEW_PASSWORD).await, StatusCode::OK);
-    let me = fresh.get("/api/v1/auth/me").await;
+    let me = fresh.get("/api/xenon/v1/auth/me").await;
     me.assert_status_ok();
     let me: serde_json::Value = me.json();
     assert_eq!(me["kdfSalt"], NEW_KDF_SALT);
@@ -296,22 +296,22 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
 
     // Every session from before the reset is gone.
     first
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
     second
-        .get("/api/v1/auth/me")
+        .get("/api/xenon/v1/auth/me")
         .await
         .assert_status_unauthorized();
 
     // The code worked once; the new one replaces it.
     fresh
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_recovery_auth_key()))
         .await
         .assert_status_unauthorized();
     let prepared = fresh
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_auth_key("second code")))
         .await;
     prepared.assert_status_ok();
@@ -320,7 +320,7 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
         "recovery-wrapped-under-second code"
     );
     fresh
-        .post("/api/v1/auth/recover/complete")
+        .post("/api/xenon/v1/auth/recover/complete")
         .json(&complete_json(
             &common::test_recovery_auth_key(),
             "third code",
@@ -330,7 +330,7 @@ async fn complete_resets_the_password_rotates_the_code_and_ends_every_session(po
 
     // Devices keep syncing, as after a password change.
     devices
-        .get("/api/v1/devices")
+        .get("/api/xenon/v1/devices")
         .authorization_bearer(&access_token)
         .await
         .assert_status_ok();
@@ -344,7 +344,7 @@ async fn complete_with_a_wrong_code_changes_nothing(pool: PgPool) {
     register(&server).await;
 
     server
-        .post("/api/v1/auth/recover/complete")
+        .post("/api/xenon/v1/auth/recover/complete")
         .json(&complete_json(
             &common::test_auth_key("wrong code"),
             "second code",
@@ -354,7 +354,7 @@ async fn complete_with_a_wrong_code_changes_nothing(pool: PgPool) {
 
     let fresh = browser(&state);
     assert_eq!(login(&fresh, PASSWORD).await, StatusCode::OK);
-    server.get("/api/v1/auth/me").await.assert_status_ok();
+    server.get("/api/xenon/v1/auth/me").await.assert_status_ok();
 }
 
 /// The new password's KDF fields are checked like at registration, before
@@ -380,7 +380,7 @@ async fn complete_rejects_malformed_kdf_fields_and_keeps_the_code(pool: PgPool) 
         let mut body = complete_json(&common::test_recovery_auth_key(), "second code");
         body[field] = value;
         server
-            .post("/api/v1/auth/recover/complete")
+            .post("/api/xenon/v1/auth/recover/complete")
             .json(&body)
             .await
             .assert_status(StatusCode::BAD_REQUEST);
@@ -390,7 +390,7 @@ async fn complete_rejects_malformed_kdf_fields_and_keeps_the_code(pool: PgPool) 
     let fresh = browser(&state);
     assert_eq!(login(&fresh, PASSWORD).await, StatusCode::OK);
     server
-        .post("/api/v1/auth/recover/complete")
+        .post("/api/xenon/v1/auth/recover/complete")
         .json(&complete_json(
             &common::test_recovery_auth_key(),
             "second code",
@@ -414,7 +414,7 @@ async fn regenerate_needs_the_current_password_and_replaces_the_code(pool: PgPoo
     let csrf = register(&server).await;
 
     server
-        .patch("/api/v1/auth/recovery-code")
+        .patch("/api/xenon/v1/auth/recovery-code")
         .add_header("x-csrf-token", &csrf)
         .json(&regenerate_json("not the password", "second code"))
         .await
@@ -425,7 +425,7 @@ async fn regenerate_needs_the_current_password_and_replaces_the_code(pool: PgPoo
     );
 
     server
-        .patch("/api/v1/auth/recovery-code")
+        .patch("/api/xenon/v1/auth/recovery-code")
         .add_header("x-csrf-token", &csrf)
         .json(&regenerate_json(PASSWORD, "second code"))
         .await
@@ -433,12 +433,12 @@ async fn regenerate_needs_the_current_password_and_replaces_the_code(pool: PgPoo
     assert_eq!(audit_count(&pool, "recovery_code_regenerated").await, 1);
 
     server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_recovery_auth_key()))
         .await
         .assert_status_unauthorized();
     let prepared = server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_auth_key("second code")))
         .await;
     prepared.assert_status_ok();
@@ -457,7 +457,7 @@ async fn regenerate_rejects_an_oversized_wrapped_key(pool: PgPool) {
     let mut body = regenerate_json(PASSWORD, "second code");
     body["recoveryWrappedAk"] = json!("x".repeat(2000));
     server
-        .patch("/api/v1/auth/recovery-code")
+        .patch("/api/xenon/v1/auth/recovery-code")
         .add_header("x-csrf-token", &csrf)
         .json(&body)
         .await
@@ -465,7 +465,7 @@ async fn regenerate_rejects_an_oversized_wrapped_key(pool: PgPool) {
 
     // The original code still works.
     server
-        .post("/api/v1/auth/recover/prepare")
+        .post("/api/xenon/v1/auth/recover/prepare")
         .json(&prepare_json(EMAIL, &common::test_recovery_auth_key()))
         .await
         .assert_status_ok();
@@ -478,7 +478,7 @@ async fn regenerate_requires_a_csrf_token(pool: PgPool) {
     register(&server).await;
 
     server
-        .patch("/api/v1/auth/recovery-code")
+        .patch("/api/xenon/v1/auth/recovery-code")
         .json(&regenerate_json(PASSWORD, "second code"))
         .await
         .assert_status(StatusCode::FORBIDDEN);
@@ -493,7 +493,7 @@ async fn recovery_attempts_are_rate_limited_per_email(pool: PgPool) {
     let mut statuses = Vec::new();
     for _ in 0..(RECOVER_EMAIL_LIMIT.limit + 1) {
         let res = server
-            .post("/api/v1/auth/recover/prepare")
+            .post("/api/xenon/v1/auth/recover/prepare")
             .json(&prepare_json(EMAIL, &common::test_auth_key("guess")))
             .await;
         statuses.push(res.status_code());
@@ -526,11 +526,11 @@ async fn confirm_sets_the_flag_only_for_the_current_code(pool: PgPool) {
 
     // A new account starts unconfirmed, and /me says so.
     assert!(!confirmed(&pool).await);
-    let me: serde_json::Value = server.get("/api/v1/auth/me").await.json();
+    let me: serde_json::Value = server.get("/api/xenon/v1/auth/me").await.json();
     assert_eq!(me["recoveryCodeConfirmed"], false);
 
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json(&common::test_auth_key("not the code")))
         .await
@@ -539,13 +539,13 @@ async fn confirm_sets_the_flag_only_for_the_current_code(pool: PgPool) {
     assert_eq!(audit_count(&pool, "recovery_code_confirm_failed").await, 1);
 
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json(&common::test_recovery_auth_key()))
         .await
         .assert_status_ok();
     assert!(confirmed(&pool).await);
-    let me: serde_json::Value = server.get("/api/v1/auth/me").await.json();
+    let me: serde_json::Value = server.get("/api/xenon/v1/auth/me").await.json();
     assert_eq!(me["recoveryCodeConfirmed"], true);
     assert_eq!(audit_count(&pool, "recovery_code_confirmed").await, 1);
 }
@@ -557,12 +557,12 @@ async fn confirm_needs_a_session_and_a_csrf_token(pool: PgPool) {
     register(&server).await;
 
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .json(&confirm_json(&common::test_recovery_auth_key()))
         .await
         .assert_status(StatusCode::FORBIDDEN);
     browser(&state)
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .json(&confirm_json(&common::test_recovery_auth_key()))
         .await
         .assert_status_unauthorized();
@@ -576,7 +576,7 @@ async fn confirm_rejects_a_key_that_is_not_32_bytes(pool: PgPool) {
     let csrf = register(&server).await;
 
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json("ABCD-EFGH-the-raw-code"))
         .await
@@ -589,7 +589,7 @@ async fn regenerating_or_recovering_resets_the_flag_and_makes_the_old_code_stale
     let server = browser(&state);
     let csrf = register(&server).await;
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json(&common::test_recovery_auth_key()))
         .await
@@ -597,7 +597,7 @@ async fn regenerating_or_recovering_resets_the_flag_and_makes_the_old_code_stale
     assert!(confirmed(&pool).await);
 
     server
-        .patch("/api/v1/auth/recovery-code")
+        .patch("/api/xenon/v1/auth/recovery-code")
         .add_header("x-csrf-token", &csrf)
         .json(&regenerate_json(PASSWORD, "second code"))
         .await
@@ -606,13 +606,13 @@ async fn regenerating_or_recovering_resets_the_flag_and_makes_the_old_code_stale
 
     // The old code is stale: confirming it fails.
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json(&common::test_recovery_auth_key()))
         .await
         .assert_status_unauthorized();
     server
-        .post("/api/v1/auth/recovery-code/confirm")
+        .post("/api/xenon/v1/auth/recovery-code/confirm")
         .add_header("x-csrf-token", &csrf)
         .json(&confirm_json(&common::test_auth_key("second code")))
         .await
@@ -621,7 +621,7 @@ async fn regenerating_or_recovering_resets_the_flag_and_makes_the_old_code_stale
 
     let other = browser(&state);
     other
-        .post("/api/v1/auth/recover/complete")
+        .post("/api/xenon/v1/auth/recover/complete")
         .json(&complete_json(
             &common::test_auth_key("second code"),
             "third code",

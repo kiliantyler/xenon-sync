@@ -1094,7 +1094,7 @@ describe("envelope version handling in downloadAndApply / applySnapshot", () => 
 
     const last = statuses[statuses.length - 1];
     expect(last[0]).toBe("error");
-    expect(last[1]).toMatch(/Update the HelixSync extension/);
+    expect(last[1]).toMatch(/Update the Xenon Sync extension/);
     expect(markedApplied()).not.toContain("op-unreadable");
     expect(updateSyncState).not.toHaveBeenCalled();
   });

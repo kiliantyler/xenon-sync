@@ -12,7 +12,7 @@ import {
 
 /** The dashboard and the extension popup are different origins, so each keeps
  * its own choice. */
-const STORAGE_KEY = "helixsync.language";
+const STORAGE_KEY = "xenonsync.language";
 
 function storedLanguage(): LanguageCode | null {
   try {

@@ -138,12 +138,12 @@ async function backfillCutoffMs(): Promise<number> {
  * fires going forward), sent as bulk-import operations (./bulk.ts). */
 export async function backfillExisting(): Promise<void> {
   if (!(await isHistorySyncEnabled())) {
-    console.log("HelixSync: history backfillExisting skipped (history sync disabled)");
+    console.log("Xenon Sync: history backfillExisting skipped (history sync disabled)");
     return;
   }
   const device = await getDevice();
   if (!device) {
-    console.log("HelixSync: history backfillExisting skipped (no device)");
+    console.log("Xenon Sync: history backfillExisting skipped (no device)");
     return;
   }
 
@@ -157,7 +157,7 @@ export async function backfillExisting(): Promise<void> {
  * import, an unknown retention fails instead of importing everything. */
 export async function importOlderHistory(): Promise<void> {
   if (!(await isHistorySyncEnabled())) {
-    console.log("HelixSync: older history import skipped (history sync disabled)");
+    console.log("Xenon Sync: older history import skipped (history sync disabled)");
     return;
   }
   const settings = await fetchSettings({ fresh: true });
@@ -190,9 +190,9 @@ async function replayIntoBrowserHistory(newestByUrl: NewestVisitByUrl): Promise<
       async () => !(await getDevice()),
       (url) => isUrlBlocked(url, rules),
     );
-    console.log("HelixSync: history replay finished", { candidates: newestByUrl.size, added });
+    console.log("Xenon Sync: history replay finished", { candidates: newestByUrl.size, added });
   } catch (e) {
-    console.error("HelixSync: history replay failed", e);
+    console.error("Xenon Sync: history replay failed", e);
   }
 }
 

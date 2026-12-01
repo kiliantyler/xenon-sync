@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for taking the time. **Security problems do not belong here**: report them privately through
-        [the security advisory form](https://github.com/GhaziAlibi/helixsync/security/advisories/new).
+        [the security advisory form](https://github.com/kiliantyler/xenon-sync/security/advisories/new).
 
         Please do not paste passwords, tokens, your `.env`, or synced browsing data. Redact server URLs if you prefer.
   - type: dropdown
@@ -25,9 +25,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: HelixSync version
+      label: Xenon Sync version
       description: The extension version (from the popup or the extensions page) and the server image tag or commit.
-      placeholder: "extension 1.0.0, server ghcr.io/ghazialibi/helixsync-server:1.0.0"
+      placeholder: "extension 1.0.0, server ghcr.io/kiliantyler/xenon-sync-server:1.0.0"
     validations:
       required: true
   - type: input

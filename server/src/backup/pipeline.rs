@@ -56,13 +56,13 @@ pub fn open_reader<R: Read + Send + 'static>(
 ) -> anyhow::Result<Box<dyn BufRead + Send>> {
     let decryptor = age::Decryptor::new(input).map_err(|e| match e {
         age::DecryptError::InvalidHeader | age::DecryptError::UnknownFormat => {
-            anyhow!("not a HelixSync backup: the file is not an age-encrypted file")
+            anyhow!("not a Xenon Sync backup: the file is not an age-encrypted file")
         }
         other => anyhow!("could not read the backup header: {other}"),
     })?;
     if !decryptor.is_scrypt() {
         return Err(anyhow!(
-            "not a HelixSync backup: it is not encrypted with a passphrase"
+            "not a Xenon Sync backup: it is not encrypted with a passphrase"
         ));
     }
     let mut identity = age::scrypt::Identity::new(SecretString::from(key.to_owned()));

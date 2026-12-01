@@ -90,7 +90,7 @@ async function doRefresh(force: boolean): Promise<RefreshOutcome> {
     const held = known.get(r.id);
     if (held && r.revision < held.revision) {
       failed++;
-      console.error("HelixSync: ruleset revision went backwards; keeping the one held", r.id, r.revision, held.revision);
+      console.error("Xenon Sync: ruleset revision went backwards; keeping the one held", r.id, r.revision, held.revision);
       next.push(held);
       continue;
     }
@@ -110,7 +110,7 @@ async function doRefresh(force: boolean): Promise<RefreshOutcome> {
       next.push(stored);
     } catch (e) {
       failed++;
-      console.error("HelixSync: ruleset could not be decrypted; keeping the last known version", r.id, e);
+      console.error("Xenon Sync: ruleset could not be decrypted; keeping the last known version", r.id, e);
       const old = known.get(r.id);
       if (old) next.push(old);
     }
@@ -139,7 +139,7 @@ function announce(before: EffectiveRules, after: EffectiveRules): void {
     try {
       listener(after);
     } catch (e) {
-      console.error("HelixSync: ruleset change listener failed", e);
+      console.error("Xenon Sync: ruleset change listener failed", e);
     }
   }
 }

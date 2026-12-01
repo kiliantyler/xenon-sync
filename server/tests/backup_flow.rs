@@ -8,20 +8,20 @@ use std::sync::Arc;
 
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use helixsync_server::backup::catalog;
-use helixsync_server::backup::dump::{self, AlreadyRunning};
-use helixsync_server::backup::files::{self, Kind};
-use helixsync_server::backup::pipeline;
-use helixsync_server::backup::restore;
-use helixsync_server::backup::scheduler;
-use helixsync_server::config::{BackupConfig, Config};
-use helixsync_server::database;
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
+use xenon_sync_server::backup::catalog;
+use xenon_sync_server::backup::dump::{self, AlreadyRunning};
+use xenon_sync_server::backup::files::{self, Kind};
+use xenon_sync_server::backup::pipeline;
+use xenon_sync_server::backup::restore;
+use xenon_sync_server::backup::scheduler;
+use xenon_sync_server::config::{BackupConfig, Config};
+use xenon_sync_server::database;
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 
@@ -31,7 +31,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("helixsync-backup-test-{}", Uuid::now_v7()));
+        let path = std::env::temp_dir().join(format!("xenonsync-backup-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -103,10 +103,10 @@ fn state_for(pool: PgPool, backup: BackupConfig) -> AppState {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     }
 }
@@ -281,7 +281,7 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
 
     assert_eq!(
         path.file_name().unwrap().to_str().unwrap(),
-        "helixsync-backup-20261113T003000Z-manual.sql.zst.age"
+        "xenonsync-backup-20261113T003000Z-manual.sql.zst.age"
     );
     let raw = std::fs::read(&path).unwrap();
     assert!(raw.starts_with(b"age-encryption.org/v1"));
@@ -291,7 +291,7 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
     );
 
     let script = read_script(&path);
-    assert!(script.starts_with("-- HelixSync backup\n-- format: 1\n"));
+    assert!(script.starts_with("-- Xenon Sync backup\n-- format: 1\n"));
     assert!(script.contains("-- migration_version: 4\n"));
     assert!(script.contains("COPY public.\"users\" ("));
     assert!(script.contains("FROM stdin;\n"));
@@ -346,7 +346,7 @@ async fn leftover_partial_files_are_removed_at_the_next_run(pool: PgPool) {
     let dir = TempDir::new();
     let stale = dir
         .path()
-        .join("helixsync-backup-20261112T030000Z.sql.zst.age.partial");
+        .join("xenonsync-backup-20261112T030000Z.sql.zst.age.partial");
     let foreign = dir.path().join("notes.partial");
     std::fs::write(&stale, b"half").unwrap();
     std::fs::write(&foreign, b"mine").unwrap();
@@ -355,7 +355,7 @@ async fn leftover_partial_files_are_removed_at_the_next_run(pool: PgPool) {
     assert!(!stale.exists());
     assert!(
         foreign.exists(),
-        "only helixsync-backup-* files are touched"
+        "only xenonsync-backup-* files are touched"
     );
 }
 
@@ -606,7 +606,7 @@ async fn a_load_that_fails_midway_leaves_the_data_untouched(pool: PgPool) {
 
     // Well-formed as a file, but the row is not a valid UUID, so Postgres
     // rejects it after the tables were emptied inside the transaction.
-    let script = "-- HelixSync backup\n-- format: 1\n-- server_version: 1.0.0\n-- migration_version: 4\n-- created_at: 2026-11-13T00:00:00Z\n\nCOPY public.\"users\" (\"id\", \"email\") FROM stdin;\nnot-a-uuid\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n";
+    let script = "-- Xenon Sync backup\n-- format: 1\n-- server_version: 1.0.0\n-- migration_version: 4\n-- created_at: 2026-11-13T00:00:00Z\n\nCOPY public.\"users\" (\"id\", \"email\") FROM stdin;\nnot-a-uuid\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n";
     let name = write_script(dir.path(), script, t(0));
 
     let err = restore::run(&pool, &config, Some(&name), t(5), |_| Ok(true))
@@ -780,7 +780,7 @@ async fn restore_is_refused_while_another_session_is_connected(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("stop the HelixSync server"),
+        err.to_string().contains("stop the Xenon Sync server"),
         "{err:#}"
     );
     drop(other);
@@ -792,7 +792,7 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
     let config = backup_config(dir.path(), 7);
     let state = state_for(pool.clone(), config.clone());
     let server = TestServer::new_with_config(
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
         TestServerConfig {
             transport: Some(Transport::HttpRandomPort),
             ..Default::default()
@@ -801,7 +801,7 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
 
     let email = "cursor@example.com";
     server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("pw"),
@@ -814,7 +814,7 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
         .await
         .assert_status_ok();
     let registered: serde_json::Value = server
-        .post("/api/v1/devices/register")
+        .post("/api/xenon/v1/devices/register")
         .json(&json!({ "email": email, "authKey": common::test_auth_key("pw"), "name": "Laptop" }))
         .await
         .json();
@@ -825,7 +825,7 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
         let token = token.clone();
         async move {
             server
-                .post("/api/v1/sync/operations")
+                .post("/api/xenon/v1/sync/operations")
                 .add_header("x-protocol-version", "1")
                 .authorization_bearer(&token)
                 .json(&json!({ "operations": [{
@@ -850,7 +850,7 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
 
     // The device is at cursor 3 and saw all of it.
     server
-        .get("/api/v1/sync/changes?cursor=3")
+        .get("/api/xenon/v1/sync/changes?cursor=3")
         .authorization_bearer(&token)
         .await
         .assert_status_ok();
@@ -861,13 +861,13 @@ async fn a_device_ahead_of_the_restored_data_is_sent_to_a_snapshot(pool: PgPool)
 
     // The restored data only reaches cursor 1, so cursor 3 can't be real.
     let res = server
-        .get("/api/v1/sync/changes?cursor=3")
+        .get("/api/xenon/v1/sync/changes?cursor=3")
         .authorization_bearer(&token)
         .await;
     res.assert_status(axum::http::StatusCode::CONFLICT);
     let body: serde_json::Value = res.json();
     assert_eq!(body["error"], json!("cursor_invalid"));
-    assert_eq!(body["snapshotUrl"], json!("/api/v1/sync/snapshot"));
+    assert_eq!(body["snapshotUrl"], json!("/api/xenon/v1/sync/snapshot"));
 }
 
 // --- scheduler ---
@@ -959,15 +959,15 @@ async fn pruning_keeps_exactly_the_configured_number_and_leaves_foreign_files(po
     let config = backup_config(dir.path(), 3);
     let foreign = [
         "notes.txt",
-        "helixsync-backup-notes.txt",
-        "helixsync-backup-20200101T000000Z.sql",
+        "xenonsync-backup-notes.txt",
+        "xenonsync-backup-20200101T000000Z.sql",
     ];
     for name in foreign {
         std::fs::write(dir.path().join(name), b"mine").unwrap();
     }
 
     for i in 0..6 {
-        helixsync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }
@@ -994,7 +994,7 @@ async fn the_newest_safety_backup_survives_pruning(pool: PgPool) {
     assert_eq!(file_count(dir.path(), Kind::PreRestore), 1);
 
     for i in 2..6 {
-        helixsync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }
@@ -1006,11 +1006,11 @@ async fn the_newest_safety_backup_survives_pruning(pool: PgPool) {
 async fn manual_backups_neither_count_nor_get_pruned(pool: PgPool) {
     let dir = TempDir::new();
     let config = backup_config(dir.path(), 2);
-    helixsync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(0))
+    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(0))
         .await
         .unwrap();
     for i in 1..5 {
-        helixsync_server::backup::run_audited(&pool, &config, Kind::Manual, t(i * 10))
+        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(i * 10))
             .await
             .unwrap();
     }
@@ -1022,7 +1022,7 @@ async fn manual_backups_neither_count_nor_get_pruned(pool: PgPool) {
     );
 
     for i in 5..8 {
-        helixsync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }

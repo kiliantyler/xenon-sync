@@ -26,7 +26,7 @@ use crate::config::BackupConfig;
 /// Postgres advisory lock held by the transaction of a running backup, so
 /// two never run at once, whether they come from the scheduler, `backup-now`
 /// or a second server process.
-pub const BACKUP_LOCK_KEY: i64 = 0x4845_4C49_5842_4B50; // "HELIXBKP"
+pub const BACKUP_LOCK_KEY: i64 = 0x5845_4E4F_4E42_4B50; // "XENONBKP"
 
 /// Chunks queued between the database reader and the file writer.
 const CHANNEL_DEPTH: usize = 8;
@@ -310,7 +310,7 @@ mod tests {
     impl Dir {
         fn new() -> Self {
             let path =
-                std::env::temp_dir().join(format!("helixsync-dump-test-{}", uuid::Uuid::now_v7()));
+                std::env::temp_dir().join(format!("xenonsync-dump-test-{}", uuid::Uuid::now_v7()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }

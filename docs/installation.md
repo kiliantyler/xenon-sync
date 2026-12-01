@@ -1,6 +1,6 @@
-# Installing HelixSync
+# Installing Xenon Sync
 
-Installing HelixSync takes four steps: run the server, create your account,
+Installing Xenon Sync takes four steps: run the server, create your account,
 install the extension, and connect your browser.
 
 ## 1. Run the server
@@ -32,8 +32,8 @@ repository (for option C you only need the file contents, so you can skip the
 clone), create `.env` from the example, and fill in the two secrets:
 
 ```bash
-git clone https://github.com/GhaziAlibi/helixsync.git
-cd helixsync
+git clone https://github.com/kiliantyler/xenon-sync.git
+cd xenon-sync
 cp .env.example .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
 sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48)|" .env
@@ -61,15 +61,15 @@ Pulls the images published for every release to GitHub Container Registry, so
 nothing is compiled on your machine.
 
 ```bash
-# in the helixsync directory, with .env created as above:
-# set HELIXSYNC_VERSION in .env to a released version, for example
-#   HELIXSYNC_VERSION=1.0.0
+# in the xenonsync directory, with .env created as above:
+# set XENON_SYNC_VERSION in .env to a released version, for example
+#   XENON_SYNC_VERSION=1.0.0
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`HELIXSYNC_VERSION` is required: the stack refuses to start without it rather
+`XENON_SYNC_VERSION` is required: the stack refuses to start without it rather
 than following a moving `latest` tag. See
-[Releases](https://github.com/GhaziAlibi/helixsync/releases) for the available
+[Releases](https://github.com/kiliantyler/xenon-sync/releases) for the available
 versions. Database migrations run automatically when the server starts.
 
 ### B. Docker Compose, built from source
@@ -77,7 +77,7 @@ versions. Database migrations run automatically when the server starts.
 Builds the `server` and `web` images locally from the repository:
 
 ```bash
-# in the helixsync directory, with .env created as above
+# in the xenonsync directory, with .env created as above
 docker compose up -d --build
 ```
 
@@ -90,13 +90,13 @@ the dashboard). The dashboard is then at `http://localhost:5173`.
 pulls prebuilt images, so you can paste it into Portainer's **Stacks → Add
 stack → Web editor** with no files on the host. Add the variables from
 [`.env.example`](../.env.example) (at least `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
-`CORS_ALLOWED_ORIGINS` and `HELIXSYNC_VERSION`) in the stack's environment
+`CORS_ALLOWED_ORIGINS` and `XENON_SYNC_VERSION`) in the stack's environment
 section, and deploy. Any other tool that accepts a Compose file works the same
 way.
 
 ### D. Reverse proxy with HTTPS
 
-Options A to C leave `web` listening on `WEB_PORT` (5173). To use HelixSync
+Options A to C leave `web` listening on `WEB_PORT` (5173). To use Xenon Sync
 from other machines, put a TLS-terminating proxy in front of it. The proxy
 must forward WebSocket upgrades (the extension uses one) and pass the client's
 scheme (`X-Forwarded-Proto`) and address (`X-Forwarded-For`) on.
@@ -141,13 +141,13 @@ static files from a web server of your choice. You need a stable Rust
 toolchain with a C compiler, Node.js 22, and PostgreSQL 16.
 
 ```bash
-git clone https://github.com/GhaziAlibi/helixsync.git
-cd helixsync
+git clone https://github.com/kiliantyler/xenon-sync.git
+cd xenon-sync
 
 # 1. Database (run as the PostgreSQL superuser; use a plain alphanumeric password)
-sudo -u postgres createuser helixsync
-sudo -u postgres createdb -O helixsync helixsync
-sudo -u postgres psql -c "ALTER ROLE helixsync PASSWORD 'choose-a-password'"
+sudo -u postgres createuser xenonsync
+sudo -u postgres createdb -O xenonsync xenonsync
+sudo -u postgres psql -c "ALTER ROLE xenonsync PASSWORD 'choose-a-password'"
 
 # 2. Server. Builds offline from the committed query cache: no database is needed to compile.
 cd server
@@ -169,14 +169,14 @@ chmod 600 .env
 ```
 
 Edit `.env`: set `DATABASE_URL` to
-`postgres://helixsync:choose-a-password@127.0.0.1:5432/helixsync`, set
+`postgres://xenonsync:choose-a-password@127.0.0.1:5432/xenonsync`, set
 `JWT_SIGNING_KEY` to the output of `openssl rand -base64 48`, and add
 `BEHIND_PROXY=true` and `CORS_ALLOWED_ORIGINS=https://sync.example.com`. Keep
 `BIND_ADDR=127.0.0.1:8080`, so the proxy below is the only way in. Then start
 it:
 
 ```bash
-./target/release/helixsync-server
+./target/release/xenon-sync-server
 ```
 
 The server applies its database migrations itself on startup. To keep it
@@ -184,7 +184,7 @@ running, use a service manager; a systemd unit is in
 [`deployment.md`](deployment.md#running-without-docker).
 
 Finally, serve `web/dist` and send `/api/` to the server from one origin, with
-TLS. For example with Caddy, after copying `web/dist` to `/var/www/helixsync`:
+TLS. For example with Caddy, after copying `web/dist` to `/var/www/xenonsync`:
 
 ```caddyfile
 sync.example.com {
@@ -195,7 +195,7 @@ sync.example.com {
         }
     }
     handle {
-        root * /var/www/helixsync
+        root * /var/www/xenonsync
         try_files {path} /index.html
         file_server
     }
@@ -237,12 +237,8 @@ internet, close it once your accounts exist** (see
 
 Pick one:
 
-- **Chrome Web Store:**
-  [HelixSync](https://chromewebstore.google.com/detail/helixsync/pkklkldoippchkhpokglpolepbcbjdfk).
-- **Firefox Add-ons:**
-  [HelixSync](https://addons.mozilla.org/en-US/firefox/addon/helixsync/).
-- **Prebuilt zip:** download `helixsync-extension-<version>.zip` from the
-  [Releases](https://github.com/GhaziAlibi/helixsync/releases) page, unzip it,
+- **Prebuilt zip:** download `xenon-sync-extension-<version>.zip` from the
+  [Releases](https://github.com/kiliantyler/xenon-sync/releases) page, unzip it,
   open `chrome://extensions` (or your browser's equivalent), enable
   **Developer mode**, choose **Load unpacked**, and select the unzipped folder.
 - **From source:**
@@ -259,7 +255,7 @@ Pick one:
 
 ## 4. Connect your browser, and lock the server down
 
-1. Click the HelixSync toolbar icon. In **Connect this browser**, enter the
+1. Click the Xenon Sync toolbar icon. In **Connect this browser**, enter the
    **Server URL** (the same origin as your dashboard, for example
    `https://sync.example.com`), your **Email**, your **Password**, and a
    **Device name** for this browser.
@@ -290,7 +286,7 @@ you are most likely to touch:
 |----------|---------|---------|
 | `POSTGRES_PASSWORD` | none, required | Database password |
 | `JWT_SIGNING_KEY` | none, required | Signs device access tokens; at least 32 characters, never a placeholder |
-| `HELIXSYNC_VERSION` | none, required for `docker-compose.prod.yml` | Released image version to run |
+| `XENON_SYNC_VERSION` | none, required for `docker-compose.prod.yml` | Released image version to run |
 | `CORS_ALLOWED_ORIGINS` | empty | Origins allowed to call the API from a different origin |
 | `ALLOW_REGISTRATION` | `true` | Set to `false` to close sign-ups once your accounts exist |
 | `REQUIRE_ENCRYPTION` | `true` | Reject unencrypted sync data. Leave it on for real data |
@@ -317,7 +313,7 @@ startup and refuses to start, naming the variable, when one is invalid.
 - [ ] **Backups** of the database, copied off the host, with a tested restore
   (see below). Backups don't help with a forgotten password; only the user's
   recovery code does.
-- [ ] **`HELIXSYNC_VERSION`** pinned to a released version when using
+- [ ] **`XENON_SYNC_VERSION`** pinned to a released version when using
   `docker-compose.prod.yml`, and updated deliberately.
 - [ ] If `web` is published directly rather than reached only through your
   proxy on the Docker network, narrow **`WEB_TRUSTED_PROXY_CIDRS`**, or bind
@@ -325,7 +321,7 @@ startup and refuses to start, naming the variable, when one is invalid.
 
 ## Updating and backups
 
-Update by choosing a newer `HELIXSYNC_VERSION` in `.env` (prebuilt images) and
+Update by choosing a newer `XENON_SYNC_VERSION` in `.env` (prebuilt images) and
 restarting:
 
 ```bash
@@ -340,7 +336,7 @@ Read the [changelog](../CHANGELOG.md) first: a release can contain breaking
 changes, and its upgrade notes say what to do. Migrations run automatically.
 
 **Backups.** The server can write a scheduled, encrypted dump of the whole
-database into the `helix-backup` volume. It is on by default and starts as
+database into the `xenon-backup` volume. It is on by default and starts as
 soon as you set a key in `.env` (until then the server logs a warning and
 writes nothing):
 
@@ -364,5 +360,5 @@ account's key only in wrapped form, so they are useless without the account
 password, but they also contain account emails and device names: keep them as
 private as the database. Details, restore steps and a disaster recovery
 checklist are in [`deployment.md`](deployment.md#backups). Plain
-`pg_dump` (`docker compose exec postgres pg_dump -U helixsync helixsync`) still
+`pg_dump` (`docker compose exec postgres pg_dump -U xenonsync xenonsync`) still
 works too.

@@ -1,4 +1,4 @@
-// `GET /api/v1/backups`: the read-only view behind the dashboard's Backups page.
+// `GET /api/xenon/v1/backups`: the read-only view behind the dashboard's Backups page.
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -7,14 +7,14 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use helixsync_server::backup::files::{self, Kind};
-use helixsync_server::config::{BackupConfig, Config};
-use helixsync_server::middleware::rate_limit::RateLimiter;
-use helixsync_server::state::AppState;
-use helixsync_server::websocket::ConnectionRegistry;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
+use xenon_sync_server::backup::files::{self, Kind};
+use xenon_sync_server::config::{BackupConfig, Config};
+use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::state::AppState;
+use xenon_sync_server::websocket::ConnectionRegistry;
 
 const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 
@@ -22,7 +22,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("helixsync-status-test-{}", Uuid::now_v7()));
+        let path = std::env::temp_dir().join(format!("xenonsync-status-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -86,14 +86,14 @@ fn server_with(pool: PgPool, backup: BackupConfig) -> TestServer {
         web_session_cache: Arc::new(dashmap::DashMap::new()),
         upload_locks: Arc::new(dashmap::DashMap::new()),
         snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
         )),
         argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            helixsync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
+            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
         )),
     };
     TestServer::new_with_config(
-        helixsync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
         TestServerConfig {
             transport: Some(Transport::HttpRandomPort),
             save_cookies: true,
@@ -104,7 +104,7 @@ fn server_with(pool: PgPool, backup: BackupConfig) -> TestServer {
 
 async fn sign_up(server: &TestServer, email: &str) {
     server
-        .post("/api/v1/auth/register")
+        .post("/api/xenon/v1/auth/register")
         .json(&json!({
             "email": email,
             "authKey": common::test_auth_key("pw"),
@@ -126,7 +126,7 @@ async fn it_needs_a_signed_in_account(pool: PgPool) {
         BackupConfig::new(true, Some(KEY.into()), "0 3 * * *", dir.path(), 7),
     );
     server
-        .get("/api/v1/backups")
+        .get("/api/xenon/v1/backups")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -134,7 +134,7 @@ async fn it_needs_a_signed_in_account(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn version_advertises_the_page(pool: PgPool) {
     let server = server_with(pool, BackupConfig::default());
-    let version: serde_json::Value = server.get("/api/v1/version").await.json();
+    let version: serde_json::Value = server.get("/api/xenon/v1/version").await.json();
     assert_eq!(version["backups"], json!(true));
 }
 
@@ -149,7 +149,7 @@ async fn when_backups_are_off_it_says_so_and_lists_nothing(pool: PgPool) {
     );
     sign_up(&server, "off@example.com").await;
 
-    let body: serde_json::Value = server.get("/api/v1/backups").await.json();
+    let body: serde_json::Value = server.get("/api/xenon/v1/backups").await.json();
     assert_eq!(body["enabled"], json!(false));
     assert_eq!(body["offReason"], json!("disabled"));
     assert_eq!(body["files"], json!([]));
@@ -165,19 +165,19 @@ async fn it_lists_files_and_outcomes_newest_first(pool: PgPool) {
     let server = server_with(pool.clone(), config.clone());
     sign_up(&server, "on@example.com").await;
 
-    helixsync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(10))
+    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(10))
         .await
         .unwrap();
-    helixsync_server::backup::run_audited(&pool, &config, Kind::Manual, t(20))
+    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(20))
         .await
         .unwrap();
     // A run that cannot write: its file name is taken by a folder.
     std::fs::create_dir(dir.path().join(files::file_name(t(30), Kind::Manual))).unwrap();
-    helixsync_server::backup::run_audited(&pool, &config, Kind::Manual, t(30))
+    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(30))
         .await
         .unwrap_err();
 
-    let body: serde_json::Value = server.get("/api/v1/backups").await.json();
+    let body: serde_json::Value = server.get("/api/xenon/v1/backups").await.json();
     assert_eq!(body["enabled"], json!(true));
     assert!(body["offReason"].is_null());
     assert_eq!(body["cron"], json!("30 2 * * *"));
@@ -235,6 +235,6 @@ async fn other_audit_events_are_not_shown(pool: PgPool) {
         .unwrap();
     assert!(others > 0);
 
-    let body: serde_json::Value = server.get("/api/v1/backups").await.json();
+    let body: serde_json::Value = server.get("/api/xenon/v1/backups").await.json();
     assert_eq!(body["history"], json!([]));
 }

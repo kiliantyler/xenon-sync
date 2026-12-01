@@ -17,7 +17,7 @@ function saveMapping(objectType: ObjectType, chromiumLocalId: string, objectId: 
   });
 }
 
-/** Returns the HelixSync objectId for a Chromium-local id, minting and
+/** Returns the Xenon Sync objectId for a Chromium-local id, minting and
  * persisting a new one if needed (docs/protocol.md §1.1). The Chromium id
  * itself is never used as an objectId. */
 export async function getOrCreateObjectId(
