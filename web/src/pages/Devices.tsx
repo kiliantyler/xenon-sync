@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import * as api from "../api/client";
 import { errorText } from "../i18n/errors";
@@ -11,39 +12,42 @@ export default function Devices() {
   const [error, setError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const renameInput = useRef<HTMLInputElement>(null);
 
-  async function load() {
-    setLoading(true);
-    try {
-      setDevices(await api.listDevices());
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setLoading(false);
-    }
+  function load() {
+    return api
+      .listDevices()
+      .then(setDevices)
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoading(false));
   }
 
   useEffect(() => {
     load();
   }, []);
 
+  function reload() {
+    setLoading(true);
+    return load();
+  }
+
   async function handleRevoke(id: string) {
     if (!confirm(t("devices.revokeConfirm"))) return;
     await api.revokeDevice(id);
-    await load();
+    await reload();
   }
 
   async function handleRenameSubmit(id: string) {
     await api.renameDevice(id, renameValue);
     setRenamingId(null);
-    await load();
+    await reload();
   }
 
   return (
     <div>
       <h1 className="text-2xl font-semibold mb-6">{t("devices.title")}</h1>
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-lg shadow-xs border border-slate-200 overflow-x-auto">
         {loading ? (
           <p className="p-5 text-sm text-slate-500">{t("common.loading")}</p>
         ) : devices.length === 0 ? (
@@ -59,7 +63,9 @@ export default function Devices() {
                 <th className="px-4 py-2 font-normal">{t("devices.lastSeen")}</th>
                 <th className="px-4 py-2 font-normal">{t("devices.created")}</th>
                 <th className="px-4 py-2 font-normal">{t("devices.status")}</th>
-                <th className="px-4 py-2 font-normal"></th>
+                <th scope="col" className="relative px-4 py-2 font-normal">
+                  <span className="sr-only">{t("common.actions")}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -68,7 +74,8 @@ export default function Devices() {
                   <td className="px-4 py-3">
                     {renamingId === d.id ? (
                       <input
-                        autoFocus
+                        ref={renameInput}
+                        aria-label={t("common.name")}
                         value={renameValue}
                         onChange={(e) => setRenameValue(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleRenameSubmit(d.id)}
@@ -79,8 +86,11 @@ export default function Devices() {
                       <button
                         className="hover:underline text-start"
                         onClick={() => {
-                          setRenamingId(d.id);
-                          setRenameValue(d.name);
+                          flushSync(() => {
+                            setRenamingId(d.id);
+                            setRenameValue(d.name);
+                          });
+                          renameInput.current?.focus();
                         }}
                       >
                         {d.name}

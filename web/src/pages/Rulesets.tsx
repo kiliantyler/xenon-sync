@@ -33,26 +33,21 @@ function RulesetsView() {
     if (vault.status === "idle") loadVault();
   }, [vault.status]);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(() => {
     const key = getAccountKey();
-    if (!key) return;
-    try {
-      const [list, allDevices] = await Promise.all([loadRulesets(key), api.listDevices()]);
-      setRulesets(list);
-      setDevices(allDevices.filter((d) => !d.revokedAt));
-      setError(null);
-    } catch (e) {
-      setError(errorText(e));
-    }
+    if (!key) return Promise.resolve();
+    return Promise.all([loadRulesets(key), api.listDevices()])
+      .then(([list, allDevices]) => {
+        setRulesets(list);
+        setDevices(allDevices.filter((d) => !d.revokedAt));
+        setError(null);
+      })
+      .catch((e) => setError(errorText(e)));
   }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  useEffect(() => {
-    if (rulesets && selectedId === null && rulesets.length > 0) setSelectedId(rulesets[0].id);
-  }, [rulesets, selectedId]);
 
   const accountKey = getAccountKey();
   if (error && !rulesets) {
@@ -73,7 +68,8 @@ function RulesetsView() {
   if (!rulesets || !accountKey) return <p className="text-sm text-slate-500">{t("common.loading")}</p>;
 
   const folders = vault.status === "ready" ? vault.data.folders : [];
-  const selected = selectedId === NEW ? null : (rulesets.find((r) => r.id === selectedId) ?? null);
+  const activeId = selectedId ?? rulesets[0]?.id;
+  const selected = rulesets.find((r) => r.id === activeId) ?? null;
 
   return (
     <div>
@@ -110,8 +106,8 @@ function RulesetsView() {
                   <button
                     type="button"
                     onClick={() => select(r.id)}
-                    aria-pressed={r.id === selectedId}
-                    className={`block w-full px-4 py-3 text-start hover:bg-slate-50 ${r.id === selectedId ? "bg-slate-100" : ""}`}
+                    aria-pressed={r.id === activeId}
+                    className={`block w-full px-4 py-3 text-start hover:bg-slate-50 ${r.id === activeId ? "bg-slate-100" : ""}`}
                   >
                     <div className="truncate text-sm font-medium">
                       {r.isDefault ? t("rulesets.defaultName") : (r.plaintext?.name ?? t("rulesets.unreadableName"))}
@@ -133,9 +129,9 @@ function RulesetsView() {
             </button>
           </div>
           <div className="min-w-0">
-            {(selectedId === NEW || selected) && (
+            {(activeId === NEW || selected) && (
               <RulesetEditor
-                key={selectedId ?? NEW}
+                key={activeId}
                 ruleset={selected}
                 accountKey={accountKey}
                 folders={folders}

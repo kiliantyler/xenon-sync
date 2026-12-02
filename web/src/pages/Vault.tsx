@@ -143,8 +143,6 @@ function BookmarksPanel({ data, terms }: { data: VaultData; terms: string[] }) {
     [data.bookmarks, terms],
   );
 
-  useEffect(() => setLimit(PAGE_SIZE), [terms]);
-
   if (data.bookmarks.length === 0) return <Empty text={t("vault.noBookmarks")} />;
   if (terms.length === 0) return <Tree nodes={tree} depth={0} />;
   if (matches.length === 0) return <Empty text={t("vault.noResults")} />;
@@ -166,8 +164,6 @@ function HistoryPanel({ history, terms }: { history: VaultVisit[]; terms: string
   const { t } = useTranslation();
   const [limit, setLimit] = useState(PAGE_SIZE);
   const matches = useMemo(() => filterHistory(history, terms), [history, terms]);
-
-  useEffect(() => setLimit(PAGE_SIZE), [terms]);
 
   if (history.length === 0) return <Empty text={t("vault.noHistory")} />;
   if (matches.length === 0) return <Empty text={t("vault.noResults")} />;
@@ -299,8 +295,8 @@ function VaultView({ data, loadedAt }: { data: VaultData; loadedAt: number }) {
         ))}
       </div>
       <div role="tabpanel" className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xs">
-        {tab === "bookmarks" && <BookmarksPanel data={data} terms={terms} />}
-        {tab === "history" && <HistoryPanel history={data.history} terms={terms} />}
+        {tab === "bookmarks" && <BookmarksPanel key={terms.length ? deferred : ""} data={data} terms={terms} />}
+        {tab === "history" && <HistoryPanel key={deferred} history={data.history} terms={terms} />}
         {tab === "tabs" && <TabsPanel data={data} terms={terms} deviceNames={deviceNames} />}
       </div>
     </div>

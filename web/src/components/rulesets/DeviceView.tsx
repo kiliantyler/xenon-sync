@@ -138,16 +138,17 @@ export default function DeviceView({
                 {t("rulesets.testButton")}
               </button>
             </form>
-            {tested !== null && (
-              <p role="status" className={`mt-2 text-sm ${result ? "text-red-700" : "text-emerald-700"}`}>
-                {result
+            <output
+              className={`block text-sm ${tested === null ? "" : "mt-2"} ${result ? "text-red-700" : "text-emerald-700"}`}
+            >
+              {tested !== null &&
+                (result
                   ? t("rulesets.testBlocked", {
                       rule: describeRule(result.rule, folderMap, t),
                       ruleset: rulesetTitle(result.ruleset, t),
                     })
-                  : t("rulesets.testAllowed")}
-              </p>
-            )}
+                  : t("rulesets.testAllowed"))}
+            </output>
             <p className="mt-2 text-xs text-slate-500">{t("rulesets.testFolderNote")}</p>
           </div>
         )}

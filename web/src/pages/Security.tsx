@@ -196,12 +196,11 @@ function SessionsList() {
   const [sessions, setSessions] = useState<api.WebSession[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
-    try {
-      setSessions(await api.listSessions());
-    } catch (e) {
-      setError(errorText(e));
-    }
+  function load() {
+    return api
+      .listSessions()
+      .then(setSessions)
+      .catch((e) => setError(errorText(e)));
   }
 
   useEffect(() => {

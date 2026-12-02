@@ -1,5 +1,6 @@
 {
   "common": {
+    "actions": "Acciones",
     "loading": "Cargando…",
     "never": "nunca",
     "revoke": "Revocar",

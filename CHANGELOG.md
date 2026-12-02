@@ -4,6 +4,8 @@
 
 The desktop extension, dashboard, and server now use the Xenon Sync name. The entries below document upstream HelixSync releases.
 
+- Devices and Restore points keep their action columns reachable on narrow screens and label them for screen readers. Ruleset verdicts and closed-registration notices use live status messages.
+
 All notable changes to HelixSync are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
