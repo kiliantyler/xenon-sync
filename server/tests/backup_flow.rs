@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::json;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use uuid::Uuid;
 use xenon_sync_server::backup::catalog;
 use xenon_sync_server::backup::dump::{self, AlreadyRunning};
@@ -195,10 +195,10 @@ async fn fingerprint(pool: &PgPool) -> BTreeMap<String, Vec<String>> {
         } else {
             ""
         };
-        let rows: Vec<String> = sqlx::query_scalar(&format!(
+        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT row_to_json(t)::text FROM public.\"{}\" t{filter} ORDER BY 1",
             table.name
-        ))
+        )))
         .fetch_all(&mut *conn)
         .await
         .unwrap();
@@ -229,10 +229,13 @@ async fn empty_all_tables(pool: &PgPool) {
         .iter()
         .map(|t| format!("public.\"{}\"", t.name))
         .collect();
-    sqlx::query(&format!("TRUNCATE TABLE {}", names.join(", ")))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
+    sqlx::query(AssertSqlSafe(format!(
+        "TRUNCATE TABLE {}",
+        names.join(", ")
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
 }
 
 async fn manual_backup(pool: &PgPool, dir: &Path, now: DateTime<Utc>) -> PathBuf {
@@ -472,10 +475,13 @@ async fn round_trip_into_a_database_without_a_schema(pool: PgPool) {
         .map(|t| format!("public.\"{}\"", t.name))
         .chain(["public.\"_sqlx_migrations\"".to_string()])
         .collect();
-    sqlx::query(&format!("DROP TABLE {} CASCADE", names.join(", ")))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
+    sqlx::query(AssertSqlSafe(format!(
+        "DROP TABLE {} CASCADE",
+        names.join(", ")
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
     drop(conn);
 
     let report = restore::run(

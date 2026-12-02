@@ -1,7 +1,4 @@
-use argon2::password_hash::{
-    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
-};
-use argon2::Argon2;
+use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
@@ -14,21 +11,16 @@ pub const ARGON2_CONCURRENCY_LIMIT: usize = 4;
 
 /// Hash a password with Argon2id using a fresh random salt.
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
-    let salt = SaltString::generate(&mut OsRng);
-    let argon2 = Argon2::default();
-    let hash = argon2
-        .hash_password(password.as_bytes(), &salt)
+    let hash = Argon2::default()
+        .hash_password(password.as_bytes())
         .map_err(|e| anyhow::anyhow!("password hashing failed: {e}"))?;
     Ok(hash.to_string())
 }
 
 /// Verify a password against a stored Argon2id hash.
 pub fn verify_password(password: &str, hash: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(hash) else {
-        return false;
-    };
     Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
+        .verify_password(password.as_bytes(), hash)
         .is_ok()
 }
 
@@ -186,6 +178,16 @@ mod tests {
         let hash = hash_password("correct horse battery staple").unwrap();
         assert!(verify_password("correct horse battery staple", &hash));
         assert!(!verify_password("wrong password", &hash));
+    }
+
+    /// Stored hashes outlive the argon2 crate that wrote them: an account
+    /// created before a crate upgrade must still sign in after it.
+    /// Written by `hash_password` with argon2 0.5.3.
+    #[test]
+    fn password_hash_from_argon2_0_5_still_verifies() {
+        let hash = "$argon2id$v=19$m=19456,t=2,p=1$8dRwXc1cT0WrCjK13mMpDw$BA4QZl2qoBa3sZR4IfjmAKO/UuubfDk3vTz+Nk1t2ZU";
+        assert!(verify_password("correct horse battery staple", hash));
+        assert!(!verify_password("wrong password", hash));
     }
 
     #[test]

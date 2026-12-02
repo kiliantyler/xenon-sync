@@ -236,7 +236,7 @@ pushes or publishes nothing until every suite has passed there.
   with MIT. For the server, the allowed licenses are listed in
   `server/about.toml`, and the server image build (which also runs on pull
   requests) fails on anything else. To check locally:
-  `cargo install cargo-about --locked --version 0.9.2 --features cli`, then
+  `cargo install cargo-about --locked --version 0.9.3 --features cli`, then
   `cargo about generate --locked about.hbs` in `server/`. The web and extension
   builds list the licenses of everything they bundle in
   `dist/THIRD_PARTY_LICENSES.txt`.

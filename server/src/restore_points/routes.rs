@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::value::RawValue;
+use sqlx::AssertSqlSafe;
 use tower::limit::ConcurrencyLimitLayer;
 use uuid::Uuid;
 
@@ -50,6 +51,7 @@ pub fn router(max_point_bytes: i64) -> Router<AppState> {
         .route("/{id}/applied", post(applied))
 }
 
+// Constant text: callers append only literal clauses and bind every value.
 const META_SELECT: &str = r#"
     SELECT p.id, p.kind, p.bookmark_count, p.encryption_version, p.codec, p.size_bytes,
            p.pinned, p.created_at, p.last_restored_at, p.device_id, d.name AS device_name
@@ -66,7 +68,7 @@ where
     E: sqlx::PgExecutor<'e>,
 {
     let sql = format!("{META_SELECT} WHERE p.user_id = $1 AND p.id = $2");
-    Ok(sqlx::query_as::<_, RestorePointMeta>(&sql)
+    Ok(sqlx::query_as::<_, RestorePointMeta>(AssertSqlSafe(sql))
         .bind(user_id)
         .bind(id)
         .fetch_optional(executor)
@@ -254,7 +256,7 @@ async fn list(
         &user.rate_limit_key,
     )?;
     let sql = format!("{META_SELECT} WHERE p.user_id = $1 ORDER BY p.created_at DESC, p.id DESC");
-    let points = sqlx::query_as::<_, RestorePointMeta>(&sql)
+    let points = sqlx::query_as::<_, RestorePointMeta>(AssertSqlSafe(sql))
         .bind(user.user_id)
         .fetch_all(&state.db)
         .await?;

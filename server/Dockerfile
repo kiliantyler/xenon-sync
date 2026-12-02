@@ -3,16 +3,15 @@
 # cannot change what we ship. The tag is kept for readability (Docker ignores
 # it when a digest is present). Refresh with:
 #   docker buildx imagetools inspect <tag>
-FROM rust:1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc29205385f4e71d23e53e4e383065db5e9f822cd AS builder
+FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 
 WORKDIR /build
 
 # Generates the third-party license notices shipped in the image (about.toml).
 # Installed before anything is copied in, so this layer stays cached.
-RUN cargo install cargo-about --locked --version 0.9.2 --features cli
+RUN cargo install cargo-about --locked --version 0.9.3 --features cli
 
 # Cache dependency compilation separately from application source.
-COPY .cargo/config.toml .cargo/config.toml
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && echo "fn main() {}" > src/main.rs && echo "" > src/lib.rs
 RUN cargo build --release --locked || true
@@ -26,7 +25,7 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 # Fails if a compiled crate's license isn't on about.toml's allowlist.
 RUN cargo about generate --locked about.hbs -o THIRD_PARTY_LICENSES.txt
 
-FROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587 AS runtime
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
     && useradd --system --no-create-home --uid 10001 xenonsync \

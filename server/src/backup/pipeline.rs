@@ -115,6 +115,22 @@ mod tests {
         assert_eq!(read_all(sealed, KEY).unwrap(), b"hello\nworld\n");
     }
 
+    /// Backup files outlive the age crate that wrote them: a file sealed
+    /// before a crate upgrade must still restore after it.
+    /// Written by `seal_bytes` with age 0.12.1.
+    #[test]
+    fn a_backup_sealed_by_age_0_12_still_opens() {
+        let sealed = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNjcnlwdCBIUmZpQTNXNlkydExWcmxPcGV3RWNnIDE3CmRnd0hUV3RYUENuWnJncFVRSW9sRFBNUUQ0TjRhRStCQmFQZWV4aXpWVW8KLS0tIEJXMEQvdWwxcURVb0sxTnFsTFRRSWRvNll2MzRPNjh1V2FremtSOU00K0UK27seCAlFLYcm9uo/iF9uCfgW18dGTn227eY9wlmwnBP55XeSAJT5fOOs8Rw4Pf6/XR+HUtU9EDoRDlpWcsmYFOn+6zNP8MqQcyo=",
+        )
+        .unwrap();
+        assert_eq!(
+            read_all(sealed, KEY).unwrap(),
+            b"-- xenon sync backup fixture\n"
+        );
+    }
+
     #[test]
     fn a_wrong_key_is_refused() {
         let sealed = seal_bytes(b"secret", KEY).unwrap();
