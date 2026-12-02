@@ -108,6 +108,7 @@ repository root:
 pnpm install --frozen-lockfile
 pnpm lint        # oxlint
 pnpm fmt         # oxfmt; pnpm fmt:check only checks
+git config core.hooksPath .githooks   # once: the pre-push hook below
 ```
 
 ### Extension
@@ -177,8 +178,22 @@ the server's address and add that origin to the server's `CORS_ALLOWED_ORIGINS`.
 
 ## Checks CI runs
 
-Every pull request runs [`ci.yml`](.github/workflows/ci.yml). Run the same
-checks locally before you push:
+Every pull request, every push to `main` and every manual run runs
+[`ci.yml`](.github/workflows/ci.yml), following
+[CI.md](https://github.com/MaudeCode/.github/blob/main/CI.md) in MaudeCode/.github.
+[`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to four
+suites: `server`, `extension`, `web`, and `js` (lint, format and the npm audit
+over both clients). Only the suites a change reaches run; a path no rule names,
+and a manual run, run them all. `CI Gate` passes when every selected suite
+passed, and is the check to require. Dependabot's pull requests route the same
+way: `pnpm-lock.yaml` selects `extension`, `web` and `js`, and
+`server/Cargo.lock` selects `server`.
+
+The pre-push hook (`git config core.hooksPath .githooks`, after
+`pnpm install`) runs the lint and typecheck commands of the suites your push
+reaches, listed as `prePush` in the suites file. Never push with
+`--no-verify`; fix the failure and push again. Run the full checks locally
+before you push:
 
 ```bash
 # server/
@@ -196,8 +211,9 @@ pnpm lint && pnpm fmt:check
 pnpm audit --prod --audit-level high
 ```
 
-The release workflow calls the same checks, and nothing is tagged, pushed or
-published until they pass on `main`.
+A release reuses each suite that a push or manual run of `ci.yml` already
+passed on the release commit, runs the others on that commit, and tags,
+pushes or publishes nothing until every suite has passed there.
 
 ## Making a change
 

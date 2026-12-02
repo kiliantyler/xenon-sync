@@ -9,6 +9,7 @@
     "fmt:check": "oxfmt --check extension web third-party-licenses.ts"
   },
   "devDependencies": {
+    "@maudecode/ci": "github:MaudeCode/.github#2f0903d0ba8559d799a6c4ab3109701d53b7b431",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0"
   }

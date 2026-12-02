@@ -1,101 +1,114 @@
 name: CI
 
-# Runs the same checks a contributor should run locally (see CONTRIBUTING.md).
-# Also called by release.yml via `workflow_call`: nothing is published until
-# every job here has passed.
+# CI.md in MaudeCode/.github: the router selects the suites a change reaches from .github/ci-suites.json, each suite's
+# jobs run when it is selected, and CI Gate passes when every selected suite passed. Runs the same checks a contributor
+# runs locally (see CONTRIBUTING.md). release.yml calls it with the suites it could not reuse from an earlier run.
 on:
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
   workflow_call:
     inputs:
-      sha: { type: string, required: false }
-    # Read by release.yml to decide what this push releases.
-    outputs:
-      server:
-        value: ${{ jobs.changes.outputs.server }}
-      web:
-        value: ${{ jobs.changes.outputs.web }}
-      extension:
-        value: ${{ jobs.changes.outputs.extension }}
-      force:
-        value: ${{ jobs.changes.outputs.force }}
+      sha:
+        description: The commit to test; empty for the caller's.
+        type: string
+        default: ""
+      suites:
+        description: The suites to run as a JSON list, such as ["server"], in place of the router's selection.
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
-# A new push to a pull request supersedes its earlier run. The workflow name is
-# part of the group so a run of this file called from release.yml (where
-# `github.workflow` is "Release") never competes with the standalone run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # A push to main queues behind the one before it. Every other run stands alone: a pull request's first attempt
+  # cancels the runs it replaces in `supersede`, and never waits for them to stop. A run called from release.yml is
+  # a workflow_dispatch here, so it gets a group of its own.
+  group: >-
+    ci-${{ github.event_name == 'push' && github.run_attempt == '1' && github.ref
+    || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Decides which of the jobs below run: an area's checks run only when its
-  # code changed. Plain git, no third-party action. An event with no usable
-  # base runs everything. A manual run, or a push that changed VERSION (a
-  # release by hand), sets `force`: every area runs and, in release.yml,
-  # everything is released.
+  supersede:
+    name: Supersede
+    if: github.event_name == 'pull_request' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true # a fork's or Dependabot's token cannot cancel
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this pull request's older runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BRANCH: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          workflow="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id)"
+          # The branch can hold URL-significant characters, so it goes as a query field. Another pull request from
+          # the same branch, to another base, keeps its runs.
+          gh api --method GET --paginate "repos/$REPO/actions/workflows/$workflow/runs" \
+            -f event=pull_request -f branch="$BRANCH" -F per_page=100 \
+            --jq ".workflow_runs[] | select(.id < $RUN_ID and .status != \"completed\"
+              and any(.pull_requests[]; .number == $PR)) | .id" |
+            while read -r id; do
+              gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null && echo "Cancelled run $id"
+            done
+
+  # Dependabot's pull requests route like everyone else's: a dependency manifest or lockfile selects the suites
+  # that build from it.
   changes:
     name: Detect changes
-    # Dependabot pull requests skip CI: every other job needs this one, so
-    # skipping it skips them all.
-    if: github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # a push compares with the last commit this workflow passed on
     outputs:
-      server: ${{ steps.changes.outputs.server }}
-      web: ${{ steps.changes.outputs.web }}
-      extension: ${{ steps.changes.outputs.extension }}
-      force: ${{ steps.changes.outputs.force }}
+      suites: ${{ steps.suites.outputs.suites || steps.given.outputs.suites }}
+      server: ${{ steps.suites.outputs.server || steps.given.outputs.server }}
+      extension: ${{ steps.suites.outputs.extension || steps.given.outputs.extension }}
+      web: ${{ steps.suites.outputs.web || steps.given.outputs.web }}
+      js: ${{ steps.suites.outputs.js || steps.given.outputs.js }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
 
-      - id: changes
+      - id: suites
+        if: inputs.suites == ''
+        uses: MaudeCode/.github/actions/ci-suites@2f0903d0ba8559d799a6c4ab3109701d53b7b431
+
+      # The caller's list, checked against the suites file so a misspelled suite fails instead of running nothing.
+      - id: given
+        if: inputs.suites != ''
+        shell: bash # with pipefail, so a jq error fails the step through tee
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SUITES: ${{ inputs.suites }}
         run: |
-          case "$EVENT_NAME" in
-            push) base="$BEFORE" ;;
-            pull_request) base="$BASE_SHA" ;;
-            *) base="" ;;
-          esac
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
-            || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            files=$'server/\nweb/\nextension/'
-          else
-            files="$(git diff --name-only "$base" HEAD)"
-          fi
-          touched() { echo "$files" | grep -qE "$1"; }
-          force=false
-          if [ "$EVENT_NAME" = workflow_dispatch ] \
-            || { [ "$EVENT_NAME" = push ] && touched '^VERSION$'; }; then
-            force=true
-          fi
-          echo "force=$force" >> "$GITHUB_OUTPUT"
-          # The root pnpm workspace's toolchain files build both clients.
-          js_root='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.node-version|\.oxlintrc\.json|\.oxfmtrc\.json|third-party-licenses\.ts)$'
-          for area in server web extension; do
-            if [ "$force" = true ] || touched "^$area/" \
-              || { [ "$area" != server ] && touched "$js_root"; }; then
-              echo "$area=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "$area=false" >> "$GITHUB_OUTPUT"
-            fi
-          done
+          jq -r --argjson given "$SUITES" '
+            .suites | keys_unsorted as $all
+            | if ($given | type) != "array" or ($given | length) == 0 then error("suites is a non-empty JSON list")
+              elif ($given - $all | length) > 0 then error("not a suite in ci-suites.json: \($given - $all | join(", "))")
+              else ($all[] as $s | "\($s)=\($given | any(.[]; . == $s))"), "suites=\($given | tojson)"
+              end' .github/ci-suites.json | tee -a "$GITHUB_OUTPUT"
 
   server:
-    name: Server (fmt, clippy, tests)
+    name: server / test (fmt, clippy, tests, sqlx cache)
     needs: changes
     if: needs.changes.outputs.server == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
       postgres:
@@ -123,7 +136,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -153,11 +167,42 @@ jobs:
           SQLX_OFFLINE: "true"
         run: cargo check --locked --lib --bins
 
+  # Known-vulnerability scan of every crate in server/Cargo.lock, kept apart
+  # from the tests so a new advisory shows up as its own failure. Reads
+  # server/.cargo/audit.toml, which documents the one ignored advisory (a
+  # lockfile-only crate that is never compiled).
+  server-audit:
+    name: server / audit (cargo)
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Cache cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22-${{ runner.os }}
+
+      - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version '^0.22' --locked
+
+      - name: cargo audit
+        working-directory: server
+        run: cargo audit
+
   extension:
-    name: Extension (typecheck, tests, build)
+    name: extension / test (typecheck, tests, build)
     needs: changes
     if: needs.changes.outputs.extension == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -165,7 +210,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -183,10 +229,10 @@ jobs:
       - run: pnpm dlx web-ext@10.8.0 lint --source-dir dist-firefox
 
   web:
-    name: Web (typecheck, tests, build)
+    name: web / test (typecheck, tests, build)
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
@@ -194,7 +240,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -210,15 +257,16 @@ jobs:
 
   # oxlint and oxfmt over both clients, configured once at the repository root.
   lint:
-    name: Lint (oxlint, oxfmt)
+    name: js / lint (oxlint, oxfmt)
     needs: changes
-    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.extension == 'true'
-    runs-on: ubuntu-latest
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -231,20 +279,20 @@ jobs:
       - run: pnpm lint
       - run: pnpm fmt:check
 
-  # Known-vulnerability scan of what ships: runtime npm dependencies (high and
-  # above) and every crate in server/Cargo.lock. Kept as its own job so a new
-  # advisory shows up as "Audit" failing, separate from the build and tests.
-  # Each step runs even if an earlier one failed, so one run reports everything.
-  audit:
-    name: Audit (pnpm, cargo)
+  # Known-vulnerability scan of what ships: the runtime npm dependencies of
+  # every workspace package (high and above), read from pnpm-lock.yaml with
+  # nothing installed.
+  pnpm-audit:
+    name: js / audit (pnpm)
     needs: changes
-    if: needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.extension == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -252,25 +300,19 @@ jobs:
         with:
           node-version-file: .node-version
 
-      # Reads pnpm-lock.yaml for every workspace package; nothing is installed.
-      - name: pnpm audit
-        run: pnpm audit --prod --audit-level high
+      - run: pnpm audit --prod --audit-level high
 
-      - name: Cache cargo-audit
-        if: ${{ !cancelled() }}
-        id: cargo-audit-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+  gate:
+    name: CI Gate
+    needs: [changes, server, server-audit, extension, web, lint, pnpm-audit]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: MaudeCode/.github/actions/ci-gate@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with:
-          path: ~/.cargo/bin/cargo-audit
-          key: cargo-audit-0.22-${{ runner.os }}
-
-      - name: Install cargo-audit
-        if: ${{ !cancelled() && steps.cargo-audit-cache.outputs.cache-hit != 'true' }}
-        run: cargo install cargo-audit --version '^0.22' --locked
-
-      # Reads server/.cargo/audit.toml, which documents the one ignored
-      # advisory (a lockfile-only crate that is never compiled).
-      - name: cargo audit
-        if: ${{ !cancelled() }}
-        working-directory: server
-        run: cargo audit
+          needs: ${{ toJSON(needs) }}
+          selected: ${{ needs.changes.outputs.suites }}
+          jobs: >-
+            {"server": ["server"], "server-audit": ["server"], "extension": ["extension"], "web": ["web"],
+            "lint": ["js"], "pnpm-audit": ["js"]}
