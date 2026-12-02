@@ -28,20 +28,18 @@ export default function Backups() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
-    setError(null);
-    try {
-      const version = await api.getServerVersion();
-      if (version.backups !== true) {
-        setSupported(false);
-        return;
-      }
-      setStatus(await api.getBackupStatus());
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setLoading(false);
-    }
+  function load() {
+    return api
+      .getServerVersion()
+      .then(async (version) => {
+        if (version.backups !== true) {
+          setSupported(false);
+          return;
+        }
+        setStatus(await api.getBackupStatus());
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoading(false));
   }
 
   useEffect(() => {
@@ -67,6 +65,7 @@ export default function Backups() {
           className="text-sm text-slate-700 hover:underline"
           onClick={() => {
             setLoading(true);
+            setError(null);
             void load();
           }}
         >

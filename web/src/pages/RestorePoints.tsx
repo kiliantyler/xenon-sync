@@ -15,26 +15,25 @@ export default function RestorePoints() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function load() {
-    try {
-      const version = await api.getServerVersion();
-      if (version.restorePoints !== true) {
-        setSupported(false);
-        return;
-      }
-      const [list, loadedSettings, loadedStats] = await Promise.all([
-        api.listRestorePoints(),
-        api.getSettings(),
-        api.getSyncStats().catch(() => null),
-      ]);
-      setPoints(list);
-      setSettings(loadedSettings);
-      setStats(loadedStats);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setLoading(false);
-    }
+  function load() {
+    return api
+      .getServerVersion()
+      .then(async (version) => {
+        if (version.restorePoints !== true) {
+          setSupported(false);
+          return;
+        }
+        const [list, loadedSettings, loadedStats] = await Promise.all([
+          api.listRestorePoints(),
+          api.getSettings(),
+          api.getSyncStats().catch(() => null),
+        ]);
+        setPoints(list);
+        setSettings(loadedSettings);
+        setStats(loadedStats);
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoading(false));
   }
 
   useEffect(() => {
@@ -129,7 +128,7 @@ export default function RestorePoints() {
         ) : null}
       </div>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-lg shadow-xs border border-slate-200 overflow-x-auto">
         {points.length === 0 ? (
           <p className="p-5 text-sm text-slate-500">{t("restore.none")}</p>
         ) : (
@@ -142,7 +141,9 @@ export default function RestorePoints() {
                 <th className="px-4 py-2 font-normal">{t("restore.bookmarks")}</th>
                 <th className="px-4 py-2 font-normal">{t("restore.size")}</th>
                 <th className="px-4 py-2 font-normal">{t("restore.lastRestored")}</th>
-                <th className="px-4 py-2 font-normal"></th>
+                <th scope="col" className="relative px-4 py-2 font-normal">
+                  <span className="sr-only">{t("common.actions")}</span>
+                </th>
               </tr>
             </thead>
             <tbody>

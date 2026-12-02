@@ -1,5 +1,6 @@
 {
   "common": {
+    "actions": "操作",
     "loading": "加载中…",
     "never": "从未",
     "revoke": "撤销",

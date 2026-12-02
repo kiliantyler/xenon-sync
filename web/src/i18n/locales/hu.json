@@ -1,5 +1,6 @@
 {
   "common": {
+    "actions": "Műveletek",
     "loading": "Betöltés…",
     "never": "soha",
     "revoke": "Visszavonás",

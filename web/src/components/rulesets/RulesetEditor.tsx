@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import * as api from "../../api/client";
@@ -76,17 +76,18 @@ export default function RulesetEditor({
   const [text, setText] = useState("");
   const [ruleError, setRuleError] = useState<string | null>(null);
 
-  // A different ruleset, or a fresh copy after a save or reload, starts clean.
-  useEffect(() => {
+  // A fresh server copy resets the draft but keeps the save confirmation.
+  const [previousRuleset, setPreviousRuleset] = useState(ruleset);
+  if (previousRuleset !== ruleset) {
+    setPreviousRuleset(ruleset);
     setName(ruleset?.plaintext?.name ?? "");
     setRules(ruleset?.plaintext?.rules ?? []);
     setSelected(new Set(ruleset?.deviceIds ?? []));
     setError(null);
     setConflict(false);
-    // Not the status: a save reloads the list, and its "Saved." must stay.
     setText("");
     setRuleError(null);
-  }, [ruleset]);
+  }
 
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
   const savedRules = ruleset?.plaintext?.rules;
