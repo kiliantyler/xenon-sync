@@ -80,9 +80,7 @@ function RecoveryCodeForm({ onShowing }: { onShowing: (showing: boolean) => void
       setPassword("");
     } catch (err) {
       setError(
-        err instanceof api.ApiError && err.status === 401
-          ? t("security.wrongPasswordRecovery")
-          : errorText(err),
+        err instanceof api.ApiError && err.status === 401 ? t("security.wrongPasswordRecovery") : errorText(err),
       );
     } finally {
       setWorking(false);
@@ -152,11 +150,7 @@ function DeleteAccountForm() {
       await deleteAccount(password);
       navigate("/login", { replace: true });
     } catch (err) {
-      setError(
-        err instanceof api.ApiError && err.status === 401
-          ? t("security.wrongPasswordDelete")
-          : errorText(err),
-      );
+      setError(err instanceof api.ApiError && err.status === 401 ? t("security.wrongPasswordDelete") : errorText(err));
       setDeleting(false);
     }
   }
@@ -228,7 +222,10 @@ function SessionsList() {
           <div>
             <div>{s.userAgent ?? t("security.unknownBrowser")}</div>
             <div className="text-slate-400 text-xs">
-              {t("security.sessionCreated", { ip: s.ipAddress ?? t("security.unknownIp"), date: formatDateTime(s.createdAt) })}
+              {t("security.sessionCreated", {
+                ip: s.ipAddress ?? t("security.unknownIp"),
+                date: formatDateTime(s.createdAt),
+              })}
               {s.current && <span className="ms-2 text-emerald-600">{t("security.thisSession")}</span>}
             </div>
           </div>
@@ -250,7 +247,10 @@ export default function Security() {
   const [newCodeShown, setNewCodeShown] = useState(false);
 
   useEffect(() => {
-    api.getSettings().then(setSettings).catch(() => {});
+    api
+      .getSettings()
+      .then(setSettings)
+      .catch(() => {});
   }, []);
 
   return (

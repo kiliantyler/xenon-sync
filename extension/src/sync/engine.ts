@@ -26,7 +26,14 @@ import {
   type PendingOperationRecord,
 } from "../storage/db";
 import { recordLocalFieldStatesBatch } from "./conflict";
-import { ApiError, NetworkError, ReauthRequiredError, downloadChanges, fetchSnapshot, uploadOperations } from "../api/client";
+import {
+  ApiError,
+  NetworkError,
+  ReauthRequiredError,
+  downloadChanges,
+  fetchSnapshot,
+  uploadOperations,
+} from "../api/client";
 import { isConnected as isWebSocketConnected } from "../api/websocket";
 import { isBulkContainer } from "./bulk-container";
 import type {
@@ -273,7 +280,7 @@ async function reissueRestoresAsCreate(records: PendingOperationRecord[]): Promi
     ),
   }));
   await replaceQueuedOperations(
-    [...records.map((r) => r.operation.operationId)],
+    records.map((r) => r.operation.operationId),
     replacements,
   );
 
@@ -290,7 +297,12 @@ async function reissueRestoresAsCreate(records: PendingOperationRecord[]): Promi
         { objectId: operation.objectId, field: "liveness", key, value: "live" },
         { objectId: operation.objectId, field: "title", key, value: payload.title },
         { objectId: operation.objectId, field: "url", key, value: payload.url },
-        { objectId: operation.objectId, field: "move", key, value: { parent: payload.parent, position: payload.position } },
+        {
+          objectId: operation.objectId,
+          field: "move",
+          key,
+          value: { parent: payload.parent, position: payload.position },
+        },
       ];
     }),
   );
@@ -526,9 +538,7 @@ export async function downloadAndApply(): Promise<boolean> {
     const newestReceived = response.operations.reduce((max, op) => Math.max(max, op.lamportTimestamp), 0);
     if (newestReceived > 0) await tickLamportClock(newestReceived);
 
-    const alreadyApplied = await getAppliedOperationIds(
-      response.operations.map((op) => op.operationId),
-    );
+    const alreadyApplied = await getAppliedOperationIds(response.operations.map((op) => op.operationId));
 
     let appliedBuffer: string[] = [];
     const flushAppliedBuffer = async () => {
@@ -550,7 +560,7 @@ export async function downloadAndApply(): Promise<boolean> {
       for (const { op } of items) await markApplied(op.operationId);
     };
     const flushAllBatchBuffers = async () => {
-      for (const objectType of [...batchBuffers.keys()]) {
+      for (const objectType of batchBuffers.keys()) {
         await flushBatchBuffer(objectType);
       }
     };
@@ -653,7 +663,8 @@ function syntheticSnapshotOp(
   fields: Pick<OperationOut, "objectType" | "objectId" | "operationType" | "encryptionVersion" | "payload"> &
     Partial<Pick<SnapshotObject, "lamportTimestamp" | "deviceId" | "operationId">>,
 ): OperationOut {
-  const keepKey = !!fields.lamportTimestamp && !!fields.deviceId && !!fields.operationId && fields.objectType !== "historyVisit";
+  const keepKey =
+    !!fields.lamportTimestamp && !!fields.deviceId && !!fields.operationId && fields.objectType !== "historyVisit";
   return {
     operationId: keepKey ? fields.operationId! : uuidv7(),
     deviceId: keepKey ? fields.deviceId! : SNAPSHOT_DEVICE_ID,
@@ -791,9 +802,7 @@ function ensureSyncBlockedUntilHydrated(): Promise<void> {
 
 function setSyncBlockedUntil(value: number): Promise<void> {
   syncBlockedUntil = value;
-  return chrome.storage.session
-    .set({ [SYNC_BLOCKED_UNTIL_STORAGE_KEY]: value })
-    .catch(() => {});
+  return chrome.storage.session.set({ [SYNC_BLOCKED_UNTIL_STORAGE_KEY]: value }).catch(() => {});
 }
 
 // Retries once the cooldown lifts, so a WebSocket push that arrives during it

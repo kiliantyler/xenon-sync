@@ -45,7 +45,9 @@ vi.mock("idb", () => {
   };
   const db = {
     transaction: (store: string) => ({
-      store: { index: (index: string) => ({ openCursor: async (range: unknown) => openIndexCursor(store, index, range) }) },
+      store: {
+        index: (index: string) => ({ openCursor: async (range: unknown) => openIndexCursor(store, index, range) }),
+      },
       done: Promise.resolve(),
     }),
     getAllFromIndex: async (store: string, index: string, key: unknown) =>
@@ -97,7 +99,12 @@ describe("chunked live-tab walk", () => {
     seedTabs(650);
     for (let i = 0; i < 650; i += 10) stores.remote_objects.get(id(i))!.deleted = 1;
     for (let i = 1; i < 650; i += 10) {
-      stores.object_mappings.set(`tab:${i}`, { key: `tab:${i}`, objectType: "tab", chromiumLocalId: String(i), objectId: id(i) });
+      stores.object_mappings.set(`tab:${i}`, {
+        key: `tab:${i}`,
+        objectType: "tab",
+        chromiumLocalId: String(i),
+        objectId: id(i),
+      });
     }
     expect(await db.countPendingTabRestores()).toBe(520);
     expect(await db.countPendingTabRestores()).toBe((await db.getPendingTabRestores()).length);

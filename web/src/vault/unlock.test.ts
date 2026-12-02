@@ -72,7 +72,9 @@ describe("unlocking the vault", () => {
     const m = await material();
     const client = await import("../api/client");
     const keyring = await import("./keyring");
-    fetchMock.mockResolvedValueOnce(json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }));
+    fetchMock.mockResolvedValueOnce(
+      json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }),
+    );
 
     await client.unlockAccountKey(PASSWORD);
 
@@ -87,7 +89,9 @@ describe("unlocking the vault", () => {
     const m = await material();
     const client = await import("../api/client");
     const keyring = await import("./keyring");
-    fetchMock.mockResolvedValueOnce(json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }));
+    fetchMock.mockResolvedValueOnce(
+      json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }),
+    );
 
     await expect(client.unlockAccountKey("wrong password")).rejects.toMatchObject({ status: 401 });
     expect(keyring.isUnlocked()).toBe(false);
@@ -105,7 +109,9 @@ describe("unlocking the vault", () => {
     const m = await material();
     keyring.setAccountKey(new Uint8Array(32).fill(1));
     fetchMock
-      .mockResolvedValueOnce(json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }))
+      .mockResolvedValueOnce(
+        json({ id: "u", email: "a@example.com", recoveryCodeConfirmed: true, accountKeyVersion: 1, ...m }),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     await client.deleteAccount(PASSWORD);
     expect(keyring.isUnlocked()).toBe(false);

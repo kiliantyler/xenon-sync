@@ -78,7 +78,9 @@ export function buildPointNodes(live: LiveBookmarkNode[], extra: LiveBookmarkNod
       // Live siblings keep the browser's order; a removed one goes before the
       // first sibling with a larger position, else last.
       const at =
-        node.position === undefined ? -1 : list.findIndex((s) => s.position !== undefined && s.position > node.position!);
+        node.position === undefined
+          ? -1
+          : list.findIndex((s) => s.position !== undefined && s.position > node.position!);
       if (at === -1) list.push(node);
       else list.splice(at, 0, node);
     }

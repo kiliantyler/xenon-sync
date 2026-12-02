@@ -106,7 +106,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       markRecoveryCodeConfirmed,
       markRecoveryCodeUnconfirmed,
     }),
-    [user, loading, login, register, pollDeviceLogin, logout, deleteAccount, markRecoveryCodeConfirmed, markRecoveryCodeUnconfirmed],
+    [
+      user,
+      loading,
+      login,
+      register,
+      pollDeviceLogin,
+      logout,
+      deleteAccount,
+      markRecoveryCodeConfirmed,
+      markRecoveryCodeUnconfirmed,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

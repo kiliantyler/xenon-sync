@@ -100,9 +100,7 @@ export default function RestorePoints() {
   return (
     <div>
       <h1 className="text-2xl font-semibold mb-2">{t("restore.title")}</h1>
-      <p className="text-sm text-slate-500 mb-6">
-        {t("restore.intro")}
-      </p>
+      <p className="text-sm text-slate-500 mb-6">{t("restore.intro")}</p>
 
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
 
@@ -115,9 +113,7 @@ export default function RestorePoints() {
           />
           {t("restore.automatic")}
         </label>
-        <p className="text-xs text-slate-400 mt-1">
-          {t("restore.automaticHelp")}
-        </p>
+        <p className="text-xs text-slate-400 mt-1">{t("restore.automaticHelp")}</p>
         <div className="mt-4 text-xs uppercase tracking-wide text-slate-500">{t("restore.spaceUsed")}</div>
         <div className="text-sm mt-1">
           {formatBytes(used)}

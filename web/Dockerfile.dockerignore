@@ -1,0 +1,10 @@
+# Applies to `docker build -f web/Dockerfile .` (context: the repository root).
+**/node_modules
+**/dist
+**/dist-firefox
+server/target
+.git
+.env
+.env.*
+**/.env
+**/.env.*

@@ -42,11 +42,11 @@ if (isFirefox(BROWSER_A)) {
   process.exit(2);
 }
 if (!existsSync(join(DIST, "manifest.json"))) {
-  console.error("Build the extension first: npm run build");
+  console.error("Build the extension first: pnpm run build");
   process.exit(2);
 }
 if (isFirefox(BROWSER_B) && !existsSync(join(DIST_FIREFOX, "manifest.json"))) {
-  console.error("Build the Firefox extension first: npm run build:firefox");
+  console.error("Build the Firefox extension first: pnpm run build:firefox");
   process.exit(2);
 }
 
@@ -66,10 +66,14 @@ manifest.host_permissions = [`${origin.origin}/*`, `ws://${origin.host}/*`];
 manifest.permissions = [...manifest.permissions, "tabGroups"];
 // Likewise "notifications" (send tab's optional toast), so the toast path runs.
 manifest.permissions = [...manifest.permissions, "notifications"];
-manifest.optional_permissions = (manifest.optional_permissions ?? []).filter((p) => p !== "tabGroups" && p !== "notifications");
+manifest.optional_permissions = (manifest.optional_permissions ?? []).filter(
+  (p) => p !== "tabGroups" && p !== "notifications",
+);
 writeFileSync(join(EXT, "manifest.json"), JSON.stringify(manifest, null, 2));
 const EXT_FIREFOX = join(WORK, "extension-firefox");
-const stopFirefoxLog = isFirefox(BROWSER_B) ? await prepareFirefoxExtension(DIST_FIREFOX, EXT_FIREFOX, LOG, "B") : () => {};
+const stopFirefoxLog = isFirefox(BROWSER_B)
+  ? await prepareFirefoxExtension(DIST_FIREFOX, EXT_FIREFOX, LOG, "B")
+  : () => {};
 
 const EMAIL = `e2e-${Date.now()}@example.test`;
 const PASSWORD = randomBytes(18).toString("base64url");
@@ -121,7 +125,14 @@ async function launch(label, exe) {
       executablePath: exe,
       headless: false,
       viewport: { width: 1000, height: 800 },
-      args: ["--headless=new", "--lang=en-US", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, "--no-first-run", "--no-default-browser-check"],
+      args: [
+        "--headless=new",
+        "--lang=en-US",
+        `--disable-extensions-except=${EXT}`,
+        `--load-extension=${EXT}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+      ],
     });
     const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker", { timeout: 15_000 }));
     watchWorker(label, sw);
@@ -154,13 +165,19 @@ async function withWorkerInternals(dev, fn) {
 const stopWorker = (dev) =>
   withWorkerInternals(dev, async (registration) => {
     await registration.getByRole("button", { name: "Stop" }).first().click();
-    return waitFor(async () => /Running Status: STOPPED/.test(await registration.innerText()), { timeout: 15_000, interval: 500 });
+    return waitFor(async () => /Running Status: STOPPED/.test(await registration.innerText()), {
+      timeout: 15_000,
+      interval: 500,
+    });
   });
 
 /** True once the device's extension service worker reports RUNNING. */
 const workerRestarted = (dev) =>
   withWorkerInternals(dev, (registration) =>
-    waitFor(async () => /Running Status: RUNNING/.test(await registration.innerText()), { timeout: 15_000, interval: 500 }),
+    waitFor(async () => /Running Status: RUNNING/.test(await registration.innerText()), {
+      timeout: 15_000,
+      interval: 500,
+    }),
   );
 
 async function openPage(dev, url, kind) {
@@ -257,10 +274,13 @@ async function pendingRestores(popup) {
 }
 
 async function syncUntil(popups, predicate, timeout) {
-  return waitFor(async () => {
-    for (const p of popups) await syncNow(p).catch(() => {});
-    return predicate();
-  }, { timeout });
+  return waitFor(
+    async () => {
+      for (const p of popups) await syncNow(p).catch(() => {});
+      return predicate();
+    },
+    { timeout },
+  );
 }
 
 let RECOVERY_CODE = "";
@@ -272,9 +292,11 @@ let CURRENT_PASSWORD = PASSWORD;
  * restarts its background page the same way. */
 async function restartExtension(dev) {
   if (dev.kind === "firefox") {
-    await dev.sw.evaluate(() => {
-      setTimeout(() => chrome.runtime.reload(), 100);
-    }).catch(() => {});
+    await dev.sw
+      .evaluate(() => {
+        setTimeout(() => chrome.runtime.reload(), 100);
+      })
+      .catch(() => {});
     await dev.reopenApi();
   } else {
     await dev.ctx.close();
@@ -318,7 +340,10 @@ try {
   await dash.getByRole("button", { name: "Create account" }).click();
   // The code is shown once; the screen stays until it is typed back.
   const codeBox = dash.locator("code").first();
-  const codeShown = await codeBox.waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  const codeShown = await codeBox.waitFor({ timeout: 60_000 }).then(
+    () => true,
+    () => false,
+  );
   check("dashboard: register shows the recovery code", codeShown);
   RECOVERY_CODE = (await codeBox.innerText()).trim();
   await dash.locator('input[placeholder^="XXXX-"]').fill(RECOVERY_CODE);
@@ -328,25 +353,47 @@ try {
 
   // Connect both extensions with the password.
   const ca = await connect(a, "E2E device A");
-  check("extension A: connects with email and password", ca.connected === true, ca.connected === true ? "" : ca.connected);
+  check(
+    "extension A: connects with email and password",
+    ca.connected === true,
+    ca.connected === true ? "" : ca.connected,
+  );
   const cb = await connect(b, "E2E device B");
-  check("extension B: connects with email and password", cb.connected === true, cb.connected === true ? "" : cb.connected);
-  const active = (await listDevices(dash)).filter((d) => !d.revokedAt).map((d) => d.name).sort();
-  check("dashboard: lists both devices", JSON.stringify(active) === JSON.stringify(["E2E device A", "E2E device B"]), active.join(", "));
+  check(
+    "extension B: connects with email and password",
+    cb.connected === true,
+    cb.connected === true ? "" : cb.connected,
+  );
+  const active = (await listDevices(dash))
+    .filter((d) => !d.revokedAt)
+    .map((d) => d.name)
+    .sort();
+  check(
+    "dashboard: lists both devices",
+    JSON.stringify(active) === JSON.stringify(["E2E device A", "E2E device B"]),
+    active.join(", "),
+  );
 
   // Send tab to device (docs/protocol.md §12.5), before tab sync is on so the
   // tabs opened here are not captured. Both devices are connected now.
   {
     const bId = (await listDevices(dash)).find((d) => d.name === "E2E device B")?.id;
     const aId = (await listDevices(dash)).find((d) => d.name === "E2E device A")?.id;
-    const sendTab = (popup, deviceId, url) => popup.evaluate((args) => chrome.runtime.sendMessage({ type: "SEND_TAB", ...args }), { deviceId, url });
+    const sendTab = (popup, deviceId, url) =>
+      popup.evaluate((args) => chrome.runtime.sendMessage({ type: "SEND_TAB", ...args }), { deviceId, url });
     const closeTabsAt = (dev, url) =>
       dev.sw.evaluate(async (url) => {
         for (const t of await chrome.tabs.query({})) if (t.url === url) await chrome.tabs.remove(t.id);
       }, url);
     const isOnline = async (name) => (await listDevices(dash)).find((d) => d.name === name)?.online;
 
-    check("send tab: both devices report online once connected", (await waitFor(async () => (await isOnline("E2E device A")) && (await isOnline("E2E device B")), { timeout: 60_000, interval: 1_000 })) === true);
+    check(
+      "send tab: both devices report online once connected",
+      (await waitFor(async () => (await isOnline("E2E device A")) && (await isOnline("E2E device B")), {
+        timeout: 60_000,
+        interval: 1_000,
+      })) === true,
+    );
 
     // The picker, as a user sees it: the popup lists B as online and a click sends.
     const picker = await a.ctx.newPage();
@@ -358,22 +405,56 @@ try {
     }, SEND_URL);
     await picker.goto(`${a.extensionOrigin}/popup.html`);
     const bButton = picker.locator("button", { hasText: "E2E device B" });
-    const listed = await bButton.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    const listed = await bButton.waitFor({ timeout: 30_000 }).then(
+      () => true,
+      () => false,
+    );
     check("send tab: the popup lists the other device", listed);
-    check("send tab: the popup shows its online state", listed && /online/.test(await bButton.innerText()) && !/offline/.test(await bButton.innerText()), listed ? (await bButton.innerText()).replace(/\s+/g, " ") : "");
-    check("send tab: the popup does not list this device", (await picker.locator("button", { hasText: "E2E device A" }).count()) === 0);
+    check(
+      "send tab: the popup shows its online state",
+      listed && /online/.test(await bButton.innerText()) && !/offline/.test(await bButton.innerText()),
+      listed ? (await bButton.innerText()).replace(/\s+/g, " ") : "",
+    );
+    check(
+      "send tab: the popup does not list this device",
+      (await picker.locator("button", { hasText: "E2E device A" }).count()) === 0,
+    );
     await b.sw.evaluate(() => {
       globalThis.__sendTabCreated = [];
-      chrome.tabs.onCreated.addListener((t) => globalThis.__sendTabCreated.push({ url: t.url || t.pendingUrl, active: t.active }));
+      chrome.tabs.onCreated.addListener((t) =>
+        globalThis.__sendTabCreated.push({ url: t.url || t.pendingUrl, active: t.active }),
+      );
     });
     if (listed) await bButton.click();
-    const sentMessage = await picker.locator(".status-message", { hasText: "Sent to E2E device B" }).waitFor({ timeout: 20_000 }).then(() => true, () => false);
-    check("send tab: the popup reports the tab as sent", sentMessage, sentMessage ? "" : await picker.locator(".status-message").allInnerTexts().then((t) => t.join(" | ")));
-    const openedInB = await waitFor(async () => (await tabsAt(b, SEND_URL)).length > 0, { timeout: 30_000, interval: 500 });
+    const sentMessage = await picker
+      .locator(".status-message", { hasText: "Sent to E2E device B" })
+      .waitFor({ timeout: 20_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check(
+      "send tab: the popup reports the tab as sent",
+      sentMessage,
+      sentMessage
+        ? ""
+        : await picker
+            .locator(".status-message")
+            .allInnerTexts()
+            .then((t) => t.join(" | ")),
+    );
+    const openedInB = await waitFor(async () => (await tabsAt(b, SEND_URL)).length > 0, {
+      timeout: 30_000,
+      interval: 500,
+    });
     check("send tab: the tab sent from A opens in B", openedInB === true);
     // As created (the harness's own pages may take focus afterwards).
-    const createdInB = await b.sw.evaluate((url) => globalThis.__sendTabCreated ?? [], SEND_URL).catch(() => []);
-    check("send tab: it opens as the active tab", createdInB.length > 0 && createdInB.every((t) => t.active), JSON.stringify(createdInB));
+    const createdInB = await b.sw.evaluate(() => globalThis.__sendTabCreated ?? []).catch(() => []);
+    check(
+      "send tab: it opens as the active tab",
+      createdInB.length > 0 && createdInB.every((t) => t.active),
+      JSON.stringify(createdInB),
+    );
     // Every tab created while the tab was sent is the one it opened.
     await closeTabsAt(b, SEND_URL);
 
@@ -381,21 +462,40 @@ try {
     // the parent exist, this device's own does not.
     const probe = (id) =>
       a.sw.evaluate(
-        (id) => new Promise((resolve) => chrome.contextMenus.create({ id, title: "probe", contexts: ["page"] }, () => resolve(chrome.runtime.lastError?.message ?? "created"))),
+        (id) =>
+          new Promise((resolve) =>
+            chrome.contextMenus.create({ id, title: "probe", contexts: ["page"] }, () =>
+              resolve(chrome.runtime.lastError?.message ?? "created"),
+            ),
+          ),
         id,
       );
-    check("send tab: the context menu has an entry for the other device", /duplicate/i.test(await probe(`xenonsync-send-tab:${bId}`)));
+    check(
+      "send tab: the context menu has an entry for the other device",
+      /duplicate/i.test(await probe(`xenonsync-send-tab:${bId}`)),
+    );
     check("send tab: the context menu has its parent entry", /duplicate/i.test(await probe("xenonsync-send-tab")));
-    check("send tab: the context menu has no entry for this device", (await probe(`xenonsync-send-tab:${aId}`)) === "created");
+    check(
+      "send tab: the context menu has no entry for this device",
+      (await probe(`xenonsync-send-tab:${aId}`)) === "created",
+    );
     await a.sw.evaluate((id) => chrome.contextMenus.remove(id), `xenonsync-send-tab:${aId}`).catch(() => {});
     await picker.close();
 
     // The optional notifications toggle in the settings is offered.
     const settingsPage = await openPage(a, `${a.extensionOrigin}/popup.html`, "popup");
     await settingsPage.click("#open-settings");
-    const toggleShown = await settingsPage.waitForSelector("#send-tab-settings:not([hidden])", { timeout: 30_000 }).then(() => true, () => false);
+    const toggleShown = await settingsPage
+      .waitForSelector("#send-tab-settings:not([hidden])", { timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("send tab: the settings offer the notifications toggle", toggleShown);
-    check("send tab: the toggle reflects the granted permission", toggleShown && (await settingsPage.isChecked("#sendTabNotifications")));
+    check(
+      "send tab: the toggle reflects the granted permission",
+      toggleShown && (await settingsPage.isChecked("#sendTabNotifications")),
+    );
     await settingsPage.close();
 
     // The other way: B sends to A, which opens it and shows a notification.
@@ -409,9 +509,20 @@ try {
     });
     const sentBA = await sendTab(cb.popup, aId, SEND_URL_B);
     check("send tab: B's send is reported as delivered", sentBA?.ok === true, JSON.stringify(sentBA));
-    check("send tab: the tab sent from B opens in A", (await waitFor(async () => (await tabsAt(a, SEND_URL_B)).length > 0, { timeout: 30_000, interval: 500 })) === true);
-    const note = await waitFor(async () => (await a.sw.evaluate(() => globalThis.__notes))?.[0], { timeout: 15_000, interval: 500 });
-    check("send tab: the receiving device shows a notification naming the sender", note?.title === "Tab from E2E device B", JSON.stringify(note));
+    check(
+      "send tab: the tab sent from B opens in A",
+      (await waitFor(async () => (await tabsAt(a, SEND_URL_B)).length > 0, { timeout: 30_000, interval: 500 })) ===
+        true,
+    );
+    const note = await waitFor(async () => (await a.sw.evaluate(() => globalThis.__notes))?.[0], {
+      timeout: 15_000,
+      interval: 500,
+    });
+    check(
+      "send tab: the receiving device shows a notification naming the sender",
+      note?.title === "Tab from E2E device B",
+      JSON.stringify(note),
+    );
     await closeTabsAt(a, SEND_URL_B);
 
     // Refused before anything is sent.
@@ -421,13 +532,22 @@ try {
     // A device that isn't connected is reported, and nothing is kept for it.
     if (b.kind === "chromium") {
       const stopped = await stopWorker(b);
-      const wentOffline = stopped && (await waitFor(async () => (await isOnline("E2E device B")) === false, { timeout: 30_000, interval: 1_000 }));
+      const wentOffline =
+        stopped &&
+        (await waitFor(async () => (await isOnline("E2E device B")) === false, { timeout: 30_000, interval: 1_000 }));
       check("send tab: a device whose worker stopped is listed offline", wentOffline === true);
       const offline = await sendTab(ca.popup, bId, SEND_URL);
-      check("send tab: sending to an offline device says so", offline?.ok === false && offline.reason === "offline", JSON.stringify(offline));
+      check(
+        "send tab: sending to an offline device says so",
+        offline?.ok === false && offline.reason === "offline",
+        JSON.stringify(offline),
+      );
       // Waking B reconnects it, and the missed tab is not delivered later.
       await syncNow(cb.popup).catch(() => {});
-      const back = await waitFor(async () => (await isOnline("E2E device B")) === true, { timeout: 60_000, interval: 1_000 });
+      const back = await waitFor(async () => (await isOnline("E2E device B")) === true, {
+        timeout: 60_000,
+        interval: 1_000,
+      });
       check("send tab: the device is online again after its worker restarts", back === true);
       await new Promise((r) => setTimeout(r, 3_000));
       check("send tab: nothing was queued for the offline device", (await tabsAt(b, SEND_URL)).length === 0);
@@ -436,50 +556,92 @@ try {
 
   // A bookmark created in A reaches B.
   await a.sw.evaluate((url) => chrome.bookmarks.create({ parentId: "1", title: "Xenon Sync E2E", url }), BOOKMARK_URL);
-  check("sync: bookmark created in A appears in B", (await syncUntil([ca.popup, cb.popup], async () => (await findBookmark(b)).length === 1, 90_000)) === true);
+  check(
+    "sync: bookmark created in A appears in B",
+    (await syncUntil([ca.popup, cb.popup], async () => (await findBookmark(b)).length === 1, 90_000)) === true,
+  );
   const created = (await findBookmark(b))[0];
-  check("sync: bookmark keeps its title and folder", created?.title === "Xenon Sync E2E" && created?.parentId === b.bar, created ? `${created.title}, parent ${created.parentId}` : "missing");
+  check(
+    "sync: bookmark keeps its title and folder",
+    created?.title === "Xenon Sync E2E" && created?.parentId === b.bar,
+    created ? `${created.title}, parent ${created.parentId}` : "missing",
+  );
 
   // A rename in B, right after the bookmark arrived there, reaches A.
-  if (created) await b.sw.evaluate((id) => chrome.bookmarks.update(id, { title: "Xenon Sync E2E renamed" }), created.id);
-  check("sync: rename in B appears in A", (await syncUntil([cb.popup, ca.popup], async () => (await findBookmark(a))[0]?.title === "Xenon Sync E2E renamed", 90_000)) === true);
+  if (created)
+    await b.sw.evaluate((id) => chrome.bookmarks.update(id, { title: "Xenon Sync E2E renamed" }), created.id);
+  check(
+    "sync: rename in B appears in A",
+    (await syncUntil(
+      [cb.popup, ca.popup],
+      async () => (await findBookmark(a))[0]?.title === "Xenon Sync E2E renamed",
+      90_000,
+    )) === true,
+  );
 
   // A history visit in A is added to B's browser history.
   await (await openPage(a, HISTORY_URL, "page")).close();
-  const inHistory = await syncUntil([ca.popup, cb.popup], async () => {
-    const items = await b.sw.evaluate((url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }), HISTORY_URL);
-    return items.some((i) => i.url === HISTORY_URL);
-  }, 120_000);
+  const inHistory = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => {
+      const items = await b.sw.evaluate(
+        (url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }),
+        HISTORY_URL,
+      );
+      return items.some((i) => i.url === HISTORY_URL);
+    },
+    120_000,
+  );
   check("sync: history visit in A is added to B's history", inHistory === true);
 
   // And the other way: a visit in B is added to A's history.
   await (await openPage(b, HISTORY_URL_B, "page")).close();
-  const inHistoryA = await syncUntil([cb.popup, ca.popup], async () => {
-    const items = await a.sw.evaluate((url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }), HISTORY_URL_B);
-    return items.some((i) => i.url === HISTORY_URL_B);
-  }, 120_000);
+  const inHistoryA = await syncUntil(
+    [cb.popup, ca.popup],
+    async () => {
+      const items = await a.sw.evaluate(
+        (url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }),
+        HISTORY_URL_B,
+      );
+      return items.some((i) => i.url === HISTORY_URL_B);
+    },
+    120_000,
+  );
   check("sync: history visit in B is added to A's history", inHistoryA === true);
 
   if (b.kind === "firefox") {
     // Separators: Firefox's become separator.floccus.org bookmarks on
     // Chromium, and those become separators again on Firefox.
     const SEPARATOR_URL = "https://separator.floccus.org/";
-    const barKids = (dev) => dev.sw.evaluate(async (bar) => (await chrome.bookmarks.getChildren(bar)).map((n) => ({ type: n.type, url: n.url, title: n.title })), dev.bar);
+    const barKids = (dev) =>
+      dev.sw.evaluate(
+        async (bar) =>
+          (await chrome.bookmarks.getChildren(bar)).map((n) => ({ type: n.type, url: n.url, title: n.title })),
+        dev.bar,
+      );
     const separatorsIn = async (dev) =>
-      (await barKids(dev)).filter((n) => (dev.kind === "firefox" ? n.type === "separator" : n.url === SEPARATOR_URL)).length;
+      (await barKids(dev)).filter((n) => (dev.kind === "firefox" ? n.type === "separator" : n.url === SEPARATOR_URL))
+        .length;
     await b.sw.evaluate((bar) => chrome.bookmarks.create({ parentId: bar, type: "separator" }), b.bar);
     check(
       "firefox: a separator made in B reaches A as a separator.floccus.org bookmark",
       (await syncUntil([cb.popup, ca.popup], async () => (await separatorsIn(a)) === 1, 90_000)) === true,
       JSON.stringify((await barKids(a)).filter((n) => n.url === SEPARATOR_URL)),
     );
-    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯", url: args.url }), { bar: a.bar, url: SEPARATOR_URL });
+    await a.sw.evaluate(
+      (args) => chrome.bookmarks.create({ parentId: args.bar, title: "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯", url: args.url }),
+      { bar: a.bar, url: SEPARATOR_URL },
+    );
     check(
       "firefox: a separator.floccus.org bookmark made in A becomes a separator in B",
       (await syncUntil([ca.popup, cb.popup], async () => (await separatorsIn(b)) === 2, 90_000)) === true,
       `${await separatorsIn(b)} separators in B`,
     );
-    check("firefox: no extra separator bookmark appears in A", (await separatorsIn(a)) === 2, `${await separatorsIn(a)} in A`);
+    check(
+      "firefox: no extra separator bookmark appears in A",
+      (await separatorsIn(a)) === 2,
+      `${await separatorsIn(a)} in A`,
+    );
     check(
       "firefox: B's separators are real separators, not bookmarks",
       (await barKids(b)).every((n) => n.url !== SEPARATOR_URL),
@@ -495,16 +657,35 @@ try {
         const [parent] = await chrome.bookmarks.get(n.parentId);
         return { id: parent.id, title: parent.title, parentId: parent.parentId };
       }, url);
-    await b.sw.evaluate((url) => chrome.bookmarks.create({ parentId: "menu________", title: "Menu E2E from B", url }), MENU_URL_B);
-    const menuInA = await syncUntil([cb.popup, ca.popup], async () => {
-      const p = await parentOf(a, MENU_URL_B);
-      return p && p.title === "Bookmarks menu" && p.parentId === "2" ? p : null;
-    }, 90_000);
-    check("firefox: a bookmark in B's Bookmarks Menu reaches A in Other bookmarks > Bookmarks menu", !!menuInA, JSON.stringify(await parentOf(a, MENU_URL_B)));
-    if (menuInA) await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.id, title: "Menu E2E from A", url: args.url }), { id: menuInA.id, url: MENU_URL_A });
+    await b.sw.evaluate(
+      (url) => chrome.bookmarks.create({ parentId: "menu________", title: "Menu E2E from B", url }),
+      MENU_URL_B,
+    );
+    const menuInA = await syncUntil(
+      [cb.popup, ca.popup],
+      async () => {
+        const p = await parentOf(a, MENU_URL_B);
+        return p && p.title === "Bookmarks menu" && p.parentId === "2" ? p : null;
+      },
+      90_000,
+    );
+    check(
+      "firefox: a bookmark in B's Bookmarks Menu reaches A in Other bookmarks > Bookmarks menu",
+      !!menuInA,
+      JSON.stringify(await parentOf(a, MENU_URL_B)),
+    );
+    if (menuInA)
+      await a.sw.evaluate(
+        (args) => chrome.bookmarks.create({ parentId: args.id, title: "Menu E2E from A", url: args.url }),
+        { id: menuInA.id, url: MENU_URL_A },
+      );
     check(
       "firefox: a bookmark put in A's Bookmarks menu folder reaches B's Bookmarks Menu",
-      (await syncUntil([ca.popup, cb.popup], async () => (await parentOf(b, MENU_URL_A))?.id === "menu________", 90_000)) === true,
+      (await syncUntil(
+        [ca.popup, cb.popup],
+        async () => (await parentOf(b, MENU_URL_A))?.id === "menu________",
+        90_000,
+      )) === true,
       JSON.stringify(await parentOf(b, MENU_URL_A)),
     );
   }
@@ -512,17 +693,23 @@ try {
   // A delete in A reaches B.
   const [inA] = await findBookmark(a);
   if (inA) await a.sw.evaluate((id) => chrome.bookmarks.remove(id), inA.id);
-  check("sync: delete in A removes it from B", (await syncUntil([ca.popup, cb.popup], async () => (await findBookmark(b)).length === 0, 90_000)) === true);
+  check(
+    "sync: delete in A removes it from B",
+    (await syncUntil([ca.popup, cb.popup], async () => (await findBookmark(b)).length === 0, 90_000)) === true,
+  );
 
   // A bookmark moved to another folder in A moves in B.
   {
     const MOVE_URL = `https://example.com/xenonsync-e2e-move-${RUN}`;
-    const ids = await a.sw.evaluate(async (args) => {
-      const from = await chrome.bookmarks.create({ parentId: args.bar, title: `Move from ${args.run}` });
-      const to = await chrome.bookmarks.create({ parentId: args.bar, title: `Move to ${args.run}` });
-      const bm = await chrome.bookmarks.create({ parentId: from.id, title: "Moving", url: args.url });
-      return { to: to.id, bm: bm.id };
-    }, { bar: a.bar, run: RUN, url: MOVE_URL });
+    const ids = await a.sw.evaluate(
+      async (args) => {
+        const from = await chrome.bookmarks.create({ parentId: args.bar, title: `Move from ${args.run}` });
+        const to = await chrome.bookmarks.create({ parentId: args.bar, title: `Move to ${args.run}` });
+        const bm = await chrome.bookmarks.create({ parentId: from.id, title: "Moving", url: args.url });
+        return { to: to.id, bm: bm.id };
+      },
+      { bar: a.bar, run: RUN, url: MOVE_URL },
+    );
     const parentTitleIn = (dev) =>
       dev.sw.evaluate(async (url) => {
         const [n] = await chrome.bookmarks.search({ url });
@@ -532,18 +719,29 @@ try {
     await a.sw.evaluate((ids) => chrome.bookmarks.move(ids.bm, { parentId: ids.to }), ids);
     check(
       "sync: a bookmark moved to another folder in A moves in B",
-      (await syncUntil([ca.popup, cb.popup], async () => (await parentTitleIn(b)) === `Move to ${RUN}`, 90_000)) === true,
+      (await syncUntil([ca.popup, cb.popup], async () => (await parentTitleIn(b)) === `Move to ${RUN}`, 90_000)) ===
+        true,
       String(await parentTitleIn(b)),
     );
-    check("sync: the moved bookmark is not duplicated in B", (await countByUrl(b, MOVE_URL)) === 1, `${await countByUrl(b, MOVE_URL)} in B`);
+    check(
+      "sync: the moved bookmark is not duplicated in B",
+      (await countByUrl(b, MOVE_URL)) === 1,
+      `${await countByUrl(b, MOVE_URL)} in B`,
+    );
   }
 
   // Live updates: nothing presses Sync; A's change reaches B over the
   // server's WebSocket notification.
   {
     const LIVE_URL = `https://example.com/xenonsync-e2e-live-${RUN}`;
-    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "Live", url: args.url }), { bar: a.bar, url: LIVE_URL });
-    check("sync: a change in A reaches B without pressing Sync (live update)", (await waitFor(async () => (await countByUrl(b, LIVE_URL)) === 1, { timeout: 60_000 })) === true);
+    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "Live", url: args.url }), {
+      bar: a.bar,
+      url: LIVE_URL,
+    });
+    check(
+      "sync: a change in A reaches B without pressing Sync (live update)",
+      (await waitFor(async () => (await countByUrl(b, LIVE_URL)) === 1, { timeout: 60_000 })) === true,
+    );
   }
 
   // Restarting B's extension (a browser restart or an update): it comes back
@@ -553,10 +751,14 @@ try {
     const statusB = (await cb.popup.textContent(".status-card").catch(() => ""))?.replace(/\s+/g, " ").trim();
     check("restart: B's extension comes back connected", /^Synced|^Syncing/.test(statusB ?? ""), statusB);
     const AFTER_RESTART_URL = `https://example.com/xenonsync-e2e-after-restart-${RUN}`;
-    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: "After restart", url: args.url }), { bar: a.bar, url: AFTER_RESTART_URL });
+    await a.sw.evaluate(
+      (args) => chrome.bookmarks.create({ parentId: args.bar, title: "After restart", url: args.url }),
+      { bar: a.bar, url: AFTER_RESTART_URL },
+    );
     check(
       "restart: B keeps syncing after the restart",
-      (await syncUntil([ca.popup, cb.popup], async () => (await countByUrl(b, AFTER_RESTART_URL)) === 1, 90_000)) === true,
+      (await syncUntil([ca.popup, cb.popup], async () => (await countByUrl(b, AFTER_RESTART_URL)) === 1, 90_000)) ===
+        true,
     );
   }
 
@@ -564,7 +766,8 @@ try {
   // restores it from a point; B gets the folder and its children back.
   const RESTORE_FOLDER = `Restore folder ${RUN}`;
   const restoreKids = [`${BASE}/xenonsync-e2e-kid-1-${RUN}`, `${BASE}/xenonsync-e2e-kid-2-${RUN}`];
-  const folderIn = (dev) => dev.sw.evaluate((title) => chrome.bookmarks.search({ title }).then((r) => r.filter((n) => !n.url)), RESTORE_FOLDER);
+  const folderIn = (dev) =>
+    dev.sw.evaluate((title) => chrome.bookmarks.search({ title }).then((r) => r.filter((n) => !n.url)), RESTORE_FOLDER);
   const kidsIn = (dev) =>
     dev.sw.evaluate(async (title) => {
       const [folder] = (await chrome.bookmarks.search({ title })).filter((n) => !n.url);
@@ -593,7 +796,8 @@ try {
         globalThis.__removeInfo = { children: info.node?.children?.length ?? 0 };
       });
       const folder = await chrome.bookmarks.create({ parentId: "1", title });
-      for (const [i, url] of urls.entries()) await chrome.bookmarks.create({ parentId: folder.id, title: `kid ${i + 1}`, url });
+      for (const [i, url] of urls.entries())
+        await chrome.bookmarks.create({ parentId: folder.id, title: `kid ${i + 1}`, url });
     },
     { title: RESTORE_FOLDER, urls: restoreKids },
   );
@@ -606,13 +810,21 @@ try {
   check("restore: A creates a restore point", made?.ok === true && made.uploaded === true, JSON.stringify(made));
   const pointList = await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" }));
   const point = pointList?.points?.find((p) => p.id === made?.id);
-  check("restore: the point is listed with the bookmark count", !!point && point.bookmarkCount >= 2, JSON.stringify(point));
+  check(
+    "restore: the point is listed with the bookmark count",
+    !!point && point.bookmarkCount >= 2,
+    JSON.stringify(point),
+  );
 
   const [folderInA] = await folderIn(a);
   const objectIdBefore = folderInA ? await objectIdOf(a, folderInA.id) : null;
   if (folderInA) await a.sw.evaluate((id) => chrome.bookmarks.removeTree(id), folderInA.id);
   const removeInfo = await a.sw.evaluate(() => globalThis.__removeInfo);
-  check("restore: onRemoved's node carries the removed folder's children", removeInfo?.children === 2, JSON.stringify(removeInfo));
+  check(
+    "restore: onRemoved's node carries the removed folder's children",
+    removeInfo?.children === 2,
+    JSON.stringify(removeInfo),
+  );
   check(
     "restore: deleting the folder in A removes it from B",
     (await syncUntil([ca.popup, cb.popup], async () => (await folderIn(b)).length === 0, 90_000)) === true,
@@ -631,7 +843,10 @@ try {
     { timeout: 60_000, interval: 500 },
   );
   check("restore: it finishes", finished?.phase === "done", JSON.stringify(finished));
-  check("restore: A has the folder and children again", (await kidsIn(a)).sort().join() === [...restoreKids].sort().join());
+  check(
+    "restore: A has the folder and children again",
+    (await kidsIn(a)).sort().join() === [...restoreKids].sort().join(),
+  );
   check(
     "restore: B gets the folder and its children back",
     (await syncUntil([ca.popup, cb.popup], async () => (await kidsIn(b)).length === 2, 90_000)) === true,
@@ -641,12 +856,25 @@ try {
   const [restoredInA] = await folderIn(a);
   const idA = restoredInA ? await objectIdOf(a, restoredInA.id) : null;
   const idB = folderInB ? await objectIdOf(b, folderInB.id) : null;
-  check("restore: the folder has the same objectId on both devices, as before the delete", !!idA && idA === idB && idA === objectIdBefore, `${objectIdBefore} / ${idA} / ${idB}`);
+  check(
+    "restore: the folder has the same objectId on both devices, as before the delete",
+    !!idA && idA === idB && idA === objectIdBefore,
+    `${objectIdBefore} / ${idA} / ${idB}`,
+  );
 
   // Pinning a point.
-  const pinned = await ca.popup.evaluate((pointId) => chrome.runtime.sendMessage({ type: "SET_RESTORE_POINT_PINNED", pointId, pinned: true }), made?.id);
-  const listedPinned = (await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" })))?.points?.find((p) => p.id === made?.id);
-  check("restore: a point can be pinned", pinned?.ok === true && listedPinned?.pinned === true, JSON.stringify(listedPinned));
+  const pinned = await ca.popup.evaluate(
+    (pointId) => chrome.runtime.sendMessage({ type: "SET_RESTORE_POINT_PINNED", pointId, pinned: true }),
+    made?.id,
+  );
+  const listedPinned = (
+    await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" }))
+  )?.points?.find((p) => p.id === made?.id);
+  check(
+    "restore: a point can be pinned",
+    pinned?.ok === true && listedPinned?.pinned === true,
+    JSON.stringify(listedPinned),
+  );
 
   // Exact restore of one folder: the folder goes back to exactly what the
   // point holds, and nothing outside it changes.
@@ -668,7 +896,8 @@ try {
     const [folderNow] = await folderIn(a);
     const scope = folderNow ? await objectIdOf(a, folderNow.id) : null;
     const startedExact = await ca.popup.evaluate(
-      (args) => chrome.runtime.sendMessage({ type: "START_RESTORE", pointId: args.pointId, mode: "exact", scope: args.scope }),
+      (args) =>
+        chrome.runtime.sendMessage({ type: "START_RESTORE", pointId: args.pointId, mode: "exact", scope: args.scope }),
       { pointId: exactPoint?.id, scope },
     );
     const doneExact = await waitFor(
@@ -678,16 +907,27 @@ try {
       },
       { timeout: 60_000, interval: 500 },
     );
-    check("restore (exact, one folder): it finishes", startedExact?.ok === true && doneExact?.phase === "done", JSON.stringify(doneExact ?? startedExact));
+    check(
+      "restore (exact, one folder): it finishes",
+      startedExact?.ok === true && doneExact?.phase === "done",
+      JSON.stringify(doneExact ?? startedExact),
+    );
     check(
       "restore (exact, one folder): the folder holds exactly what the point holds",
       (await kidsIn(a)).sort().join() === [...restoreKids].sort().join(),
       (await kidsIn(a)).join(", "),
     );
-    check("restore (exact, one folder): bookmarks outside the folder are kept", (await countByUrl(a, OUTSIDE_URL)) === 1);
+    check(
+      "restore (exact, one folder): bookmarks outside the folder are kept",
+      (await countByUrl(a, OUTSIDE_URL)) === 1,
+    );
     check(
       "restore (exact, one folder): B follows",
-      (await syncUntil([ca.popup, cb.popup], async () => (await kidsIn(b)).sort().join() === [...restoreKids].sort().join(), 90_000)) === true,
+      (await syncUntil(
+        [ca.popup, cb.popup],
+        async () => (await kidsIn(b)).sort().join() === [...restoreKids].sort().join(),
+        90_000,
+      )) === true,
       (await kidsIn(b)).join(", "),
     );
   }
@@ -698,7 +938,12 @@ try {
     await a.sw.evaluate(
       async (args) => {
         const folder = await chrome.bookmarks.create({ parentId: args.bar, title: args.title });
-        for (let i = 0; i < 55; i++) await chrome.bookmarks.create({ parentId: folder.id, title: `mass ${i}`, url: `https://example.com/mass-${args.run}-${i}` });
+        for (let i = 0; i < 55; i++)
+          await chrome.bookmarks.create({
+            parentId: folder.id,
+            title: `mass ${i}`,
+            url: `https://example.com/mass-${args.run}-${i}`,
+          });
       },
       { bar: a.bar, title: MASS_FOLDER, run: RUN },
     );
@@ -716,12 +961,23 @@ try {
       async () => {
         await syncNow(ca.popup).catch(() => {});
         const list = await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" }));
-        return list?.points?.find((p) => p.kind === "mass_delete" && p.deviceName === "E2E device A" && p.bookmarkCount >= 55) ?? null;
+        return (
+          list?.points?.find(
+            (p) => p.kind === "mass_delete" && p.deviceName === "E2E device A" && p.bookmarkCount >= 55,
+          ) ?? null
+        );
       },
       { timeout: 90_000, interval: 2_000 },
     );
-    check("restore: deleting 55 bookmarks in A makes an automatic point that still holds them", !!massPoint, JSON.stringify(massPoint));
-    check("restore: the large deletion reaches B", (await syncUntil([ca.popup, cb.popup], async () => (await massKidsIn(b)) === 0, 90_000)) === true);
+    check(
+      "restore: deleting 55 bookmarks in A makes an automatic point that still holds them",
+      !!massPoint,
+      JSON.stringify(massPoint),
+    );
+    check(
+      "restore: the large deletion reaches B",
+      (await syncUntil([ca.popup, cb.popup], async () => (await massKidsIn(b)) === 0, 90_000)) === true,
+    );
   }
 
   await ca.popup.reload();
@@ -734,21 +990,35 @@ try {
   // wakes it.
   const workerStopped = await stopWorker(a);
   check("worker: A's service worker stops", workerStopped === true);
-  await ca.popup.evaluate((url) => chrome.bookmarks.create({ parentId: "1", title: "Made while asleep", url }), ASLEEP_BOOKMARK_URL);
-  const asleepBookmark = await syncUntil([cb.popup], async () => {
-    const found = await b.sw.evaluate((url) => chrome.bookmarks.search({ url }), ASLEEP_BOOKMARK_URL);
-    return found.length === 1;
-  }, 90_000);
+  await ca.popup.evaluate(
+    (url) => chrome.bookmarks.create({ parentId: "1", title: "Made while asleep", url }),
+    ASLEEP_BOOKMARK_URL,
+  );
+  const asleepBookmark = await syncUntil(
+    [cb.popup],
+    async () => {
+      const found = await b.sw.evaluate((url) => chrome.bookmarks.search({ url }), ASLEEP_BOOKMARK_URL);
+      return found.length === 1;
+    },
+    90_000,
+  );
   check("sync: a bookmark created while A's worker was stopped reaches B", asleepBookmark === true);
   check("worker: A's service worker stops again", (await stopWorker(a)) === true);
   await (await openPage(a, ASLEEP_HISTORY_URL, "page")).close();
   // Visits wait for the next sync instead of starting one (history/index.ts),
   // so A is synced from here once the visit itself has restarted its worker.
   check("worker: a page visit restarts A's stopped worker", (await workerRestarted(a)) === true);
-  const asleepVisit = await syncUntil([ca.popup, cb.popup], async () => {
-    const items = await b.sw.evaluate((url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }), ASLEEP_HISTORY_URL);
-    return items.some((i) => i.url === ASLEEP_HISTORY_URL);
-  }, 120_000);
+  const asleepVisit = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => {
+      const items = await b.sw.evaluate(
+        (url) => chrome.history.search({ text: url, startTime: 0, maxResults: 10 }),
+        ASLEEP_HISTORY_URL,
+      );
+      return items.some((i) => i.url === ASLEEP_HISTORY_URL);
+    },
+    120_000,
+  );
   check("sync: a page visited while A's worker was stopped reaches B's history", asleepVisit === true);
 
   // The popup's Restore points screen, clicked through as a user does, in B:
@@ -767,7 +1037,8 @@ try {
     await b.sw.evaluate(
       async (args) => {
         const folder = await chrome.bookmarks.create({ parentId: args.bar, title: args.title });
-        for (const [i, url] of args.urls.entries()) await chrome.bookmarks.create({ parentId: folder.id, title: `ui ${i + 1}`, url });
+        for (const [i, url] of args.urls.entries())
+          await chrome.bookmarks.create({ parentId: folder.id, title: `ui ${i + 1}`, url });
       },
       { bar: b.bar, title: UI_FOLDER, urls: uiKids },
     );
@@ -783,16 +1054,32 @@ try {
     await openScreen();
     const rowsBefore = await pointRows().count();
     await p.getByRole("button", { name: "Create restore point", exact: true }).click();
-    const created = await waitFor(async () => ((await pointRows().count()) === rowsBefore + 1 ? true : null), { timeout: 30_000, interval: 500 });
-    check("restore points screen: Create restore point adds one to the list", created === true, `${rowsBefore} -> ${await pointRows().count()}`);
+    const created = await waitFor(async () => ((await pointRows().count()) === rowsBefore + 1 ? true : null), {
+      timeout: 30_000,
+      interval: 500,
+    });
+    check(
+      "restore points screen: Create restore point adds one to the list",
+      created === true,
+      `${rowsBefore} -> ${await pointRows().count()}`,
+    );
 
     // The newest point is listed first.
     const newest = () => pointRows().first();
     await newest().getByRole("button", { name: "Pin", exact: true }).click();
-    const pinnedShown = await waitFor(async () => ((await newest().textContent())?.includes("Pinned") ? true : null), { timeout: 15_000, interval: 300 });
+    const pinnedShown = await waitFor(async () => ((await newest().textContent())?.includes("Pinned") ? true : null), {
+      timeout: 15_000,
+      interval: 300,
+    });
     await newest().getByRole("button", { name: "Unpin", exact: true }).click();
-    const unpinned = await waitFor(async () => ((await newest().textContent())?.includes("Pinned") ? null : true), { timeout: 15_000, interval: 300 });
-    check("restore points screen: Pin marks the point pinned, Unpin clears it", pinnedShown === true && unpinned === true);
+    const unpinned = await waitFor(async () => ((await newest().textContent())?.includes("Pinned") ? null : true), {
+      timeout: 15_000,
+      interval: 300,
+    });
+    check(
+      "restore points screen: Pin marks the point pinned, Unpin clears it",
+      pinnedShown === true && unpinned === true,
+    );
 
     // Change the folder after the point: remove one bookmark, add another.
     await b.sw.evaluate(
@@ -815,35 +1102,68 @@ try {
       async () =>
         p.evaluate(() => {
           const restore = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Restore");
-          return restore && !restore.disabled ? document.querySelector(".status-message")?.textContent?.trim() || "ready" : null;
+          return restore && !restore.disabled
+            ? document.querySelector(".status-message")?.textContent?.trim() || "ready"
+            : null;
         }),
       { timeout: 30_000, interval: 300 },
     );
-    check("restore points screen: picking one folder, Exact, and Preview lists the changes", !!previewReady, String(previewReady));
+    check(
+      "restore points screen: picking one folder, Exact, and Preview lists the changes",
+      !!previewReady,
+      String(previewReady),
+    );
     await p.getByRole("button", { name: "Restore", exact: true }).click();
     await p.click("#modal-confirm");
     const finished = await waitFor(
-      async () => ((await p.evaluate(() => document.querySelector(".view-subtitle")?.textContent?.trim())) === "Done." ? true : null),
+      async () =>
+        (await p.evaluate(() => document.querySelector(".view-subtitle")?.textContent?.trim())) === "Done."
+          ? true
+          : null,
       { timeout: 60_000, interval: 500 },
     );
     check("restore points screen: Restore runs to Done.", finished === true);
-    check("restore points screen: the folder is back to exactly the point", (await uiKidsIn(b)).join() === [...uiKids].sort().join(), (await uiKidsIn(b)).join(", "));
+    check(
+      "restore points screen: the folder is back to exactly the point",
+      (await uiKidsIn(b)).join() === [...uiKids].sort().join(),
+      (await uiKidsIn(b)).join(", "),
+    );
     await p.getByRole("button", { name: "Done", exact: true }).click();
-    const backToList = await p.getByRole("button", { name: "Create restore point", exact: true }).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    const backToList = await p
+      .getByRole("button", { name: "Create restore point", exact: true })
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("restore points screen: Done goes back to the list", backToList);
     await openScreen().catch(() => {});
-    check("restore points screen: reopening it shows the list, not the finished restore", (await p.getByRole("button", { name: "Create restore point", exact: true }).count()) > 0);
+    check(
+      "restore points screen: reopening it shows the list, not the finished restore",
+      (await p.getByRole("button", { name: "Create restore point", exact: true }).count()) > 0,
+    );
     check(
       "restore points screen: A follows the restore",
-      (await syncUntil([cb.popup, ca.popup], async () => (await uiKidsIn(a)).join() === [...uiKids].sort().join(), 90_000)) === true,
+      (await syncUntil(
+        [cb.popup, ca.popup],
+        async () => (await uiKidsIn(a)).join() === [...uiKids].sort().join(),
+        90_000,
+      )) === true,
       (await uiKidsIn(a)).join(", "),
     );
 
     const rowsBeforeDelete = await pointRows().count();
     await newest().getByRole("button", { name: "Delete", exact: true }).click();
     await p.click("#modal-confirm");
-    const deleted = await waitFor(async () => ((await pointRows().count()) === rowsBeforeDelete - 1 ? true : null), { timeout: 30_000, interval: 500 });
-    check("restore points screen: Delete removes the point", deleted === true, `${rowsBeforeDelete} -> ${await pointRows().count()}`);
+    const deleted = await waitFor(async () => ((await pointRows().count()) === rowsBeforeDelete - 1 ? true : null), {
+      timeout: 30_000,
+      interval: 500,
+    });
+    check(
+      "restore points screen: Delete removes the point",
+      deleted === true,
+      `${rowsBeforeDelete} -> ${await pointRows().count()}`,
+    );
     await p.reload();
     await p.waitForSelector(".status-card");
   }
@@ -851,37 +1171,61 @@ try {
   // History retention: widening it offers "Sync older history" once.
   {
     const saved = await saveSettings(ca.popup, { historyRetention: "unlimited" });
-    check("settings: history retention is 30 days by default", saved.formBefore.historyRetention === "30d", JSON.stringify(saved.formBefore));
+    check(
+      "settings: history retention is 30 days by default",
+      saved.formBefore.historyRetention === "30d",
+      JSON.stringify(saved.formBefore),
+    );
     const offer = ca.popup.locator("#sync-older-history");
-    const offered = await offer.waitFor({ timeout: 15_000 }).then(() => true, () => false);
-    check("history: widening the retention offers \"Sync older history\"", offered);
+    const offered = await offer.waitFor({ timeout: 15_000 }).then(
+      () => true,
+      () => false,
+    );
+    check('history: widening the retention offers "Sync older history"', offered);
     if (offered) await offer.click();
-    const started = await ca.popup.getByText("Importing older history in the background.").waitFor({ timeout: 30_000 }).then(() => true, () => false);
-    check("history: \"Sync older history\" starts the import", started);
+    const started = await ca.popup
+      .getByText("Importing older history in the background.")
+      .waitFor({ timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    check('history: "Sync older history" starts the import', started);
     await ca.popup.reload();
     await ca.popup.waitForSelector(".status-card");
     check("history: the offer is shown only once", (await ca.popup.locator("#sync-older-history").count()) === 0);
   }
 
   // Interface language: switching it redraws the popup; Arabic is right to left.
-  for (const [label, dev, popup] of [["A", a, ca.popup], ["B", b, cb.popup]]) {
+  for (const [label, dev, popup] of [
+    ["A", a, ca.popup],
+    ["B", b, cb.popup],
+  ]) {
     await popup.click("#open-settings");
     await popup.waitForSelector("#uiLanguage");
     await popup.selectOption("#uiLanguage", "de");
-    const german = await waitFor(async () => (await popup.evaluate(() => document.documentElement.lang)) === "de", { timeout: 10_000, interval: 250 });
+    const german = await waitFor(async () => (await popup.evaluate(() => document.documentElement.lang)) === "de", {
+      timeout: 10_000,
+      interval: 250,
+    });
     await popup.waitForSelector("#uiLanguage");
     await popup.selectOption("#uiLanguage", "ar");
     const arabic = await waitFor(
-      async () => (await popup.evaluate(() => [document.documentElement.lang, document.documentElement.dir].join())) === "ar,rtl",
+      async () =>
+        (await popup.evaluate(() => [document.documentElement.lang, document.documentElement.dir].join())) === "ar,rtl",
       { timeout: 10_000, interval: 250 },
     );
     await popup.waitForSelector("#uiLanguage");
     await popup.selectOption("#uiLanguage", "en");
     const english = await waitFor(
-      async () => (await popup.evaluate(() => [document.documentElement.lang, document.documentElement.dir].join())) === "en,ltr",
+      async () =>
+        (await popup.evaluate(() => [document.documentElement.lang, document.documentElement.dir].join())) === "en,ltr",
       { timeout: 10_000, interval: 250 },
     );
-    check(`language (${label}, ${dev.kind}): German, Arabic right to left, and back to English`, german === true && arabic === true && english === true);
+    check(
+      `language (${label}, ${dev.kind}): German, Arabic right to left, and back to English`,
+      german === true && arabic === true && english === true,
+    );
     await popup.reload();
     await popup.waitForSelector(".status-card");
   }
@@ -894,7 +1238,9 @@ try {
     !saveA.formBefore.syncTabs && !saveA.formBefore.syncTabGroups && saveA.formBefore.tabRestorePolicy === "disabled",
     JSON.stringify(saveA.formBefore),
   );
-  const askedForGroups = (await ca.popup.evaluate(() => globalThis.__permissionRequests ?? [])).some((r) => r.permissions?.includes("tabGroups"));
+  const askedForGroups = (await ca.popup.evaluate(() => globalThis.__permissionRequests ?? [])).some((r) =>
+    r.permissions?.includes("tabGroups"),
+  );
   check("settings: saving with Tab Groups on requests the tabGroups permission", askedForGroups);
   const saveB = await saveSettings(cb.popup, {});
   check(
@@ -905,18 +1251,33 @@ try {
 
   // "Ask": a tab opened in A is offered in B's popup, and Restore opens it.
   const tabPage = await openPage(a, TAB_URL, "page");
-  const offered = await syncUntil([ca.popup, cb.popup], async () => (await pendingRestores(cb.popup)).includes(TAB_URL), 90_000);
+  const offered = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => (await pendingRestores(cb.popup)).includes(TAB_URL),
+    90_000,
+  );
   check("tabs (ask): a tab opened in A is listed in B's popup", offered === true);
   check("tabs (ask): it is not opened in B before Restore", (await tabsAt(b, TAB_URL)).length === 0);
-  await cb.popup.locator(".restore-item", { has: cb.popup.locator(`.item-title[title="${TAB_URL}"]`) }).getByRole("button", { name: "Restore" }).click();
+  await cb.popup
+    .locator(".restore-item", { has: cb.popup.locator(`.item-title[title="${TAB_URL}"]`) })
+    .getByRole("button", { name: "Restore" })
+    .click();
   const restored = await waitFor(async () => (await tabsAt(b, TAB_URL)).length === 1, { timeout: 30_000 });
   check("tabs (ask): Restore opens the tab in B", restored === true);
 
   // A tab closed in A drops out of B's list.
   const closedPage = await openPage(a, CLOSED_TAB_URL, "page");
-  const listed = await syncUntil([ca.popup, cb.popup], async () => (await pendingRestores(cb.popup)).includes(CLOSED_TAB_URL), 90_000);
+  const listed = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => (await pendingRestores(cb.popup)).includes(CLOSED_TAB_URL),
+    90_000,
+  );
   await closedPage.close();
-  const dropped = await syncUntil([ca.popup, cb.popup], async () => !(await pendingRestores(cb.popup)).includes(CLOSED_TAB_URL), 90_000);
+  const dropped = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => !(await pendingRestores(cb.popup)).includes(CLOSED_TAB_URL),
+    90_000,
+  );
   check("tabs (ask): a tab closed in A leaves B's list", listed === true && dropped === true);
 
   // "Restore all" opens every offered tab.
@@ -924,16 +1285,23 @@ try {
     const ALL_URLS = [`${BASE}/xenonsync-e2e-all-1-${RUN}`, `${BASE}/xenonsync-e2e-all-2-${RUN}`];
     const pages = [];
     for (const url of ALL_URLS) pages.push(await openPage(a, url, "page"));
-    await syncUntil([ca.popup, cb.popup], async () => {
-      const offeredNow = await pendingRestores(cb.popup);
-      return ALL_URLS.every((u) => offeredNow.includes(u));
-    }, 90_000);
+    await syncUntil(
+      [ca.popup, cb.popup],
+      async () => {
+        const offeredNow = await pendingRestores(cb.popup);
+        return ALL_URLS.every((u) => offeredNow.includes(u));
+      },
+      90_000,
+    );
     await cb.popup.getByRole("button", { name: "Restore all" }).click();
-    const allOpened = await waitFor(async () => {
-      for (const url of ALL_URLS) if ((await tabsAt(b, url)).length !== 1) return false;
-      return true;
-    }, { timeout: 30_000 });
-    check("tabs (ask): \"Restore all\" opens every offered tab once in B", allOpened === true);
+    const allOpened = await waitFor(
+      async () => {
+        for (const url of ALL_URLS) if ((await tabsAt(b, url)).length !== 1) return false;
+        return true;
+      },
+      { timeout: 30_000 },
+    );
+    check('tabs (ask): "Restore all" opens every offered tab once in B', allOpened === true);
     for (const p of pages) await p.close();
   }
 
@@ -944,28 +1312,48 @@ try {
     const groupId = await chrome.tabs.group({ tabIds: tab.id });
     await chrome.tabGroups.update(groupId, { title: "E2E group", color: "purple" });
   }, GROUPED_TAB_URL);
-  const grouped = await syncUntil([ca.popup, cb.popup], async () => {
-    const tabs = await tabsAt(b, GROUPED_TAB_URL);
-    return tabs.length === 1 && tabs[0].group?.title === "E2E group" && tabs[0].group.color === "purple";
-  }, 90_000);
-  check("tab groups (automatic): a grouped tab in A opens once in B, in a group with the same title and color", grouped === true, JSON.stringify(await tabsAt(b, GROUPED_TAB_URL)));
+  const grouped = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => {
+      const tabs = await tabsAt(b, GROUPED_TAB_URL);
+      return tabs.length === 1 && tabs[0].group?.title === "E2E group" && tabs[0].group.color === "purple";
+    },
+    90_000,
+  );
+  check(
+    "tab groups (automatic): a grouped tab in A opens once in B, in a group with the same title and color",
+    grouped === true,
+    JSON.stringify(await tabsAt(b, GROUPED_TAB_URL)),
+  );
 
   // Changes to the group in A reach B's group.
   await a.sw.evaluate(async (url) => {
     const [tab] = (await chrome.tabs.query({})).filter((t) => t.url === url);
     await chrome.tabGroups.update(tab.groupId, { title: "E2E group renamed", color: "green", collapsed: true });
   }, GROUPED_TAB_URL);
-  const updated = await syncUntil([ca.popup, cb.popup], async () => {
-    const [t] = await tabsAt(b, GROUPED_TAB_URL);
-    return t?.group?.title === "E2E group renamed" && t.group.color === "green" && t.group.collapsed === true;
-  }, 90_000);
-  check("tab groups: title, color and collapsed state changed in A reach B", updated === true, JSON.stringify((await tabsAt(b, GROUPED_TAB_URL))[0]));
+  const updated = await syncUntil(
+    [ca.popup, cb.popup],
+    async () => {
+      const [t] = await tabsAt(b, GROUPED_TAB_URL);
+      return t?.group?.title === "E2E group renamed" && t.group.color === "green" && t.group.collapsed === true;
+    },
+    90_000,
+  );
+  check(
+    "tab groups: title, color and collapsed state changed in A reach B",
+    updated === true,
+    JSON.stringify((await tabsAt(b, GROUPED_TAB_URL))[0]),
+  );
 
   // A tab opened in B opens in A. The policy is account-wide, but each device
   // caches it for up to 30 minutes (api/client.ts), so A saves it too.
   await saveSettings(ca.popup, { tabRestorePolicy: "automatic" });
   const tabPageB = await openPage(b, TAB_URL_B, "page");
-  const openedInA = await syncUntil([cb.popup, ca.popup], async () => (await tabsAt(a, TAB_URL_B)).length === 1, 90_000);
+  const openedInA = await syncUntil(
+    [cb.popup, ca.popup],
+    async () => (await tabsAt(a, TAB_URL_B)).length === 1,
+    90_000,
+  );
   check("tabs (automatic): a tab opened in B opens in A", openedInA === true);
   await tabPageB.close();
 
@@ -1000,10 +1388,22 @@ try {
     });
     await sec.getByLabel("Type your current recovery code").fill(RECOVERY_CODE);
     await sec.getByRole("button", { name: "Add a passkey" }).click();
-    const added = await sec.getByText("Passkey added.").waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    const added = await sec
+      .getByText("Passkey added.")
+      .waitFor({ timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("passkey: a passkey seals the recovery code", added);
     await sec.getByRole("button", { name: "Check it still works" }).click();
-    const works = await sec.getByText("Your passkey opens your current recovery code.").waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    const works = await sec
+      .getByText("Your passkey opens your current recovery code.")
+      .waitFor({ timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("passkey: it unseals to the current recovery code", works);
     await sec.close();
   }
@@ -1019,30 +1419,59 @@ try {
     const requestPhrase = (await reset.locator("code").textContent())?.trim();
 
     const resetCard = async (dev) => {
-      return waitFor(async () => {
-        await dev.popup.reload();
-        const card = dev.popup.locator(".auth-request.password-reset");
-        return (await card.first().waitFor({ timeout: 15_000 }).then(() => true, () => false)) ? card.first() : null;
-      }, { timeout: 60_000, interval: 500 });
+      return waitFor(
+        async () => {
+          await dev.popup.reload();
+          const card = dev.popup.locator(".auth-request.password-reset");
+          return (await card
+            .first()
+            .waitFor({ timeout: 15_000 })
+            .then(
+              () => true,
+              () => false,
+            ))
+            ? card.first()
+            : null;
+        },
+        { timeout: 60_000, interval: 500 },
+      );
     };
 
     const cardA = await resetCard(ca);
     const shownA = cardA ? (await cardA.locator(".fingerprint").first().textContent())?.trim() : undefined;
-    check("reset: A shows the request with the same phrase", !!requestPhrase && requestPhrase === shownA, `${requestPhrase} / ${shownA}`);
-    check("reset: the first approval carries no key phrase", cardA ? (await cardA.locator(".fingerprint").count()) === 1 : false);
+    check(
+      "reset: A shows the request with the same phrase",
+      !!requestPhrase && requestPhrase === shownA,
+      `${requestPhrase} / ${shownA}`,
+    );
+    check(
+      "reset: the first approval carries no key phrase",
+      cardA ? (await cardA.locator(".fingerprint").count()) === 1 : false,
+    );
     if (cardA) await cardA.getByRole("button", { name: "Approve" }).click();
 
     const cardB = await resetCard(cb);
-    const keyPhrase = cardB && (await cardB.locator(".fingerprint").count()) === 2
-      ? (await cardB.locator(".fingerprint").nth(1).textContent())?.trim()
-      : undefined;
+    const keyPhrase =
+      cardB && (await cardB.locator(".fingerprint").count()) === 2
+        ? (await cardB.locator(".fingerprint").nth(1).textContent())?.trim()
+        : undefined;
     check("reset: B asks as the second approver and shows the key check phrase", !!keyPhrase, keyPhrase ?? "");
     if (cardB) await cardB.getByRole("button", { name: "Approve" }).click();
 
-    const approvedOk = await reset.getByText("Two of your browsers approved").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    const approvedOk = await reset
+      .getByText("Two of your browsers approved")
+      .waitFor({ timeout: 60_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("reset: the dashboard sees two approvals", approvedOk);
     const pagePhrase = approvedOk ? (await reset.locator("code").first().textContent())?.trim() : undefined;
-    check("reset: the dashboard's key check phrase equals B's", !!keyPhrase && keyPhrase === pagePhrase, `${keyPhrase} / ${pagePhrase}`);
+    check(
+      "reset: the dashboard's key check phrase equals B's",
+      !!keyPhrase && keyPhrase === pagePhrase,
+      `${keyPhrase} / ${pagePhrase}`,
+    );
 
     await reset.getByLabel("The phrase matches the one in the extension.").check();
     await reset.getByLabel("New password", { exact: true }).fill(NEW_PASSWORD);
@@ -1050,9 +1479,16 @@ try {
     await reset.getByRole("button", { name: "Reset password" }).click();
     // The new code's screen is the one with the type-it-back field.
     const typeBack = reset.locator('input[placeholder^="XXXX-"]');
-    const gotCode = await typeBack.waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    const gotCode = await typeBack.waitFor({ timeout: 60_000 }).then(
+      () => true,
+      () => false,
+    );
     const newCode = gotCode ? (await reset.locator("code").first().innerText()).trim() : "";
-    check("reset: a new recovery code is shown", /^[0-9A-Z]{4}(-[0-9A-Z]{4}){7}$/.test(newCode), newCode ? "shown" : "");
+    check(
+      "reset: a new recovery code is shown",
+      /^[0-9A-Z]{4}(-[0-9A-Z]{4}){7}$/.test(newCode),
+      newCode ? "shown" : "",
+    );
     await typeBack.fill(newCode);
     await reset.getByRole("button", { name: "Sign in" }).click();
     await reset.waitForURL(`${BASE}/login`, { timeout: 30_000 }).catch(() => {});
@@ -1076,7 +1512,11 @@ try {
   /** True once a bookmark A makes reaches B: sync still works. */
   const stillSyncs = async (tag) => {
     const url = `https://example.com/xenonsync-e2e-still-${tag}-${RUN}`;
-    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: args.tag, url: args.url }), { bar: a.bar, tag, url });
+    await a.sw.evaluate((args) => chrome.bookmarks.create({ parentId: args.bar, title: args.tag, url: args.url }), {
+      bar: a.bar,
+      tag,
+      url,
+    });
     return (await syncUntil([ca.popup, cb.popup], async () => (await countByUrl(b, url)) === 1, 90_000)) === true;
   };
   check("reset: both extensions keep syncing after the password reset", await stillSyncs("after-reset"));
@@ -1088,7 +1528,13 @@ try {
     await sec.getByLabel("Current password").fill(CURRENT_PASSWORD);
     await sec.getByLabel("New password", { exact: true }).fill(CHANGED);
     await sec.getByRole("button", { name: "Update password" }).click();
-    const updated = await sec.getByText("Password updated.").waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    const updated = await sec
+      .getByText("Password updated.")
+      .waitFor({ timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("dashboard: password change", updated);
     if (updated) CURRENT_PASSWORD = CHANGED;
     await sec.close();
@@ -1105,9 +1551,15 @@ try {
     await rec.getByLabel("Confirm new password").fill(RECOVERED);
     await rec.getByRole("button", { name: "Reset password" }).click();
     const typeBack = rec.locator('input[placeholder^="XXXX-"]');
-    const gotCode = await typeBack.waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    const gotCode = await typeBack.waitFor({ timeout: 60_000 }).then(
+      () => true,
+      () => false,
+    );
     const code = gotCode ? (await rec.locator("code").first().innerText()).trim() : "";
-    check("recover: the recovery code resets the password and shows a new code", /^[0-9A-Z]{4}(-[0-9A-Z]{4}){7}$/.test(code));
+    check(
+      "recover: the recovery code resets the password and shows a new code",
+      /^[0-9A-Z]{4}(-[0-9A-Z]{4}){7}$/.test(code),
+    );
     if (gotCode) {
       await typeBack.fill(code);
       await rec.getByRole("button", { name: "Sign in" }).click();
@@ -1128,7 +1580,13 @@ try {
     const input = devPage.locator("td input");
     await input.fill("E2E device A renamed");
     await input.press("Enter");
-    const renamed = await devPage.getByRole("button", { name: "E2E device A renamed", exact: true }).waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    const renamed = await devPage
+      .getByRole("button", { name: "E2E device A renamed", exact: true })
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     const names = (await listDevices(devPage)).map((d) => d.name);
     check("dashboard: rename a device", renamed && names.includes("E2E device A renamed"), names.join(", "));
     await devPage.close();
@@ -1142,16 +1600,28 @@ try {
     await syncPage.waitForTimeout(1_000);
     await syncPage.close();
     const form = await saveSettings(ca.popup, {});
-    check("dashboard: a sync setting changed there shows in the extension", form.formBefore.historyRetention === "90d", JSON.stringify(form.formBefore));
+    check(
+      "dashboard: a sync setting changed there shows in the extension",
+      form.formBefore.historyRetention === "90d",
+      JSON.stringify(form.formBefore),
+    );
   }
 
   // Dashboard: restore points page lists the pinned point; deleting one there
   // removes it for the extension too.
   {
     const rp = await dashboardPage("/restore-points");
-    const pinnedShown = await rp.getByText("Pinned").first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    const pinnedShown = await rp
+      .getByText("Pinned")
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     check("dashboard: restore points page lists the points, pinned one marked", pinnedShown);
-    const before = (await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" })))?.points ?? [];
+    const before =
+      (await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" })))?.points ?? [];
     const target = before.find((p) => !p.pinned);
     const rows = rp.locator("tbody tr");
     const rowCount = await rows.count();
@@ -1164,10 +1634,15 @@ try {
       break;
     }
     const after = deleted
-      ? await waitFor(async () => {
-          const list = (await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" })))?.points ?? [];
-          return list.length === before.length - 1 ? list : null;
-        }, { timeout: 30_000 })
+      ? await waitFor(
+          async () => {
+            const list =
+              (await ca.popup.evaluate(() => chrome.runtime.sendMessage({ type: "LIST_RESTORE_POINTS" })))?.points ??
+              [];
+            return list.length === before.length - 1 ? list : null;
+          },
+          { timeout: 30_000 },
+        )
       : null;
     check("dashboard: deleting a restore point there removes it", !!after, `${before.length} -> ${after?.length}`);
     await rp.close();
@@ -1178,7 +1653,10 @@ try {
   await cb.popup.click("#open-settings");
   await cb.popup.click("#disconnect");
   await cb.popup.click("#modal-confirm");
-  const backToSetup = await cb.popup.waitForSelector("#setup-form", { timeout: 30_000 }).then(() => true, () => false);
+  const backToSetup = await cb.popup.waitForSelector("#setup-form", { timeout: 30_000 }).then(
+    () => true,
+    () => false,
+  );
   const bRow = (await listDevices(dash)).find((d) => d.name === "E2E device B");
   check("extension B: Disconnect revokes the device", backToSetup && !!bRow?.revokedAt);
 
@@ -1190,34 +1668,70 @@ try {
     await cb.popup.fill("#deviceName", "E2E device B again");
     await cb.popup.click("#device-login");
     await cb.popup.waitForSelector("#fingerprint", { timeout: 30_000 });
-    const phraseB = await waitFor(async () => (await cb.popup.textContent("#fingerprint"))?.trim() || null, { timeout: 15_000, interval: 250 });
-    const card = await waitFor(async () => {
-      await ca.popup.reload();
-      const c = ca.popup.locator(".auth-request");
-      return (await c.first().waitFor({ timeout: 15_000 }).then(() => true, () => false)) ? c.first() : null;
-    }, { timeout: 60_000, interval: 500 });
+    const phraseB = await waitFor(async () => (await cb.popup.textContent("#fingerprint"))?.trim() || null, {
+      timeout: 15_000,
+      interval: 250,
+    });
+    const card = await waitFor(
+      async () => {
+        await ca.popup.reload();
+        const c = ca.popup.locator(".auth-request");
+        return (await c
+          .first()
+          .waitFor({ timeout: 15_000 })
+          .then(
+            () => true,
+            () => false,
+          ))
+          ? c.first()
+          : null;
+      },
+      { timeout: 60_000, interval: 500 },
+    );
     const shownA = card ? (await card.locator(".fingerprint").first().textContent())?.trim() : undefined;
-    check("connect by approval: A shows B's request with the same phrase", !!phraseB && phraseB === shownA, `${phraseB} / ${shownA}`);
+    check(
+      "connect by approval: A shows B's request with the same phrase",
+      !!phraseB && phraseB === shownA,
+      `${phraseB} / ${shownA}`,
+    );
     // A shows the account key's check phrase; B shows it after the approval
     // and the user continues only if the two match.
-    const keyPhraseA = card && (await card.locator(".fingerprint").count()) === 2 ? (await card.locator(".fingerprint").nth(1).textContent())?.trim() : undefined;
+    const keyPhraseA =
+      card && (await card.locator(".fingerprint").count()) === 2
+        ? (await card.locator(".fingerprint").nth(1).textContent())?.trim()
+        : undefined;
     if (card) await card.getByRole("button", { name: "Approve" }).click();
     await cb.popup.waitForSelector("#key-check", { timeout: 60_000 }).catch(() => {});
     const keyPhraseB = (await cb.popup.textContent("#key-check").catch(() => ""))?.trim();
-    check("connect by approval: B's key check phrase equals the one A shows", !!keyPhraseA && keyPhraseA === keyPhraseB, `${keyPhraseA} / ${keyPhraseB}`);
+    check(
+      "connect by approval: B's key check phrase equals the one A shows",
+      !!keyPhraseA && keyPhraseA === keyPhraseB,
+      `${keyPhraseA} / ${keyPhraseB}`,
+    );
     await cb.popup.click("#key-check-match");
-    const reconnected = await cb.popup.waitForSelector(".status-card", { timeout: 90_000 }).then(() => true, () => false);
+    const reconnected = await cb.popup.waitForSelector(".status-card", { timeout: 90_000 }).then(
+      () => true,
+      () => false,
+    );
     check("connect by approval: B connects without its password", reconnected);
     const urls = [ASLEEP_BOOKMARK_URL, ...restoreKids];
-    const noDupes = await syncUntil([ca.popup, cb.popup], async () => {
-      for (const url of urls) {
-        if ((await countByUrl(a, url)) !== 1 || (await countByUrl(b, url)) !== 1) return false;
-      }
-      return true;
-    }, 60_000);
+    const noDupes = await syncUntil(
+      [ca.popup, cb.popup],
+      async () => {
+        for (const url of urls) {
+          if ((await countByUrl(a, url)) !== 1 || (await countByUrl(b, url)) !== 1) return false;
+        }
+        return true;
+      },
+      60_000,
+    );
     const counts = [];
     for (const url of urls) counts.push(`${await countByUrl(a, url)}/${await countByUrl(b, url)}`);
-    check("connect by approval: reconnecting B duplicates nothing on either device", noDupes === true, counts.join(" "));
+    check(
+      "connect by approval: reconnecting B duplicates nothing on either device",
+      noDupes === true,
+      counts.join(" "),
+    );
     check("connect by approval: B syncs again", await stillSyncs("after-reconnect"));
   }
 
@@ -1230,13 +1744,28 @@ try {
   // The popup renders only after the service worker answers its status
   // request, which can take seconds while the worker is busy syncing. Reload,
   // then give that render time to finish instead of reloading it away.
-  const request = await waitFor(async () => {
-    await ca.popup.reload();
-    const card = ca.popup.locator(".auth-request");
-    return (await card.first().waitFor({ timeout: 15_000 }).then(() => true, () => false)) ? card.first() : null;
-  }, { timeout: 60_000, interval: 500 });
+  const request = await waitFor(
+    async () => {
+      await ca.popup.reload();
+      const card = ca.popup.locator(".auth-request");
+      return (await card
+        .first()
+        .waitFor({ timeout: 15_000 })
+        .then(
+          () => true,
+          () => false,
+        ))
+        ? card.first()
+        : null;
+    },
+    { timeout: 60_000, interval: 500 },
+  );
   const shown = request ? (await request.locator(".fingerprint").first().textContent())?.trim() : undefined;
-  check("login with device: A shows the request with the same phrase", !!phrase && phrase === shown, `${phrase} / ${shown}`);
+  check(
+    "login with device: A shows the request with the same phrase",
+    !!phrase && phrase === shown,
+    `${phrase} / ${shown}`,
+  );
   if (request) await request.getByRole("button", { name: "Approve" }).click();
   await login.waitForURL(`${BASE}/`, { timeout: 30_000 }).catch(() => {});
   const me = await login.evaluate(() => fetch("/api/xenon/v1/auth/me").then((r) => r.status));
@@ -1254,10 +1783,13 @@ try {
       revoked = true;
       await sec.waitForTimeout(500);
     }
-    const meAfter = await waitFor(async () => {
-      const status = await login.evaluate(() => fetch("/api/xenon/v1/auth/me").then((r) => r.status));
-      return status === 401 ? status : null;
-    }, { timeout: 30_000 });
+    const meAfter = await waitFor(
+      async () => {
+        const status = await login.evaluate(() => fetch("/api/xenon/v1/auth/me").then((r) => r.status));
+        return status === 401 ? status : null;
+      },
+      { timeout: 30_000 },
+    );
     check("dashboard: revoking another web session signs it out", revoked && meAfter === 401, `/me ${meAfter}`);
     await sec.close();
   }
@@ -1265,20 +1797,39 @@ try {
   // Dashboard: revoke device B; B's extension stops syncing and says so.
   {
     const devPage = await dashboardPage("/devices");
-    const row = devPage.locator("tr", { has: devPage.getByRole("button", { name: "E2E device B again", exact: true }) });
+    const row = devPage.locator("tr", {
+      has: devPage.getByRole("button", { name: "E2E device B again", exact: true }),
+    });
     await row.getByRole("button", { name: "Revoke" }).click();
-    const gone = await waitFor(async () => (await listDevices(devPage)).find((d) => d.name === "E2E device B again")?.revokedAt ?? null, { timeout: 30_000 });
+    const gone = await waitFor(
+      async () => (await listDevices(devPage)).find((d) => d.name === "E2E device B again")?.revokedAt ?? null,
+      { timeout: 30_000 },
+    );
     await devPage.close();
-    const shown = await waitFor(async () => {
-      await syncNow(cb.popup).catch(() => {});
-      await cb.popup.reload();
-      return cb.popup.locator("#setup-form, .status-card").first().waitFor({ timeout: 10_000 }).then(async () => {
-        if ((await cb.popup.locator("#setup-form").count()) > 0) return "setup";
-        const text = (await cb.popup.textContent(".status-card"))?.replace(/\s+/g, " ").trim() ?? "";
-        return /^Synced|^Syncing/.test(text) ? null : text;
-      }, () => null);
-    }, { timeout: 60_000, interval: 1_000 });
-    check("dashboard: revoking a device stops it, and its popup says so", !!gone && !!shown, `${gone ? "revoked" : "not revoked"}, popup: ${shown}`);
+    const shown = await waitFor(
+      async () => {
+        await syncNow(cb.popup).catch(() => {});
+        await cb.popup.reload();
+        return cb.popup
+          .locator("#setup-form, .status-card")
+          .first()
+          .waitFor({ timeout: 10_000 })
+          .then(
+            async () => {
+              if ((await cb.popup.locator("#setup-form").count()) > 0) return "setup";
+              const text = (await cb.popup.textContent(".status-card"))?.replace(/\s+/g, " ").trim() ?? "";
+              return /^Synced|^Syncing/.test(text) ? null : text;
+            },
+            () => null,
+          );
+      },
+      { timeout: 60_000, interval: 1_000 },
+    );
+    check(
+      "dashboard: revoking a device stops it, and its popup says so",
+      !!gone && !!shown,
+      `${gone ? "revoked" : "not revoked"}, popup: ${shown}`,
+    );
   }
 
   // Dashboard: delete the account. A's extension stops and says so.
@@ -1291,21 +1842,40 @@ try {
     await sec.waitForURL(`${BASE}/login`, { timeout: 30_000 }).catch(() => {});
     check("dashboard: delete the account", new URL(sec.url()).pathname === "/login", sec.url());
     const signIn = await sec.evaluate(
-      (args) => fetch("/api/xenon/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }).then((r) => r.status),
+      (args) =>
+        fetch("/api/xenon/v1/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(args),
+        }).then((r) => r.status),
       { email: EMAIL, password: CURRENT_PASSWORD },
     );
     check("dashboard: the deleted account can't sign in", signIn >= 400, `login ${signIn}`);
     await sec.close();
-    const shownA = await waitFor(async () => {
-      await syncNow(ca.popup).catch(() => {});
-      await ca.popup.reload();
-      return ca.popup.locator("#setup-form, .status-card").first().waitFor({ timeout: 10_000 }).then(async () => {
-        if ((await ca.popup.locator("#setup-form").count()) > 0) return "setup";
-        const text = (await ca.popup.textContent(".status-card"))?.replace(/\s+/g, " ").trim() ?? "";
-        return /^Synced|^Syncing/.test(text) ? null : text;
-      }, () => null);
-    }, { timeout: 60_000, interval: 1_000 });
-    check("dashboard: after the account is deleted, A's popup says it is no longer connected", !!shownA, String(shownA));
+    const shownA = await waitFor(
+      async () => {
+        await syncNow(ca.popup).catch(() => {});
+        await ca.popup.reload();
+        return ca.popup
+          .locator("#setup-form, .status-card")
+          .first()
+          .waitFor({ timeout: 10_000 })
+          .then(
+            async () => {
+              if ((await ca.popup.locator("#setup-form").count()) > 0) return "setup";
+              const text = (await ca.popup.textContent(".status-card"))?.replace(/\s+/g, " ").trim() ?? "";
+              return /^Synced|^Syncing/.test(text) ? null : text;
+            },
+            () => null,
+          );
+      },
+      { timeout: 60_000, interval: 1_000 },
+    );
+    check(
+      "dashboard: after the account is deleted, A's popup says it is no longer connected",
+      !!shownA,
+      String(shownA),
+    );
   }
 } catch (e) {
   check("test ran to completion", false, e.message.split("\n")[0]);
@@ -1319,14 +1889,18 @@ try {
 // Website pages (the dashboard, test pages) aren't the extension's.
 const extensionProblems = readFileSync(LOG, "utf8")
   .split("\n")
-  .filter((line) => /^\[[AB] (worker|background|popup|api) (error|warn|warning|pageerror|unhandledrejection)\]/.test(line))
+  .filter((line) =>
+    /^\[[AB] (worker|background|popup|api) (error|warn|warning|pageerror|unhandledrejection)\]/.test(line),
+  )
   // Chromium's own line for any HTTP error response (a 401 before a token
   // refresh, or once the account is gone), not something the extension logs.
   .filter((line) => !/\] Failed to load resource: the server responded with a status of 401 /.test(line));
 check(
   "extension: no errors or warnings in its console",
   extensionProblems.length === 0,
-  extensionProblems.length ? `${extensionProblems.length}:\n    ${[...new Set(extensionProblems)].slice(0, 40).join("\n    ")}` : "",
+  extensionProblems.length
+    ? `${extensionProblems.length}:\n    ${[...new Set(extensionProblems)].slice(0, 40).join("\n    ")}`
+    : "",
 );
 
 const failed = results.filter((r) => !r.ok).length;

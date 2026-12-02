@@ -14,7 +14,10 @@ const moveMock = vi.fn(async () => ({}));
 (globalThis as unknown as { chrome: unknown }).chrome = {
   bookmarks: {
     getChildren: async (parentId: string) => tree[parentId] ?? [],
-    get: async (id: string) => Object.values(tree).flat().filter((n) => n.id === id),
+    get: async (id: string) =>
+      Object.values(tree)
+        .flat()
+        .filter((n) => n.id === id),
     create: createMock,
     move: moveMock,
     onCreated: { addListener: vi.fn() },
@@ -65,8 +68,8 @@ vi.mock("../sync/mapping", () => ({
     mappings.set(chromiumId, objectId);
   }),
   forgetMapping: vi.fn(),
-  lookupChromiumLocalId: vi.fn(async (objectId: string) =>
-    [...mappings].find(([, mapped]) => mapped === objectId)?.[0],
+  lookupChromiumLocalId: vi.fn(
+    async (objectId: string) => [...mappings].find(([, mapped]) => mapped === objectId)?.[0],
   ),
   lookupObjectId: vi.fn(async (_type: string, chromiumId: string) => mappings.get(chromiumId)),
 }));

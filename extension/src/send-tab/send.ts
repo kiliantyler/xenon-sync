@@ -25,11 +25,7 @@ export interface TabSendPayload {
 
 /** Encrypts `url` for `targetDeviceId` and asks the server to push it.
  * Nothing is retried or queued: an offline target is reported, not held. */
-export async function sendTabToDevice(
-  targetDeviceId: string,
-  url: string,
-  title?: string,
-): Promise<SendTabResult> {
+export async function sendTabToDevice(targetDeviceId: string, url: string, title?: string): Promise<SendTabResult> {
   const device = await getDevice();
   if (!device) return { ok: false, reason: "not_connected" };
   if (!isSyncableUrl(url)) return { ok: false, reason: "bad_url" };

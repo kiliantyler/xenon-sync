@@ -17,7 +17,9 @@ let respond: (ops: LocalOperation[]) => UploadResponse;
 async function load() {
   vi.resetModules();
   vi.stubGlobal("indexedDB", new IDBFactory());
-  vi.stubGlobal("chrome", { storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } } });
+  vi.stubGlobal("chrome", {
+    storage: { session: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+  });
   uploads.length = 0;
   vi.doMock("../storage/db", async (importActual) => ({
     ...(await importActual<typeof import("../storage/db")>()),
@@ -38,7 +40,12 @@ async function load() {
   return { engine, db };
 }
 
-const payload = { title: "Docs", url: "https://example.com/docs", parent: "00000000-0000-7000-8000-000000000001", position: "a0" };
+const payload = {
+  title: "Docs",
+  url: "https://example.com/docs",
+  parent: "00000000-0000-7000-8000-000000000001",
+  position: "a0",
+};
 
 beforeEach(() => {
   respond = (ops) => ({ accepted: ops.map((o) => o.operationId), duplicate: [], rejected: [], serverCursor: 1 });
@@ -52,7 +59,12 @@ describe("restore of an unknown object", () => {
     ]);
     respond = (ops) =>
       ops[0].operationType === "restore"
-        ? { accepted: [], duplicate: [], rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }], serverCursor: 0 }
+        ? {
+            accepted: [],
+            duplicate: [],
+            rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }],
+            serverCursor: 0,
+          }
         : { accepted: ops.map((o) => o.operationId), duplicate: [], rejected: [], serverCursor: 1 };
 
     await engine.uploadPending();
@@ -71,8 +83,12 @@ describe("restore of an unknown object", () => {
 
     // It decrypts with the create AAD only, to the original payload.
     const sdek = await getSdek(AK, 1);
-    expect(decryptWithSdek(create.payload as never, sdek, buildOperationAad("bookmark", "obj-1", "create"))).toEqual(payload);
-    expect(() => decryptWithSdek(create.payload as never, sdek, buildOperationAad("bookmark", "obj-1", "restore"))).toThrow();
+    expect(decryptWithSdek(create.payload as never, sdek, buildOperationAad("bookmark", "obj-1", "create"))).toEqual(
+      payload,
+    );
+    expect(() =>
+      decryptWithSdek(create.payload as never, sdek, buildOperationAad("bookmark", "obj-1", "restore")),
+    ).toThrow();
 
     // Nothing of the original is left queued.
     expect(await db.countPendingOperations()).toBe(0);
@@ -80,10 +96,17 @@ describe("restore of an unknown object", () => {
 
   it("records field state under the new operation's key", async () => {
     const { engine, db } = await load();
-    await engine.createLocalOperationsBatch([{ objectType: "bookmarkFolder", objectId: "obj-2", operationType: "restore", payload: { ...payload, url: null } }]);
+    await engine.createLocalOperationsBatch([
+      { objectType: "bookmarkFolder", objectId: "obj-2", operationType: "restore", payload: { ...payload, url: null } },
+    ]);
     respond = (ops) =>
       ops[0].operationType === "restore"
-        ? { accepted: [], duplicate: [], rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }], serverCursor: 0 }
+        ? {
+            accepted: [],
+            duplicate: [],
+            rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }],
+            serverCursor: 0,
+          }
         : { accepted: ops.map((o) => o.operationId), duplicate: [], rejected: [], serverCursor: 1 };
     await engine.uploadPending();
 
@@ -94,7 +117,10 @@ describe("restore of an unknown object", () => {
       expect(state?.lamportTimestamp).toBe(create.lamportTimestamp);
       expect(state?.operationType).toBe("create");
     }
-    expect((await db.getFieldState("obj-2", "move"))?.value).toEqual({ parent: payload.parent, position: payload.position });
+    expect((await db.getFieldState("obj-2", "move"))?.value).toEqual({
+      parent: payload.parent,
+      position: payload.position,
+    });
   });
 
   it("still requeues other operations rejected object_not_found", async () => {
@@ -102,7 +128,12 @@ describe("restore of an unknown object", () => {
     const [update] = await engine.createLocalOperationsBatch([
       { objectType: "bookmark", objectId: "obj-3", operationType: "update", payload: { title: "x" } },
     ]);
-    respond = (ops) => ({ accepted: [], duplicate: [], rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }], serverCursor: 0 });
+    respond = (ops) => ({
+      accepted: [],
+      duplicate: [],
+      rejected: [{ operationId: ops[0].operationId, reason: "object_not_found" }],
+      serverCursor: 0,
+    });
     await engine.uploadPending();
     const [record] = await db.getPendingOperations(10);
     expect(record.operation.operationId).toBe(update.operation.operationId);
@@ -112,7 +143,9 @@ describe("restore of an unknown object", () => {
 
   it("does not re-issue a restore the server accepts", async () => {
     const { engine } = await load();
-    await engine.createLocalOperationsBatch([{ objectType: "bookmark", objectId: "obj-4", operationType: "restore", payload }]);
+    await engine.createLocalOperationsBatch([
+      { objectType: "bookmark", objectId: "obj-4", operationType: "restore", payload },
+    ]);
     await engine.uploadPending();
     expect(uploads.flat().map((o) => o.operationType)).toEqual(["restore"]);
   });

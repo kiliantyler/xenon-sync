@@ -233,7 +233,7 @@ describe("refreshAccessToken (EXT-01)", () => {
           "Content-Type": "application/json",
           "Retry-After": "45",
         },
-      })
+      }),
     );
 
     let error: unknown;
@@ -258,7 +258,7 @@ describe("refreshAccessToken (EXT-01)", () => {
       new Response(JSON.stringify({}), {
         status: 429,
         headers: { "Content-Type": "application/json" },
-      })
+      }),
     );
 
     let error: unknown;
@@ -284,7 +284,7 @@ describe("refreshAccessToken (EXT-01)", () => {
         new Response(JSON.stringify({ message: `server down with ${status}` }), {
           status,
           headers: { "Content-Type": "application/json" },
-        })
+        }),
       );
 
       let error: unknown;
@@ -299,33 +299,30 @@ describe("refreshAccessToken (EXT-01)", () => {
       const apiErr = error as InstanceType<typeof ApiError>;
       expect(apiErr.status).toBe(status);
       expect(apiErr.message).toBe(`server down with ${status}`);
-    }
+    },
   );
 
-  it.each([401, 403])(
-    "throws ReauthRequiredError on HTTP %i authentication failure",
-    async (status) => {
-      const { refreshAccessToken, ApiError, ReauthRequiredError } = await import("./client");
-      fetchMock.mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "UNAUTHORIZED", message: "Token revoked" }), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        })
-      );
+  it.each([401, 403])("throws ReauthRequiredError on HTTP %i authentication failure", async (status) => {
+    const { refreshAccessToken, ApiError, ReauthRequiredError } = await import("./client");
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "UNAUTHORIZED", message: "Token revoked" }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
 
-      let error: unknown;
-      try {
-        await refreshAccessToken("https://example.test");
-      } catch (err) {
-        error = err;
-      }
-
-      expect(error).toBeInstanceOf(ReauthRequiredError);
-      expect(error).not.toBeInstanceOf(ApiError);
-      const reauthErr = error as InstanceType<typeof ReauthRequiredError>;
-      expect(reauthErr.message).toBe(`refresh failed with status ${status}`);
+    let error: unknown;
+    try {
+      await refreshAccessToken("https://example.test");
+    } catch (err) {
+      error = err;
     }
-  );
+
+    expect(error).toBeInstanceOf(ReauthRequiredError);
+    expect(error).not.toBeInstanceOf(ApiError);
+    const reauthErr = error as InstanceType<typeof ReauthRequiredError>;
+    expect(reauthErr.message).toBe(`refresh failed with status ${status}`);
+  });
 
   it("[SEC-15] does not resurrect the device record if disconnect clears it mid-refresh", async () => {
     const { refreshAccessToken, ReauthRequiredError } = await import("./client");
@@ -376,7 +373,6 @@ describe("refreshAccessToken (EXT-01)", () => {
     expect(device.accountKey).toBe("different-rek");
   });
 });
-
 
 describe("revokeThisDevice (Disconnect revokes server-side)", () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;

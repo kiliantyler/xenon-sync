@@ -57,7 +57,8 @@ vi.mock("../storage/db", () => ({
   }),
   getMappingsByObjectIds: vi.fn(async (objectIds: string[]) => {
     const found = new Map<string, ReturnType<typeof rec>>();
-    for (const [chromiumId, objectId] of mappings) if (objectIds.includes(objectId)) found.set(objectId, rec(chromiumId, objectId));
+    for (const [chromiumId, objectId] of mappings)
+      if (objectIds.includes(objectId)) found.set(objectId, rec(chromiumId, objectId));
     return found;
   }),
   mappingKey: (type: string, id: string) => `${type}:${id}`,
@@ -101,12 +102,11 @@ vi.mock("../sync/conflict", () => ({
     for (const e of entries) fieldStates.set(stateKey(e.objectId, e.field), e.value);
   }),
   resolveFields: vi.fn(),
-  resolveFieldsBatch: vi.fn(
-    async (entries: Array<{ objectId: string; field: string; incoming: { value: unknown } }>) =>
-      entries.map((e) => {
-        fieldStates.set(stateKey(e.objectId, e.field), e.incoming.value);
-        return { applied: true, value: e.incoming.value };
-      }),
+  resolveFieldsBatch: vi.fn(async (entries: Array<{ objectId: string; field: string; incoming: { value: unknown } }>) =>
+    entries.map((e) => {
+      fieldStates.set(stateKey(e.objectId, e.field), e.incoming.value);
+      return { applied: true, value: e.incoming.value };
+    }),
   ),
 }));
 
@@ -115,7 +115,9 @@ vi.mock("../api/client", () => ({ fetchSettings: vi.fn(async () => ({ syncBookma
 const registerBatchApplierMock = vi.fn();
 vi.mock("../sync/engine", () => ({
   createLocalOperationsBatch: vi.fn(
-    async (pending: Array<{ objectType: string; objectId: string; operationType: string; payload: Record<string, unknown> }>) =>
+    async (
+      pending: Array<{ objectType: string; objectId: string; operationType: string; payload: Record<string, unknown> }>,
+    ) =>
       pending.map((p) => {
         ops.push(p);
         lamport++;
@@ -134,13 +136,20 @@ vi.mock("../sync/micro-batch", () => ({
 
 vi.mock("./roots", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./roots")>();
-  const objectIdByChromiumId = new Map(Object.entries(actual.ROOT_OBJECT_IDS).filter(([k]) => ["0", "1", "2", "3"].includes(k)));
+  const objectIdByChromiumId = new Map(
+    Object.entries(actual.ROOT_OBJECT_IDS).filter(([k]) => ["0", "1", "2", "3"].includes(k)),
+  );
   const roots = {
     objectIdByChromiumId,
     chromiumIdByObjectId: new Map([...objectIdByChromiumId].map(([c, o]) => [o, c])),
     standInIds: new Set<string>(),
   };
-  return { ...actual, bookmarkRoots: async () => roots, standInRootObjectId: async () => undefined, invalidateBookmarkRoots: () => {} };
+  return {
+    ...actual,
+    bookmarkRoots: async () => roots,
+    standInRootObjectId: async () => undefined,
+    invalidateBookmarkRoots: () => {},
+  };
 });
 
 vi.mock("../rulesets", async (importOriginal) => ({
@@ -204,7 +213,10 @@ function remoteDelete(objectId: string, objectType = "bookmarkFolder") {
 
 beforeEach(() => {
   fake = createFakeBookmarks();
-  (globalThis as unknown as { chrome: unknown }).chrome = { bookmarks: fake.api, storage: { local: { get: async () => ({}), set: async () => {} } } };
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    bookmarks: fake.api,
+    storage: { local: { get: async () => ({}), set: async () => {} } },
+  };
   rules = combineRulesets([]);
   mappings = new Map();
   fieldStates = new Map();
@@ -344,7 +356,13 @@ describe("capture: include", () => {
     const elsewhere = fake.add(other, "c", "https://c.test/");
     const atRoot = fake.add("1", "d", "https://d.test/");
     await bookmarks.flushBookmarkEvents(
-      await Promise.all([inWork, inDeep, elsewhere, atRoot].map(async (id) => ({ kind: "created" as const, id, node: await nodeOf(id) }))),
+      await Promise.all(
+        [inWork, inDeep, elsewhere, atRoot].map(async (id) => ({
+          kind: "created" as const,
+          id,
+          node: await nodeOf(id),
+        })),
+      ),
     );
     expect(ops.map((o) => o.payload.title).sort()).toEqual(["a", "b"]);
   });
@@ -368,7 +386,9 @@ describe("capture: include", () => {
     const inSecret = fake.add(secretFolder, "s", "https://s.test/");
     const inWork = fake.add(work, "w", "https://w.test/");
     await bookmarks.flushBookmarkEvents(
-      await Promise.all([inSecret, inWork].map(async (id) => ({ kind: "created" as const, id, node: await nodeOf(id) }))),
+      await Promise.all(
+        [inSecret, inWork].map(async (id) => ({ kind: "created" as const, id, node: await nodeOf(id) })),
+      ),
     );
     expect(ops.map((o) => o.payload.title)).toEqual(["w"]);
   });
@@ -523,7 +543,10 @@ describe("first connect: a local folder like an excluded one", () => {
 
   it("links the account's excluded folder to the local one, touching nothing", async () => {
     const before = fake.count();
-    await download([remoteCreate("O-personal", "Personal", null, BAR_OBJ), remoteCreate("R-theirs", "theirs", "https://theirs.test/", "O-personal")]);
+    await download([
+      remoteCreate("O-personal", "Personal", null, BAR_OBJ),
+      remoteCreate("R-theirs", "theirs", "https://theirs.test/", "O-personal"),
+    ]);
     expect(mappings.get(personal)).toBe("O-personal");
     expect(fake.count()).toBe(before);
     expect(fake.titles(personal)).toEqual(["mine"]);
@@ -537,7 +560,10 @@ describe("first connect: a local folder like an excluded one", () => {
   });
 
   it("lifting the rule merges into the one folder", async () => {
-    await download([remoteCreate("O-personal", "Personal", null, BAR_OBJ), remoteCreate("R-theirs", "theirs", "https://theirs.test/", "O-personal")]);
+    await download([
+      remoteCreate("O-personal", "Personal", null, BAR_OBJ),
+      remoteCreate("R-theirs", "theirs", "https://theirs.test/", "O-personal"),
+    ]);
     await bookmarks.backfillExisting();
     initialImportCompletedAt = "2026-01-01T00:00:00Z";
     appliedFolderRules = { excluded: ["O-personal"], included: [] };

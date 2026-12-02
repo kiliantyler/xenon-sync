@@ -19,7 +19,11 @@ export interface Platform {
   /** The title a native node syncs with. */
   syncedTitle(node: BookmarkNodeLike): string;
   /** Creates the native node for a synced bookmark or folder. */
-  createBookmark(details: { parentId: string; title: string; url?: string }): Promise<chrome.bookmarks.BookmarkTreeNode>;
+  createBookmark(details: {
+    parentId: string;
+    title: string;
+    url?: string;
+  }): Promise<chrome.bookmarks.BookmarkTreeNode>;
   /** True when the native node `id` is a separator. */
   isLocalSeparator(id: string): Promise<boolean>;
   /** The toolbar button's API. */

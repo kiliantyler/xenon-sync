@@ -75,7 +75,10 @@ export async function prepareFirefoxExtension(distFirefox, dir, log, label) {
   manifest.background.scripts = ["e2e-console.js", ...manifest.background.scripts];
   writeFileSync(path, JSON.stringify(manifest, null, 2));
   const popupPath = join(dir, "popup.html");
-  writeFileSync(popupPath, readFileSync(popupPath, "utf8").replace("<head>", '<head><script src="/e2e-console.js"></script>'));
+  writeFileSync(
+    popupPath,
+    readFileSync(popupPath, "utf8").replace("<head>", '<head><script src="/e2e-console.js"></script>'),
+  );
   writeFileSync(join(dir, "e2e-api.html"), "<!doctype html><meta charset=utf-8><title>e2e</title>");
   return () => server.close();
 }
@@ -146,14 +149,15 @@ class Locator {
     return new Locator(this.page, [...this.steps, { nth: n }]);
   }
   cssOnly() {
-    if (this.steps.length !== 1 || !this.steps[0].css || this.steps[0].has) throw new Error("has: takes a plain CSS locator");
+    if (this.steps.length !== 1 || !this.steps[0].css || this.steps[0].has)
+      throw new Error("has: takes a plain CSS locator");
     return this.steps[0].css;
   }
   #run(body, arg) {
-    return this.page.evaluate(
-      new Function("a", `const els = (${RESOLVE})(a.steps); return (${body})(els, a.arg);`),
-      { steps: this.steps, arg },
-    );
+    return this.page.evaluate(new Function("a", `const els = (${RESOLVE})(a.steps); return (${body})(els, a.arg);`), {
+      steps: this.steps,
+      arg,
+    });
   }
   count() {
     return this.#run("(els) => els.length");

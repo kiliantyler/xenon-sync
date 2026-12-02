@@ -4,13 +4,14 @@ import { useTranslation } from "react-i18next";
 import * as api from "../../api/client";
 import { errorText } from "../../i18n/errors";
 import { RulesetTooLargeError } from "../../rulesets/codec";
+import { DEFAULT_RULESET_NAME, createRuleset, saveRuleset, type DecryptedRuleset } from "../../rulesets/service";
 import {
-  DEFAULT_RULESET_NAME,
-  createRuleset,
-  saveRuleset,
-  type DecryptedRuleset,
-} from "../../rulesets/service";
-import { MAX_NAME_LENGTH, MAX_PATTERN_LENGTH, type Rule, type RuleKind, type RulesetPlaintext } from "../../rulesets/types";
+  MAX_NAME_LENGTH,
+  MAX_PATTERN_LENGTH,
+  type Rule,
+  type RuleKind,
+  type RulesetPlaintext,
+} from "../../rulesets/types";
 import { checkNewRule, checkRuleset, newRuleId, normalizeRule } from "../../rulesets/validate";
 import type { VaultFolder } from "../../vault/types";
 import DeviceAssignment from "./DeviceAssignment";
@@ -89,7 +90,9 @@ export default function RulesetEditor({
 
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
   const savedRules = ruleset?.plaintext?.rules;
-  const rulesDirty = isNew ? rules.length > 0 || name !== "" : JSON.stringify(rules) !== JSON.stringify(savedRules) || (!isDefault && name !== ruleset?.plaintext?.name);
+  const rulesDirty = isNew
+    ? rules.length > 0 || name !== ""
+    : JSON.stringify(rules) !== JSON.stringify(savedRules) || (!isDefault && name !== ruleset?.plaintext?.name);
   const devicesDirty = useMemo(() => {
     const saved = new Set(ruleset?.deviceIds ?? []);
     return saved.size !== selected.size || [...selected].some((id) => !saved.has(id));
@@ -178,7 +181,8 @@ export default function RulesetEditor({
 
   const field = "rounded border border-slate-300 bg-white px-3 py-2 text-sm";
   const button = "rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-60";
-  const primary = "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60";
+  const primary =
+    "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60";
 
   return (
     <div className="flex flex-col gap-6">
@@ -220,7 +224,11 @@ export default function RulesetEditor({
                 <span className="min-w-0 flex-1 break-words text-sm" dir="auto">
                   {describeRule(r, folderMap, t)}
                 </span>
-                <button type="button" className="text-sm text-red-600 hover:underline" onClick={() => setRules(rules.filter((x) => x.id !== r.id))}>
+                <button
+                  type="button"
+                  className="text-sm text-red-600 hover:underline"
+                  onClick={() => setRules(rules.filter((x) => x.id !== r.id))}
+                >
                   {t("rulesets.remove")}
                 </button>
               </li>
@@ -289,7 +297,12 @@ export default function RulesetEditor({
             {busy ? t("rulesets.saving") : isNew ? t("rulesets.create") : t("rulesets.save")}
           </button>
           {ruleset && !isDefault && (
-            <button type="button" onClick={onDelete} disabled={busy} className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60">
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={busy}
+              className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
+            >
               {t("rulesets.deleteRuleset")}
             </button>
           )}

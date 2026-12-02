@@ -622,7 +622,6 @@ export async function deleteRestorePoint(id: string): Promise<void> {
 
 // --- Rulesets (docs/protocol.md §17) ---
 
-
 export interface RulesetEntry {
   id: string;
   revision: number;

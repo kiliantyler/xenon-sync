@@ -438,7 +438,11 @@ async function getDeviceSecretKey(): Promise<CryptoKey> {
 async function encryptDeviceSecret(plaintext: string): Promise<string> {
   const key = await getDeviceSecretKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, deviceSecretTextEncoder.encode(plaintext));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    deviceSecretTextEncoder.encode(plaintext),
+  );
   const envelope: EncryptedDeviceSecret = { iv: toB64(iv), ciphertext: toB64(new Uint8Array(ciphertext)) };
   return JSON.stringify(envelope);
 }
@@ -621,10 +625,7 @@ export async function getPendingOperations(
       ["LOCAL_QUEUED" as PendingState, 0],
       ["LOCAL_QUEUED" as PendingState, Number.MAX_SAFE_INTEGER],
     );
-    let cursor = await db
-      .transaction("pending_operations")
-      .store.index("by-state-sequence")
-      .openCursor(range);
+    let cursor = await db.transaction("pending_operations").store.index("by-state-sequence").openCursor(range);
     while (cursor && results.length < limit && scanned < maxScan) {
       scanned++;
       if (!excludeIds || !excludeIds.has(cursor.value.operation.operationId)) {
@@ -655,9 +656,7 @@ export async function getPendingOperations(
 export async function resetInFlightOperations(): Promise<void> {
   const db = await getDb();
   const tx = db.transaction("pending_operations", "readwrite");
-  let cursor = await tx.store
-    .index("by-state")
-    .openCursor(IDBKeyRange.only("UPLOAD_IN_FLIGHT" satisfies PendingState));
+  let cursor = await tx.store.index("by-state").openCursor(IDBKeyRange.only("UPLOAD_IN_FLIGHT" satisfies PendingState));
   while (cursor) {
     await cursor.update({ ...cursor.value, state: "LOCAL_QUEUED" });
     cursor = await cursor.continue();
@@ -788,15 +787,11 @@ export async function getMappingByLocalId(
   return (await getDb()).get("object_mappings", mappingKey(objectType, chromiumLocalId));
 }
 
-export async function getMappingByObjectId(
-  objectId: string,
-): Promise<ObjectMappingRecord | undefined> {
+export async function getMappingByObjectId(objectId: string): Promise<ObjectMappingRecord | undefined> {
   return (await getDb()).getFromIndex("object_mappings", "by-object-id", objectId);
 }
 
-export async function getMappingsByObjectIds(
-  objectIds: string[],
-): Promise<Map<string, ObjectMappingRecord>> {
+export async function getMappingsByObjectIds(objectIds: string[]): Promise<Map<string, ObjectMappingRecord>> {
   if (objectIds.length === 0) return new Map();
   const db = await getDb();
   const tx = db.transaction("object_mappings");
@@ -881,9 +876,7 @@ export async function deleteMappingsBatch(objectType: ObjectType, chromiumLocalI
   if (chromiumLocalIds.length === 0) return;
   const db = await getDb();
   const tx = db.transaction("object_mappings", "readwrite");
-  await putAllChunked(
-    chromiumLocalIds.map((id) => () => tx.store.delete(mappingKey(objectType, id))),
-  );
+  await putAllChunked(chromiumLocalIds.map((id) => () => tx.store.delete(mappingKey(objectType, id))));
   await tx.done;
 }
 
@@ -916,22 +909,20 @@ export async function commitBookmarkBackfillBatch(batch: BookmarkBackfillBatch):
 
   const fieldStateStore = tx.objectStore("field_state");
   await putAllChunked(
-    fieldStates.map((record) => () =>
-      fieldStateStore.put({
-        ...record,
-        key: fieldStateKey(record.objectId, record.field),
-        recordedAt,
-      }),
+    fieldStates.map(
+      (record) => () =>
+        fieldStateStore.put({
+          ...record,
+          key: fieldStateKey(record.objectId, record.field),
+          recordedAt,
+        }),
     ),
   );
 
   await tx.done;
 }
 
-export async function deleteMappingByLocalId(
-  objectType: ObjectType,
-  chromiumLocalId: string,
-): Promise<void> {
+export async function deleteMappingByLocalId(objectType: ObjectType, chromiumLocalId: string): Promise<void> {
   await (await getDb()).delete("object_mappings", mappingKey(objectType, chromiumLocalId));
 }
 
@@ -974,11 +965,7 @@ export async function putDeferredMaterializationsBatch(records: DeferredMaterial
 export async function getDeferredMaterializationsWaitingOn(
   parentObjectId: string,
 ): Promise<DeferredMaterializationRecord[]> {
-  return (await getDb()).getAllFromIndex(
-    "deferred_materializations",
-    "by-waiting-on-parent",
-    parentObjectId,
-  );
+  return (await getDb()).getAllFromIndex("deferred_materializations", "by-waiting-on-parent", parentObjectId);
 }
 
 export async function deleteDeferredMaterialization(objectId: string): Promise<void> {
@@ -1035,11 +1022,7 @@ export async function putRemoteObjectsBatch(records: RemoteObjectRecord[]): Prom
 
 /** Non-deleted rows of a type, filtered by the index rather than in memory. */
 export async function getActiveRemoteObjectsByType(objectType: ObjectType): Promise<RemoteObjectRecord[]> {
-  return (await getDb()).getAllFromIndex(
-    "remote_objects",
-    "by-type-deleted",
-    IDBKeyRange.only([objectType, 0]),
-  );
+  return (await getDb()).getAllFromIndex("remote_objects", "by-type-deleted", IDBKeyRange.only([objectType, 0]));
 }
 
 /** Keeps at most `maxCount` rows of a type, deleting oldest first. Closes
@@ -1140,10 +1123,7 @@ export function fieldStateKey(objectId: string, field: string): string {
   return `${objectId}:${field}`;
 }
 
-export async function getFieldState(
-  objectId: string,
-  field: string,
-): Promise<FieldStateRecord | undefined> {
+export async function getFieldState(objectId: string, field: string): Promise<FieldStateRecord | undefined> {
   return (await getDb()).get("field_state", fieldStateKey(objectId, field));
 }
 
@@ -1161,7 +1141,9 @@ export async function getFieldStatesForObjects(
 }
 
 export async function putFieldState(record: Omit<FieldStateRecord, "key">): Promise<void> {
-  await (await getDb()).put("field_state", {
+  await (
+    await getDb()
+  ).put("field_state", {
     ...record,
     key: fieldStateKey(record.objectId, record.field),
     recordedAt: Date.now(),
@@ -1174,7 +1156,9 @@ export async function putFieldStatesBatch(records: Array<Omit<FieldStateRecord, 
   const tx = db.transaction("field_state", "readwrite");
   const recordedAt = Date.now();
   await putAllChunked(
-    records.map((record) => () => tx.store.put({ ...record, key: fieldStateKey(record.objectId, record.field), recordedAt })),
+    records.map(
+      (record) => () => tx.store.put({ ...record, key: fieldStateKey(record.objectId, record.field), recordedAt }),
+    ),
   );
   await tx.done;
 }
@@ -1295,7 +1279,8 @@ export async function getAllMoveStates(): Promise<Map<string, { parent: string |
     const record = cursor.value;
     if (record.field === "move" && record.value && typeof record.value === "object") {
       const value = record.value as { parent?: string | null; position?: string };
-      if (typeof value.position === "string") out.set(record.objectId, { parent: value.parent ?? null, position: value.position });
+      if (typeof value.position === "string")
+        out.set(record.objectId, { parent: value.parent ?? null, position: value.position });
     }
     if (++seen % 5000 === 0) await yieldToEventLoop();
     cursor = await cursor.continue();

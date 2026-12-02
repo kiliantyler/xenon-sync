@@ -50,32 +50,26 @@ afterEach(() => {
 
 describe("replayVisitsIntoBrowserHistory", () => {
   it("adds each distinct URL once, oldest synced visit first", async () => {
-    const added = await run(
-      [
-        visit("https://b.test/", 3000),
-        visit("https://a.test/", 1000),
-        visit("https://c.test/", 2000),
-        // a second, older visit of a.test must not add it again or move it
-        visit("https://a.test/", 500),
-      ],
-    );
+    const added = await run([
+      visit("https://b.test/", 3000),
+      visit("https://a.test/", 1000),
+      visit("https://c.test/", 2000),
+      // a second, older visit of a.test must not add it again or move it
+      visit("https://a.test/", 500),
+    ]);
 
     expect(added).toBe(3);
     expect(addedUrls()).toEqual(["https://a.test/", "https://c.test/", "https://b.test/"]);
   });
 
   it("orders a repeated URL by its newest visit", async () => {
-    await run(
-      [visit("https://a.test/", 100), visit("https://b.test/", 200), visit("https://a.test/", 300)],
-    );
+    await run([visit("https://a.test/", 100), visit("https://b.test/", 200), visit("https://a.test/", 300)]);
 
     expect(addedUrls()).toEqual(["https://b.test/", "https://a.test/"]);
   });
 
   it("treats a URL written with and without the root slash as one", async () => {
-    await run(
-      [visit("https://root.test", 100), visit("https://root.test/", 200)],
-    );
+    await run([visit("https://root.test", 100), visit("https://root.test/", 200)]);
 
     expect(addUrlMock).toHaveBeenCalledTimes(1);
   });
@@ -83,35 +77,29 @@ describe("replayVisitsIntoBrowserHistory", () => {
   it("skips a URL that already has a visit in the browser's history", async () => {
     getVisitsMock.mockImplementation(async ({ url }) => (url === "https://known.test/" ? [{ visitId: "1" }] : []));
 
-    const added = await run(
-      [visit("https://known.test/", 1000), visit("https://new.test/", 2000)],
-    );
+    const added = await run([visit("https://known.test/", 1000), visit("https://new.test/", 2000)]);
 
     expect(added).toBe(1);
     expect(addedUrls()).toEqual(["https://new.test/"]);
   });
 
   it("only ever writes http and https URLs", async () => {
-    await run(
-      [
-        visit("javascript:alert(1)", 1),
-        visit("chrome://settings/", 2),
-        visit("file:///etc/passwd", 3),
-        visit("data:text/html,hi", 4),
-        visit("not a url", 5),
-        visit("http://plain.test/", 6),
-        visit("https://secure.test/", 7),
-      ],
-    );
+    await run([
+      visit("javascript:alert(1)", 1),
+      visit("chrome://settings/", 2),
+      visit("file:///etc/passwd", 3),
+      visit("data:text/html,hi", 4),
+      visit("not a url", 5),
+      visit("http://plain.test/", 6),
+      visit("https://secure.test/", 7),
+    ]);
 
     expect(addedUrls()).toEqual(["http://plain.test/", "https://secure.test/"]);
     expect(getVisitsMock).toHaveBeenCalledTimes(2);
   });
 
   it("sorts a visit with an unreadable time first rather than failing", async () => {
-    await run(
-      [visit("https://dated.test/", 5000), ["https://undated.test/", Number.NaN]],
-    );
+    await run([visit("https://dated.test/", 5000), ["https://undated.test/", Number.NaN]]);
 
     expect(addedUrls()).toEqual(["https://undated.test/", "https://dated.test/"]);
   });
@@ -123,9 +111,7 @@ describe("replayVisitsIntoBrowserHistory", () => {
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const added = await run(
-      [visit("https://broken.test/", 1), visit("https://fine.test/", 2)],
-    );
+    const added = await run([visit("https://broken.test/", 1), visit("https://fine.test/", 2)]);
 
     expect(added).toBe(1);
     expect(addedUrls()).toEqual(["https://fine.test/"]);
@@ -138,9 +124,7 @@ describe("replayVisitsIntoBrowserHistory", () => {
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const added = await run(
-      [visit("https://rejected.test/", 1), visit("https://ok.test/", 2)],
-    );
+    const added = await run([visit("https://rejected.test/", 1), visit("https://ok.test/", 2)]);
 
     expect(added).toBe(1);
     expect(addUrlMock).toHaveBeenCalledTimes(2);

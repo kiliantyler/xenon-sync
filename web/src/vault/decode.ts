@@ -128,7 +128,10 @@ async function decryptRecord(
   let layerFailed = false;
   for (const layer of object.layers ?? []) {
     try {
-      Object.assign(record, await decryptPayload(layer.payload, object.objectType, object.objectId, layer.operationType, sdekFor));
+      Object.assign(
+        record,
+        await decryptPayload(layer.payload, object.objectType, object.objectId, layer.operationType, sdekFor),
+      );
     } catch (err) {
       if (err instanceof UnsupportedEnvelopeVersionError) throw err;
       layerFailed = true;

@@ -116,11 +116,7 @@ export default function ResetWithDevices() {
       const { request, accountKey } = approved;
       setNewCode(await completeReset(request.id, request.secret, accountKey, password));
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 401
-          ? t("reset.invalid")
-          : errorText(err),
-      );
+      setError(err instanceof ApiError && err.status === 401 ? t("reset.invalid") : errorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -131,9 +127,7 @@ export default function ResetWithDevices() {
     body = (
       <>
         <p className="text-sm text-slate-500 mb-6">{t("recover.done")}</p>
-        <p className="text-sm text-slate-700 mb-4">
-          {t("recover.doneBody")}
-        </p>
+        <p className="text-sm text-slate-700 mb-4">{t("recover.doneBody")}</p>
         <RecoveryCodeNotice
           code={newCode}
           email={email}
@@ -147,9 +141,7 @@ export default function ResetWithDevices() {
     body = (
       <form onSubmit={finish} className="flex flex-col gap-4">
         <p className="text-sm text-slate-500">{t("reset.twoApproved")}</p>
-        <p className="text-sm text-slate-700">
-          {t("reset.checkPhraseIntro")}
-        </p>
+        <p className="text-sm text-slate-700">{t("reset.checkPhraseIntro")}</p>
         <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3">
           {approved.checkPhrase}
         </code>
@@ -234,9 +226,7 @@ export default function ResetWithDevices() {
             {submitting ? t("reset.starting") : t("reset.start")}
           </button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">
-          {t("reset.help")}
-        </p>
+        <p className="mt-4 text-sm text-slate-500">{t("reset.help")}</p>
         <Link to="/recover" className="mt-4 inline-block text-sm text-slate-500 underline">
           {t("reset.useCode")}
         </Link>

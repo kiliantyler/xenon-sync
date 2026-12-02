@@ -12,10 +12,7 @@ export function tabGroupUpdateProps(payload: TabGroupPayload): chrome.tabGroups.
 }
 
 /** Joins the already-mapped local group if there is one, else creates one. */
-export function tabsGroupOptions(
-  tabId: number,
-  existingChromiumGroupId: string | undefined,
-): chrome.tabs.GroupOptions {
+export function tabsGroupOptions(tabId: number, existingChromiumGroupId: string | undefined): chrome.tabs.GroupOptions {
   return existingChromiumGroupId !== undefined
     ? { tabIds: tabId, groupId: Number(existingChromiumGroupId) }
     : { tabIds: tabId };

@@ -96,7 +96,7 @@ export function fromB64Fallback(value: string): Uint8Array {
 }
 
 // Native Uint8Array.toBase64/fromBase64 (Chrome 133+) are far faster, but
-// the manifest's minimum is Chrome 116 and CI's Node lacks them, so they are
+// the manifest's minimum is Chrome 116, which lacks them, so they are
 // feature-detected at runtime, never version-gated. Before being trusted
 // they must reproduce these vectors, which cover alphabet indices 62/63
 // ("-"/"_") where a wrong `alphabet` option would diverge; any mismatch or
@@ -209,9 +209,7 @@ function assertSaneKdfParams(kdfParams: KdfParams, salt: Uint8Array): void {
 }
 
 async function hkdfSha256(ikmBytes: Uint8Array, info: string, lengthBits = 256): Promise<Uint8Array> {
-  const ikm = await crypto.subtle.importKey("raw", ikmBytes.buffer as ArrayBuffer, "HKDF", false, [
-    "deriveBits",
-  ]);
+  const ikm = await crypto.subtle.importKey("raw", ikmBytes.buffer as ArrayBuffer, "HKDF", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
     {
       name: "HKDF",
@@ -227,11 +225,7 @@ async function hkdfSha256(ikmBytes: Uint8Array, info: string, lengthBits = 256):
 
 /** SEC-01 / docs/encryption.md §2: derives the master key M from the password.
  * M never leaves the client; only `deriveAuthKey(M)` is ever sent. */
-export async function deriveMasterKey(
-  password: string,
-  kdfSaltB64: string,
-  kdfParams: KdfParams,
-): Promise<Uint8Array> {
+export async function deriveMasterKey(password: string, kdfSaltB64: string, kdfParams: KdfParams): Promise<Uint8Array> {
   const salt = fromB64(kdfSaltB64);
   assertSaneKdfParams(kdfParams, salt);
   return argon2idAsync(password, salt, { t: kdfParams.t, m: kdfParams.m, p: kdfParams.p, dkLen: 32 });
@@ -392,11 +386,7 @@ export async function encryptPayload(
   return encryptWithSdek(plaintext, key, keyVersion, aad);
 }
 
-export async function decryptPayload(
-  envelope: EncryptionEnvelope,
-  akB64: string,
-  aad: Uint8Array,
-): Promise<unknown> {
+export async function decryptPayload(envelope: EncryptionEnvelope, akB64: string, aad: Uint8Array): Promise<unknown> {
   const key = await getSdek(akB64, envelope.keyVersion);
   return decryptWithSdek(envelope, key, aad);
 }
@@ -499,9 +489,7 @@ export async function encryptAccountKeyForRequest(
   const approver = await crypto.subtle.generateKey(ECDH_P256, false, ["deriveBits"]);
   const key = await authRequestKey(approver.privateKey, requesterPublicKeyB64);
   const nonce = randomBytes(24);
-  const ciphertext = xchacha20poly1305(key, nonce, sharedTextEncoder.encode(requestId)).encrypt(
-    fromB64(accountKeyB64),
-  );
+  const ciphertext = xchacha20poly1305(key, nonce, sharedTextEncoder.encode(requestId)).encrypt(fromB64(accountKeyB64));
   const envelope: AuthRequestKeyEnvelope = {
     v: 1,
     alg: "xchacha20poly1305",

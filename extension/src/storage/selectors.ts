@@ -15,10 +15,7 @@ export function isPendingTabRestore(
   materializedObjectIds: ReadonlySet<string>,
 ): record is RemoteObjectRecord & { payload: TabPayload } {
   return (
-    record.objectType === "tab" &&
-    !record.deleted &&
-    !!record.payload &&
-    !materializedObjectIds.has(record.objectId)
+    record.objectType === "tab" && !record.deleted && !!record.payload && !materializedObjectIds.has(record.objectId)
   );
 }
 
@@ -35,10 +32,7 @@ export function selectPendingTabRestores(
 /** objectIds whose "liveness" has read "deleted" since before `cutoffMs`.
  * Records without `recordedAt` have unknown age and are never selected:
  * purging too early could resurrect deleted objects (see gcFieldStates). */
-export function selectFieldStateGcCandidates(
-  records: FieldStateRecord[],
-  cutoffMs: number,
-): string[] {
+export function selectFieldStateGcCandidates(records: FieldStateRecord[], cutoffMs: number): string[] {
   const objectIds = new Set<string>();
   for (const r of records) {
     if (r.field === "liveness" && r.value === "deleted" && r.recordedAt !== undefined && r.recordedAt < cutoffMs) {

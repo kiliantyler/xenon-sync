@@ -64,7 +64,9 @@ export default function DeviceView({
                 >
                   <span className="min-w-0 flex-1 truncate">{d.name}</span>
                   {ignoresRulesets(d.extensionVersion) && count > 0 && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">{t("rulesets.tooOld")}</span>
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
+                      {t("rulesets.tooOld")}
+                    </span>
                   )}
                   <span className="text-xs text-slate-500">{formatNumber(count)}</span>
                 </button>
@@ -83,10 +85,15 @@ export default function DeviceView({
           <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-xs">
             <h3 className="mb-1 text-base font-semibold">{device.name}</h3>
             <p className="mb-3 text-xs text-slate-500">
-              {[device.browser, device.platform, device.extensionVersion && `v${device.extensionVersion}`].filter(Boolean).join(" · ")}
+              {[device.browser, device.platform, device.extensionVersion && `v${device.extensionVersion}`]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
             {ignoresRulesets(device.extensionVersion) && inRulesets.length > 0 && (
-              <p role="alert" className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <p
+                role="alert"
+                className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+              >
                 {t("rulesets.tooOldNote")}
               </p>
             )}
@@ -134,7 +141,10 @@ export default function DeviceView({
             {tested !== null && (
               <p role="status" className={`mt-2 text-sm ${result ? "text-red-700" : "text-emerald-700"}`}>
                 {result
-                  ? t("rulesets.testBlocked", { rule: describeRule(result.rule, folderMap, t), ruleset: rulesetTitle(result.ruleset, t) })
+                  ? t("rulesets.testBlocked", {
+                      rule: describeRule(result.rule, folderMap, t),
+                      ruleset: rulesetTitle(result.ruleset, t),
+                    })
                   : t("rulesets.testAllowed")}
               </p>
             )}

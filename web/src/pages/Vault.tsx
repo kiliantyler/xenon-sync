@@ -30,7 +30,12 @@ function Entry({ title, url, meta }: { title: string; url: string; meta?: string
   return (
     <div className="min-w-0 flex-1">
       {href ? (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="block truncate py-1 text-sm font-medium text-slate-900 hover:underline">
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block truncate py-1 text-sm font-medium text-slate-900 hover:underline"
+        >
           {label}
         </a>
       ) : (
@@ -45,7 +50,9 @@ function Entry({ title, url, meta }: { title: string; url: string; meta?: string
 }
 
 function Row({ children }: { children: React.ReactNode }) {
-  return <li className="flex items-start gap-3 border-t border-slate-100 px-3 py-2 first:border-t-0 sm:px-4">{children}</li>;
+  return (
+    <li className="flex items-start gap-3 border-t border-slate-100 px-3 py-2 first:border-t-0 sm:px-4">{children}</li>
+  );
 }
 
 function Empty({ text }: { text: string }) {
@@ -178,7 +185,15 @@ function HistoryPanel({ history, terms }: { history: VaultVisit[]; terms: string
   );
 }
 
-function TabsPanel({ data, terms, deviceNames }: { data: VaultData; terms: string[]; deviceNames: Map<string, string> }) {
+function TabsPanel({
+  data,
+  terms,
+  deviceNames,
+}: {
+  data: VaultData;
+  terms: string[];
+  deviceNames: Map<string, string>;
+}) {
   const { t } = useTranslation();
   const devices = useMemo(() => groupTabs(data, terms), [data, terms]);
 
@@ -315,7 +330,10 @@ export default function Vault() {
             >
               {t("vault.refresh")}
             </button>
-            <button onClick={lockVault} className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
+            <button
+              onClick={lockVault}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
+            >
               {t("vault.lock")}
             </button>
           </div>
@@ -335,7 +353,10 @@ export default function Vault() {
           <p role="alert" className="mb-3 text-sm text-red-600">
             {errorText(state.error)}
           </p>
-          <button onClick={() => loadVault()} className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
+          <button
+            onClick={() => loadVault()}
+            className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
+          >
             {t("vault.retry")}
           </button>
         </div>

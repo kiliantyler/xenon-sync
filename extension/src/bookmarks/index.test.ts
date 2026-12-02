@@ -127,8 +127,15 @@ vi.mock("./roots", async (importOriginal) => {
   };
 });
 
-const { positionOf, computePosition, flushBookmarkEvents, backfillExisting, sortedInsertIndex, moveIndex, materializeWaitingLazyRoots } =
-  await import("./index");
+const {
+  positionOf,
+  computePosition,
+  flushBookmarkEvents,
+  backfillExisting,
+  sortedInsertIndex,
+  moveIndex,
+  materializeWaitingLazyRoots,
+} = await import("./index");
 const { getDeferredMaterializationsWaitingOn } = await import("../storage/db");
 const { ROOT_OBJECT_IDS } = await import("./roots");
 
@@ -281,8 +288,16 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       getMappingsByLocalIdsMock.mockResolvedValueOnce(new Map(ids.map((id) => [id, { objectId: `obj-${id}` }])));
 
       await flushBookmarkEvents([
-        { kind: "moved", id: "bm-1", moveInfo: { parentId: "folder-1", index: 0, oldParentId: "folder-0", oldIndex: 0 } },
-        { kind: "moved", id: "bm-2", moveInfo: { parentId: "folder-1", index: 1, oldParentId: "folder-0", oldIndex: 1 } },
+        {
+          kind: "moved",
+          id: "bm-1",
+          moveInfo: { parentId: "folder-1", index: 0, oldParentId: "folder-0", oldIndex: 0 },
+        },
+        {
+          kind: "moved",
+          id: "bm-2",
+          moveInfo: { parentId: "folder-1", index: 1, oldParentId: "folder-0", oldIndex: 1 },
+        },
       ]);
 
       const fields = getFieldStatesForObjectsMock.mock.calls.map((c) => (c as unknown[])[1]);
@@ -290,7 +305,9 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
     });
 
     it("scopes overlay prefetch to title/url for a changed-only burst (no move rows)", async () => {
-      getMock.mockImplementation(async (id) => [{ syncing: false, id, title: "New", parentId: "folder-1", url: "https://x.test/" }]);
+      getMock.mockImplementation(async (id) => [
+        { syncing: false, id, title: "New", parentId: "folder-1", url: "https://x.test/" },
+      ]);
       getFieldStatesForObjectsMock.mockResolvedValue(new Map());
       getFieldStateMock.mockResolvedValue(undefined);
       getMappingsByLocalIdsMock.mockResolvedValueOnce(
@@ -326,7 +343,11 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       });
 
       await flushBookmarkEvents([
-        { kind: "moved", id: "bm-1", moveInfo: { parentId: "folder-1", index: 1, oldParentId: "folder-0", oldIndex: 0 } },
+        {
+          kind: "moved",
+          id: "bm-1",
+          moveInfo: { parentId: "folder-1", index: 1, oldParentId: "folder-0", oldIndex: 0 },
+        },
       ]);
 
       expect(stagedOps).toHaveLength(1);
@@ -392,9 +413,21 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       });
       try {
         await flushBookmarkEvents([
-          { kind: "created", id: "bm-1", node: { syncing: false, id: "bm-1", title: "Item 1", parentId: "folder-new", index: 0 } },
-          { kind: "created", id: "bm-2", node: { syncing: false, id: "bm-2", title: "Item 2", parentId: "folder-new", index: 1 } },
-          { kind: "created", id: "bm-3", node: { syncing: false, id: "bm-3", title: "Item 3", parentId: "folder-new", index: 2 } },
+          {
+            kind: "created",
+            id: "bm-1",
+            node: { syncing: false, id: "bm-1", title: "Item 1", parentId: "folder-new", index: 0 },
+          },
+          {
+            kind: "created",
+            id: "bm-2",
+            node: { syncing: false, id: "bm-2", title: "Item 2", parentId: "folder-new", index: 1 },
+          },
+          {
+            kind: "created",
+            id: "bm-3",
+            node: { syncing: false, id: "bm-3", title: "Item 3", parentId: "folder-new", index: 2 },
+          },
         ]);
       } finally {
         lookupObjectIdMock.mockImplementation(async (_type: string, localId: string) => `obj-${localId}`);
@@ -411,8 +444,14 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       getOrCreateObjectIdMock.mockClear();
 
       const fakeMappings = new Map([
-        ["bm-10", { key: "bookmark:bm-10", objectType: "bookmark" as const, chromiumLocalId: "bm-10", objectId: "obj-bm-10" }],
-        ["bm-11", { key: "bookmark:bm-11", objectType: "bookmark" as const, chromiumLocalId: "bm-11", objectId: "obj-bm-11" }],
+        [
+          "bm-10",
+          { key: "bookmark:bm-10", objectType: "bookmark" as const, chromiumLocalId: "bm-10", objectId: "obj-bm-10" },
+        ],
+        [
+          "bm-11",
+          { key: "bookmark:bm-11", objectType: "bookmark" as const, chromiumLocalId: "bm-11", objectId: "obj-bm-11" },
+        ],
       ]);
       getMappingsByLocalIdsMock.mockResolvedValueOnce(fakeMappings);
       getMock
@@ -437,10 +476,7 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
       // Verified: getMappingsByLocalIds was called in a single batch read
       // covering both events, not once per event.
       expect(getMappingsByLocalIdsMock).toHaveBeenCalledTimes(1);
-      expect(getMappingsByLocalIdsMock).toHaveBeenCalledWith(
-        "bookmark",
-        expect.arrayContaining(["bm-10", "bm-11"]),
-      );
+      expect(getMappingsByLocalIdsMock).toHaveBeenCalledWith("bookmark", expect.arrayContaining(["bm-10", "bm-11"]));
       // And getOrCreateObjectId was bypassed because the mapping was in the batch pre-fetch
       expect(getOrCreateObjectIdMock).not.toHaveBeenCalledWith("bookmark", "bm-10");
     });
@@ -448,7 +484,9 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
     it("skips all batch prefetch for a singleton changed event (singleton fast path)", async () => {
       getMappingsByLocalIdsMock.mockClear();
       getFieldStatesForObjectsMock.mockClear();
-      getMock.mockResolvedValueOnce([{ syncing: false, id: "bm-10", title: "Updated title", url: "https://xenonsync.test" }]);
+      getMock.mockResolvedValueOnce([
+        { syncing: false, id: "bm-10", title: "Updated title", url: "https://xenonsync.test" },
+      ]);
       getFieldStateMock.mockResolvedValue({ value: "Old title" });
 
       await flushBookmarkEvents([
@@ -487,7 +525,14 @@ describe("EXT-03: Sibling IPC and Transaction Amplification in bookmarks", () =>
         {
           kind: "created",
           id: "bm-new",
-          node: { syncing: false, id: "bm-new", title: "New", url: "https://new.test/", parentId: "folder-1", index: 1 },
+          node: {
+            syncing: false,
+            id: "bm-new",
+            title: "New",
+            url: "https://new.test/",
+            parentId: "folder-1",
+            index: 1,
+          },
         },
       ]);
 
@@ -509,26 +554,23 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
 
   it("atomically commits mappings, operations, and field states in a single batch on clean run", async () => {
     const tree: chrome.bookmarks.BookmarkTreeNode[] = [
-      { syncing: false,
+      {
+        syncing: false,
         id: "0",
         title: "Root",
         children: [
-          { syncing: false,
+          {
+            syncing: false,
             id: "1",
             title: "Bookmarks Bar",
             children: [
-              { syncing: false,
+              {
+                syncing: false,
                 id: "folder-1",
                 title: "Folder 1",
-                children: [
-                  { syncing: false, id: "bm-1", title: "Bookmark 1", url: "https://example.com/1" },
-                ],
+                children: [{ syncing: false, id: "bm-1", title: "Bookmark 1", url: "https://example.com/1" }],
               },
-              { syncing: false,
-                id: "bm-2",
-                title: "Bookmark 2",
-                url: "https://example.com/2",
-              },
+              { syncing: false, id: "bm-2", title: "Bookmark 2", url: "https://example.com/2" },
             ],
           },
         ],
@@ -569,7 +611,9 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
 
     // Verify child references parent objectId
     const folderMapping = batch.mappings.find((m: { chromiumLocalId: string }) => m.chromiumLocalId === "folder-1");
-    const childOp = batch.operations.find((_op: unknown, idx: number) => batch.mappings[idx].chromiumLocalId === "bm-1");
+    const childOp = batch.operations.find(
+      (_op: unknown, idx: number) => batch.mappings[idx].chromiumLocalId === "bm-1",
+    );
     expect(childOp).toBeDefined();
     expect(folderMapping).toBeDefined();
   });
@@ -585,16 +629,11 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
     }));
 
     const tree: chrome.bookmarks.BookmarkTreeNode[] = [
-      { syncing: false,
+      {
+        syncing: false,
         id: "0",
         title: "Root",
-        children: [
-          { syncing: false,
-            id: "1",
-            title: "Bookmarks Bar",
-            children: bookmarks,
-          },
-        ],
+        children: [{ syncing: false, id: "1", title: "Bookmarks Bar", children: bookmarks }],
       },
     ];
 
@@ -669,11 +708,13 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
   it("heals orphaned mappings lacking field states left by past non-atomic crash", async () => {
     // Older buggy version wrote object_mappings but crashed before operations/field_state
     const tree: chrome.bookmarks.BookmarkTreeNode[] = [
-      { syncing: false,
+      {
+        syncing: false,
         id: "0",
         title: "Root",
         children: [
-          { syncing: false,
+          {
+            syncing: false,
             id: "1",
             title: "Bookmarks Bar",
             children: [
@@ -687,9 +728,7 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
     getTreeMock.mockResolvedValue(tree);
     // Mappings table has the orphan
     getMappedChromiumIdsByTypeMock.mockResolvedValue(new Set(["bm-orphan"]));
-    getMappingsByLocalIdsMock.mockResolvedValue(
-      new Map([["bm-orphan", { objectId: "old-orphaned-obj-id" }]]),
-    );
+    getMappingsByLocalIdsMock.mockResolvedValue(new Map([["bm-orphan", { objectId: "old-orphaned-obj-id" }]]));
     // But field_state has NO move state for the orphan (since it was never committed)
     getFieldStatesForObjectsMock.mockResolvedValue(new Map());
 
@@ -709,18 +748,36 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
     const lo = keyBetween(null, null);
     const hi = keyBetween(lo, null);
     getTreeMock.mockResolvedValue([
-      { syncing: false, id: "0", title: "Root", children: [
-        { syncing: false, id: "1", title: "Bookmarks Bar", children: [
-          { syncing: false, id: "a", title: "A", url: "https://a.example" },
-          { syncing: false, id: "b", title: "B", url: "https://b.example" },
-          { syncing: false, id: "c", title: "C", url: "https://c.example" },
-        ] },
-      ] },
+      {
+        syncing: false,
+        id: "0",
+        title: "Root",
+        children: [
+          {
+            syncing: false,
+            id: "1",
+            title: "Bookmarks Bar",
+            children: [
+              { syncing: false, id: "a", title: "A", url: "https://a.example" },
+              { syncing: false, id: "b", title: "B", url: "https://b.example" },
+              { syncing: false, id: "c", title: "C", url: "https://c.example" },
+            ],
+          },
+        ],
+      },
     ]);
     getMappedChromiumIdsByTypeMock.mockResolvedValue(new Set(["a", "c"]));
-    getMappingsByLocalIdsMock.mockResolvedValue(new Map([["a", { objectId: "obj-a" }], ["c", { objectId: "obj-c" }]]));
+    getMappingsByLocalIdsMock.mockResolvedValue(
+      new Map([
+        ["a", { objectId: "obj-a" }],
+        ["c", { objectId: "obj-c" }],
+      ]),
+    );
     getFieldStatesForObjectsMock.mockResolvedValue(
-      new Map([["obj-a", { value: { parent: "p", position: lo } }], ["obj-c", { value: { parent: "p", position: hi } }]]),
+      new Map([
+        ["obj-a", { value: { parent: "p", position: lo } }],
+        ["obj-c", { value: { parent: "p", position: hi } }],
+      ]),
     );
 
     await backfillExisting();
@@ -777,7 +834,9 @@ describe("EXT-05: Non-Atomic Mapping vs. Operation Creation in backfillExisting"
     // 1200 nodes in walk order chunked identically to before: 500 + 500 + 200.
     expect(gateCalls).toHaveLength(3);
     expect(gateCalls.map((c) => (c[0] as { mappings: unknown[] }).mappings.length)).toEqual([500, 500, 200]);
-    expect((gateCalls[0][0] as { mappings: Array<{ chromiumLocalId: string }> }).mappings[0].chromiumLocalId).toBe("bm-0");
+    expect((gateCalls[0][0] as { mappings: Array<{ chromiumLocalId: string }> }).mappings[0].chromiumLocalId).toBe(
+      "bm-0",
+    );
     expect((gateCalls[2][0] as { mappings: Array<{ chromiumLocalId: string }> }).mappings[199].chromiumLocalId).toBe(
       "bm-1199",
     );
@@ -809,9 +868,12 @@ describe("sortedInsertIndex (perf: move-batch sort-once)", () => {
       const positions = Array.from({ length: n }, randPos);
       const target = randPos();
       const sorted = [...positions].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      expect(sortedInsertIndex(sorted.map((p) => ({ position: p })), target)).toBe(
-        legacyIndex(positions, target),
-      );
+      expect(
+        sortedInsertIndex(
+          sorted.map((p) => ({ position: p })),
+          target,
+        ),
+      ).toBe(legacyIndex(positions, target));
     }
   });
 
@@ -819,9 +881,7 @@ describe("sortedInsertIndex (perf: move-batch sort-once)", () => {
     expect(sortedInsertIndex([], "m")).toBe(0);
     expect(sortedInsertIndex([{ position: "a" }], "m")).toBe(1);
     expect(sortedInsertIndex([{ position: "z" }], "m")).toBe(0);
-    expect(
-      sortedInsertIndex([{ position: "m" }, { position: "m" }, { position: "z" }], "m"),
-    ).toBe(2);
+    expect(sortedInsertIndex([{ position: "m" }, { position: "m" }, { position: "z" }], "m")).toBe(2);
   });
 });
 
@@ -857,9 +917,7 @@ describe("capture toggle (perf audit: disabled-type gate)", () => {
   it("flushBookmarkEvents no-ops while Bookmarks sync is disabled", async () => {
     syncBookmarks = false;
     try {
-      await flushBookmarkEvents([
-        { kind: "changed", id: "bm-1", changeInfo: { title: "New title" } },
-      ]);
+      await flushBookmarkEvents([{ kind: "changed", id: "bm-1", changeInfo: { title: "New title" } }]);
       expect(createLocalOperationsBatchMock).not.toHaveBeenCalled();
       expect(scheduleLocalSyncMock).not.toHaveBeenCalled();
     } finally {

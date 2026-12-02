@@ -105,7 +105,12 @@ export async function renderRestorePointsView(app: HTMLElement, ctx: ViewContext
     return;
   }
 
-  const listed = await ask<{ available: boolean; automatic: boolean; points: RestorePointMeta[]; pending: OutboxItem[] }>({
+  const listed = await ask<{
+    available: boolean;
+    automatic: boolean;
+    points: RestorePointMeta[];
+    pending: OutboxItem[];
+  }>({
     type: "LIST_RESTORE_POINTS",
   });
 
@@ -164,7 +169,10 @@ export async function renderRestorePointsView(app: HTMLElement, ctx: ViewContext
     const row = el("li", { className: "item" });
     row.append(
       el("div", { className: "item-title", text: t("rp_uploading", { kind: kindLabel(item.kind) }) }),
-      el("div", { className: "item-meta", text: `${formatDate(item.createdAt)} · ${tp("rp_bookmarks", item.bookmarkCount)}` }),
+      el("div", {
+        className: "item-meta",
+        text: `${formatDate(item.createdAt)} · ${tp("rp_bookmarks", item.bookmarkCount)}`,
+      }),
     );
     list.append(row);
   }
@@ -227,10 +235,7 @@ function renderPointRow(point: RestorePointMeta, app: HTMLElement, ctx: ViewCont
     await ctx.rerender();
   });
   remove.addEventListener("click", async () => {
-    const confirmed = await ctx.confirm(
-      t("rp_deleteConfirm", { date: formatDate(point.createdAt) }),
-      t("rp_delete"),
-    );
+    const confirmed = await ctx.confirm(t("rp_deleteConfirm", { date: formatDate(point.createdAt) }), t("rp_delete"));
     if (!confirmed) return;
     remove.disabled = true;
     const reply = await ask<{ deleted: true }>({ type: "DELETE_RESTORE_POINT", pointId: point.id });
@@ -310,18 +315,12 @@ async function renderRestoreFlow(app: HTMLElement, ctx: ViewContext, point: Rest
   merge.type = "radio";
   merge.name = "mode";
   merge.checked = true;
-  mergeLabel.append(
-    el("span", { className: "row-label", text: t("rp_modeMerge") }),
-    merge,
-  );
+  mergeLabel.append(el("span", { className: "row-label", text: t("rp_modeMerge") }), merge);
   const exactLabel = el("label", { className: "row" });
   const exact = document.createElement("input");
   exact.type = "radio";
   exact.name = "mode";
-  exactLabel.append(
-    el("span", { className: "row-label", text: t("rp_modeExact") }),
-    exact,
-  );
+  exactLabel.append(el("span", { className: "row-label", text: t("rp_modeExact") }), exact);
   modeBox.append(mergeLabel, exactLabel);
 
   const previewBox = el("div", { className: "status-message" });
@@ -403,14 +402,13 @@ async function renderRestoreFlow(app: HTMLElement, ctx: ViewContext, point: Rest
       previewBox.append(line);
       if (titles.length > 0) {
         const shown = titles.map((title) => title || t("rp_untitled")).join(", ");
-        const text = n > titles.length ? t("rp_sampleMore", { titles: shown, more: formatNumber(n - titles.length) }) : shown;
+        const text =
+          n > titles.length ? t("rp_sampleMore", { titles: shown, more: formatNumber(n - titles.length) }) : shown;
         previewBox.append(el("div", { className: "item-meta", text }));
       }
     }
     if (counts.skipped > 0) {
-      previewBox.append(
-        el("div", { className: "item-meta", text: tp("rp_skipped", counts.skipped) }),
-      );
+      previewBox.append(el("div", { className: "item-meta", text: tp("rp_skipped", counts.skipped) }));
     }
     restoreButton.disabled = false;
   });
@@ -445,11 +443,7 @@ function closedArrow(): string {
 }
 
 /** Folders as a tree, children drawn only when their parent is opened. */
-function renderFolderPicker(
-  container: HTMLElement,
-  folders: FolderInfo[],
-  onPick: (folder: FolderInfo) => void,
-): void {
+function renderFolderPicker(container: HTMLElement, folders: FolderInfo[], onPick: (folder: FolderInfo) => void): void {
   const byParent = new Map<string, FolderInfo[]>();
   const ids = new Set(folders.map((f) => f.id));
   for (const folder of folders) {

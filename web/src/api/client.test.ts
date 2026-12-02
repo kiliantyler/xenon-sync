@@ -83,9 +83,7 @@ describe("CSRF header", () => {
   it("is sent on DELETE (account deletion)", async () => {
     const c = await client();
     c.setCsrfToken("tok-123");
-    fetchMock
-      .mockResolvedValueOnce(meResponse())
-      .mockResolvedValueOnce(noContent());
+    fetchMock.mockResolvedValueOnce(meResponse()).mockResolvedValueOnce(noContent());
 
     await c.deleteAccount("correct horse battery staple");
 
@@ -156,7 +154,11 @@ describe("error mapping", () => {
     const { listDevices } = await client();
     fetchMock.mockResolvedValueOnce(jsonResponse({}, 403));
 
-    await expect(listDevices()).rejects.toMatchObject({ message: "request failed (403)", status: 403, code: undefined });
+    await expect(listDevices()).rejects.toMatchObject({
+      message: "request failed (403)",
+      status: 403,
+      code: undefined,
+    });
   });
 
   it("copes with a non-JSON error body, such as a proxy's HTML error page", async () => {
@@ -199,7 +201,14 @@ describe("password handling (SEC-01)", () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ kdfSalt: SALT, kdfParams: DEFAULT_KDF_PARAMS }))
       .mockResolvedValueOnce(
-        jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-1", wrappedAk: "x", kdfSalt: SALT, kdfParams: DEFAULT_KDF_PARAMS, accountKeyVersion: 1 }),
+        jsonResponse({
+          user: { id: "u-1", email: "a@example.com" },
+          csrfToken: "csrf-1",
+          wrappedAk: "x",
+          kdfSalt: SALT,
+          kdfParams: DEFAULT_KDF_PARAMS,
+          accountKeyVersion: 1,
+        }),
       );
 
     const result = await login("a@example.com", PASSWORD);
@@ -218,7 +227,9 @@ describe("password handling (SEC-01)", () => {
     const { login, revokeDevice } = await client();
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ kdfSalt: SALT, kdfParams: DEFAULT_KDF_PARAMS }))
-      .mockResolvedValueOnce(jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-from-login" }))
+      .mockResolvedValueOnce(
+        jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-from-login" }),
+      )
       .mockResolvedValueOnce(jsonResponse({}));
 
     await login("a@example.com", PASSWORD);
@@ -229,9 +240,7 @@ describe("password handling (SEC-01)", () => {
 
   it("register generates a fresh salt and wraps a new account key under the typed password", async () => {
     const { register } = await client();
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-1" }),
-    );
+    fetchMock.mockResolvedValueOnce(jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-1" }));
 
     const result = await register("a@example.com", PASSWORD);
 
@@ -290,7 +299,11 @@ describe("recoverAccount", () => {
       expect(JSON.stringify(sent)).not.toContain(secret);
     }
 
-    const master = await deriveMasterKey(NEW_PASSWORD, sent.newKdfSalt, sent.newKdfParams as unknown as typeof DEFAULT_KDF_PARAMS);
+    const master = await deriveMasterKey(
+      NEW_PASSWORD,
+      sent.newKdfSalt,
+      sent.newKdfParams as unknown as typeof DEFAULT_KDF_PARAMS,
+    );
     expect(unwrapAccountKey(await deriveKek(master), sent.newWrappedAk)).toEqual(accountKey);
     const next = await deriveRecoveryKeys(parseRecoveryCode(newCode));
     expect(newCode).not.toBe(code);
@@ -452,7 +465,12 @@ describe("getServerVersion", () => {
   it("returns registrationEnabled when the server reports it", async () => {
     const { getServerVersion } = await client();
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({ apiVersion: "v1", protocolVersion: 1, minimumSupportedProtocolVersion: 1, registrationEnabled: false }),
+      jsonResponse({
+        apiVersion: "v1",
+        protocolVersion: 1,
+        minimumSupportedProtocolVersion: 1,
+        registrationEnabled: false,
+      }),
     );
 
     await expect(getServerVersion()).resolves.toMatchObject({ registrationEnabled: false });
@@ -461,7 +479,9 @@ describe("getServerVersion", () => {
 
   it("tolerates a server that predates the field", async () => {
     const { getServerVersion } = await client();
-    fetchMock.mockResolvedValueOnce(jsonResponse({ apiVersion: "v1", protocolVersion: 1, minimumSupportedProtocolVersion: 1 }));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ apiVersion: "v1", protocolVersion: 1, minimumSupportedProtocolVersion: 1 }),
+    );
 
     const version = await getServerVersion();
     expect(version.registrationEnabled).toBeUndefined();
@@ -471,7 +491,15 @@ describe("getServerVersion", () => {
 describe("backups", () => {
   it("reads the read-only status", async () => {
     const { getBackupStatus } = await client();
-    const status = { enabled: true, offReason: null, cron: "0 3 * * *", keepLast: 7, nextRunAt: null, files: [], history: [] };
+    const status = {
+      enabled: true,
+      offReason: null,
+      cron: "0 3 * * *",
+      keepLast: 7,
+      nextRunAt: null,
+      files: [],
+      history: [],
+    };
     fetchMock.mockResolvedValueOnce(jsonResponse(status));
     expect(await getBackupStatus()).toEqual(status);
     expect(call(0)).toMatchObject({ url: "/api/xenon/v1/backups", method: "GET", credentials: "include" });
@@ -514,7 +542,10 @@ describe("restore points", () => {
   it("surfaces the server's error code", async () => {
     const { setRestorePointPinned, ApiError } = await client();
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: "restore_point_pin_limit", message: "no" }, 409));
-    await expect(setRestorePointPinned("p1", true)).rejects.toMatchObject({ status: 409, code: "restore_point_pin_limit" });
+    await expect(setRestorePointPinned("p1", true)).rejects.toMatchObject({
+      status: 409,
+      code: "restore_point_pin_limit",
+    });
     expect(ApiError).toBeDefined();
   });
 });

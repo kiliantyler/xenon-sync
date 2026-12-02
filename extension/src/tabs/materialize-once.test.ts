@@ -53,7 +53,10 @@ vi.mock("../storage/db", () => ({
 vi.mock("../sync/conflict", () => ({
   recordLocalFieldState: vi.fn(),
   recordLocalFieldStatesBatch: vi.fn(),
-  resolveField: vi.fn(async (_id: string, _f: string, incoming: { value: unknown }) => ({ applied: true, value: incoming.value })),
+  resolveField: vi.fn(async (_id: string, _f: string, incoming: { value: unknown }) => ({
+    applied: true,
+    value: incoming.value,
+  })),
   resolveFields: vi.fn(async (_id: string, fields: Array<{ incoming: { value: unknown } }>) =>
     fields.map((f) => ({ applied: true, value: f.incoming.value })),
   ),
@@ -87,7 +90,15 @@ function op(operationType: string, lamportTimestamp: number): OperationOut {
     operationType,
   } as unknown as OperationOut;
 }
-const payload = (title: string) => ({ url: "https://remote.test/", title, pinned: false, index: 0, windowObjectId: "w", active: false, groupObjectId: null });
+const payload = (title: string) => ({
+  url: "https://remote.test/",
+  title,
+  pinned: false,
+  index: 0,
+  windowObjectId: "w",
+  active: false,
+  groupObjectId: null,
+});
 
 describe("materializing a remote tab under the automatic policy", () => {
   beforeEach(() => {
@@ -108,7 +119,10 @@ describe("materializing a remote tab under the automatic policy", () => {
     const { getFieldState } = await import("../storage/db");
     vi.mocked(getFieldState).mockResolvedValue({ value: payload("Remote page") } as never);
 
-    await Promise.all([batchAppliers.get("tab")!([{ op: op("create", 1), payload: payload("Remote page") }]), restoreTab("remote-tab")]);
+    await Promise.all([
+      batchAppliers.get("tab")!([{ op: op("create", 1), payload: payload("Remote page") }]),
+      restoreTab("remote-tab"),
+    ]);
 
     expect(tabsCreate).toHaveBeenCalledTimes(1);
   });
@@ -121,7 +135,18 @@ describe("tab capture without a connected device", () => {
     vi.mocked(getDevice).mockResolvedValueOnce(undefined);
 
     await flushTabEvents([
-      { kind: "tabUpdated", tabId: 9, tab: { id: 9, windowId: 1, url: "https://site.test/", index: 0, pinned: false, active: false } as chrome.tabs.Tab },
+      {
+        kind: "tabUpdated",
+        tabId: 9,
+        tab: {
+          id: 9,
+          windowId: 1,
+          url: "https://site.test/",
+          index: 0,
+          pinned: false,
+          active: false,
+        } as chrome.tabs.Tab,
+      },
     ]);
 
     expect(createLocalOperationsBatch).not.toHaveBeenCalled();

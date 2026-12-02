@@ -92,7 +92,9 @@ describe("decryptRuleset", () => {
       vector.plaintext,
     );
     // and nothing else: another revision or id fails
-    await expect(decryptRuleset(vector.akB64, vector.rulesetId, vector.revision - 1, vector.envelope)).rejects.toThrow();
+    await expect(
+      decryptRuleset(vector.akB64, vector.rulesetId, vector.revision - 1, vector.envelope),
+    ).rejects.toThrow();
     await expect(decryptRuleset(vector.akB64, "other-id", vector.revision, vector.envelope)).rejects.toThrow();
   });
 });
@@ -101,8 +103,18 @@ describe("refreshRulesets", () => {
   it("fetches, verifies and stores rulesets, and enforces their union", async () => {
     served = [
       { id: "def", revision: 1, isDefault: true, envelope: null },
-      { id: "w", revision: 2, isDefault: false, envelope: await seal("w", 2, ws("Work", [{ id: "1", kind: "blockLocal" }])) },
-      { id: "s", revision: 1, isDefault: false, envelope: await seal("s", 1, ws("Social", [{ id: "2", kind: "blockDomain", domain: "facebook.com" }])) },
+      {
+        id: "w",
+        revision: 2,
+        isDefault: false,
+        envelope: await seal("w", 2, ws("Work", [{ id: "1", kind: "blockLocal" }])),
+      },
+      {
+        id: "s",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("s", 1, ws("Social", [{ id: "2", kind: "blockDomain", domain: "facebook.com" }])),
+      },
     ];
     expect(await refreshRulesets(true)).toBe("updated");
     expect(record?.rulesets.map((r) => `${r.id}@${r.revision}`)).toEqual(["def@1", "w@2", "s@1"]);
@@ -131,7 +143,14 @@ describe("refreshRulesets", () => {
   });
 
   it("is unchanged when the (id, revision) list is the same, and announces nothing", async () => {
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     const listener = vi.fn();
     const off = onRulesChanged(listener);
     await refreshRulesets(true);
@@ -144,19 +163,47 @@ describe("refreshRulesets", () => {
   it("announces a change when a revision changes the rules, and not when it changes only a name", async () => {
     const listener = vi.fn();
     const off = onRulesChanged(listener);
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
-    served = [{ id: "w", revision: 2, isDefault: false, envelope: await seal("w", 2, ws("Renamed", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 2,
+        isDefault: false,
+        envelope: await seal("w", 2, ws("Renamed", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     expect(listener).toHaveBeenCalledTimes(1);
-    served = [{ id: "w", revision: 3, isDefault: false, envelope: await seal("w", 3, ws("Renamed", [{ id: "9", kind: "blockDomain", domain: "a.com" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 3,
+        isDefault: false,
+        envelope: await seal("w", 3, ws("Renamed", [{ id: "9", kind: "blockDomain", domain: "a.com" }])),
+      },
+    ];
     await refreshRulesets(true);
     expect(listener).toHaveBeenCalledTimes(2);
     off();
   });
 
   it("rejects a ruleset whose AAD doesn't match and keeps the last known version", async () => {
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     expect(isUrlBlocked("http://localhost/", await getEffectiveRules())).toBe(true);
 
@@ -174,7 +221,14 @@ describe("refreshRulesets", () => {
   });
 
   it("refuses a lower revision than the one held (a replay of an older, valid envelope)", async () => {
-    served = [{ id: "w", revision: 2, isDefault: false, envelope: await seal("w", 2, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 2,
+        isDefault: false,
+        envelope: await seal("w", 2, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     // The server replays revision 1, which was a valid ruleset with no rules.
     served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [])) }];
@@ -185,7 +239,14 @@ describe("refreshRulesets", () => {
   });
 
   it("a ruleset that never decrypted applies nothing", async () => {
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }]), toB64(generateAccountKey())) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }]), toB64(generateAccountKey())),
+      },
+    ];
     await refreshRulesets(true);
     expect(record?.rulesets).toEqual([]);
     expect(failedRulesetCount()).toBe(1);
@@ -199,7 +260,14 @@ describe("refreshRulesets", () => {
   });
 
   it("offline or a server error throws and keeps what was known", async () => {
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     failFetch = new TypeError("offline");
     await expect(refreshRulesets(true)).rejects.toThrow("offline");
@@ -211,7 +279,14 @@ describe("refreshRulesets", () => {
   });
 
   it("a server without rulesets means none, and drops what was stored", async () => {
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     supported = false;
     expect(await refreshRulesets(true)).toBe("unsupported");
@@ -238,7 +313,14 @@ describe("refreshRulesets", () => {
     served = [];
     await refreshRulesets(true);
     record = { ...record!, appliedFolderRules: { excluded: ["a"], included: [] } };
-    served = [{ id: "w", revision: 1, isDefault: false, envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])) }];
+    served = [
+      {
+        id: "w",
+        revision: 1,
+        isDefault: false,
+        envelope: await seal("w", 1, ws("W", [{ id: "1", kind: "blockLocal" }])),
+      },
+    ];
     await refreshRulesets(true);
     expect(record?.appliedFolderRules).toEqual({ excluded: ["a"], included: [] });
   });

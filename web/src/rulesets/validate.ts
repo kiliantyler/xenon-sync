@@ -17,7 +17,14 @@ export function newRuleId(): string {
     .replace(/\//g, "_");
 }
 
-export type RuleProblem = "empty" | "tooLong" | "invalidDomain" | "invalidPattern" | "duplicate" | "tooManyPatterns" | "tooManyRules";
+export type RuleProblem =
+  | "empty"
+  | "tooLong"
+  | "invalidDomain"
+  | "invalidPattern"
+  | "duplicate"
+  | "tooManyPatterns"
+  | "tooManyRules";
 
 /** Why a rule can't be added to `rules`, or `null` when it can. */
 export function checkNewRule(rules: Rule[], rule: Rule): RuleProblem | null {

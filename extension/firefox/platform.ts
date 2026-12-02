@@ -19,7 +19,7 @@ export function isSeparatorUrl(url: string | null | undefined): boolean {
 /** Longest URL Firefox's history.addUrl accepts (measured on Firefox 159). */
 export const FIREFOX_HISTORY_MAX_URL_LENGTH = 2000;
 
-const isSeparatorNode =(node: BookmarkNodeLike): boolean => node.type === "separator";
+const isSeparatorNode = (node: BookmarkNodeLike): boolean => node.type === "separator";
 
 type BadgeApi = ReturnType<Platform["toolbarAction"]>;
 

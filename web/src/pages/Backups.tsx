@@ -92,7 +92,9 @@ export default function Backups() {
           <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6 grid gap-4 sm:grid-cols-3">
             <div>
               <div className="text-xs uppercase tracking-wide text-slate-500">{t("backups.schedule")}</div>
-              <div dir="ltr" className="text-sm mt-1 font-mono text-start">{t("backups.cronValue", { cron: status.cron })}</div>
+              <div dir="ltr" className="text-sm mt-1 font-mono text-start">
+                {t("backups.cronValue", { cron: status.cron })}
+              </div>
             </div>
             <div>
               <div className="text-xs uppercase tracking-wide text-slate-500">{t("backups.nextRun")}</div>
@@ -122,7 +124,9 @@ export default function Backups() {
                   {status.files.map((f) => (
                     <tr key={f.name} className="border-t border-slate-100">
                       <td className="px-4 py-3">{formatDateTime(f.createdAt)}</td>
-                      <td className="px-4 py-3 text-slate-500">{t(`backups.kind.${f.kind}`, { defaultValue: f.kind })}</td>
+                      <td className="px-4 py-3 text-slate-500">
+                        {t(`backups.kind.${f.kind}`, { defaultValue: f.kind })}
+                      </td>
                       <td className="px-4 py-3 text-slate-500">{formatBytes(f.sizeBytes)}</td>
                       <td className="px-4 py-3 text-slate-400 font-mono text-xs break-all">{f.name}</td>
                     </tr>
@@ -174,7 +178,10 @@ export default function Backups() {
               {COMMANDS.map((c, i) => (
                 <li key={c.key} className={`px-4 py-3 ${i > 0 ? "border-t border-slate-100" : ""}`}>
                   <div className="text-sm text-slate-600">{t(`backups.cmd.${c.key}`)}</div>
-                  <code dir="ltr" className="block mt-1 font-mono text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded px-2 py-1 text-start break-all">
+                  <code
+                    dir="ltr"
+                    className="block mt-1 font-mono text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded px-2 py-1 text-start break-all"
+                  >
                     {c.command}
                   </code>
                 </li>

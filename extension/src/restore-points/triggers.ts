@@ -112,7 +112,8 @@ async function handleMassDelete(event: MassDeleteEvent): Promise<void> {
   if (isRestoreRunning()) return;
   const last = (await chrome.storage.local.get(LAST_MASS_DELETE_KEY))[LAST_MASS_DELETE_KEY] as number | undefined;
   if (last !== undefined && Date.now() - last < MASS_DELETE_MIN_INTERVAL_MS) return;
-  const mode: CaptureMode = event.origin === "local" ? { kind: "plus-removed", removed: event.removed } : { kind: "full" };
+  const mode: CaptureMode =
+    event.origin === "local" ? { kind: "plus-removed", removed: event.removed } : { kind: "full" };
   const hash = await makeAutomaticPoint("mass_delete", mode);
   if (hash !== undefined) await chrome.storage.local.set({ [LAST_MASS_DELETE_KEY]: Date.now() });
 }

@@ -23,6 +23,7 @@ const listeners = new Set<() => void>();
 
 function setState(next: VaultState): void {
   state = next;
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...listeners]) listener();
 }
 
@@ -39,8 +40,6 @@ export function clearVault(): void {
 }
 
 onLock(clearVault);
-
-
 
 /** Downloads the snapshot and decrypts it in a worker. A second call while one
  * is running is ignored. A no-op while locked. */

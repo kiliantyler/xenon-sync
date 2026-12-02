@@ -28,10 +28,7 @@ function StorageCard({ usedBytes, limitBytes }: { usedBytes: number; limitBytes:
         <span className="text-sm font-normal text-slate-400"> / {formatBytes(limitBytes)}</span>
       </div>
       <div className="w-full h-1.5 bg-slate-100 rounded-full mt-3 overflow-hidden">
-        <div
-          className={`h-full rounded-full ${barColor}`}
-          style={{ width: `${percent}%` }}
-        />
+        <div className={`h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
       </div>
       <div className="text-xs text-slate-400 mt-1">{t("dashboard.percentOfLimit", { percent })}</div>
     </div>
@@ -93,9 +90,7 @@ export default function Dashboard() {
         {!devices ? (
           <p className="text-sm text-slate-500">{t("common.loading")}</p>
         ) : activeDevices.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            {t("dashboard.noneRegistered")}
-          </p>
+          <p className="text-sm text-slate-500">{t("dashboard.noneRegistered")}</p>
         ) : (
           <table className="w-full text-sm">
             <thead>

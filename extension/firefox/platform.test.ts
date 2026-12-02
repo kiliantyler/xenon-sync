@@ -51,7 +51,9 @@ describe("Firefox separators", () => {
 
 describe("Firefox toolbar button", () => {
   it("is browserAction under Manifest V2", () => {
-    expect(platform.toolbarAction()).toBe((globalThis as unknown as { chrome: { browserAction: unknown } }).chrome.browserAction);
+    expect(platform.toolbarAction()).toBe(
+      (globalThis as unknown as { chrome: { browserAction: unknown } }).chrome.browserAction,
+    );
   });
 });
 
@@ -60,8 +62,14 @@ describe("Firefox host permissions", () => {
   // the host alone.
   it("leave the port out", () => {
     expect(platform.hostPermissionOrigins("http://localhost:5174")).toEqual(["http://localhost/*", "ws://localhost/*"]);
-    expect(platform.hostPermissionOrigins("https://sync.example.com:8443/")).toEqual(["https://sync.example.com/*", "wss://sync.example.com/*"]);
-    expect(platform.hostPermissionOrigins("https://sync.example.com")).toEqual(["https://sync.example.com/*", "wss://sync.example.com/*"]);
+    expect(platform.hostPermissionOrigins("https://sync.example.com:8443/")).toEqual([
+      "https://sync.example.com/*",
+      "wss://sync.example.com/*",
+    ]);
+    expect(platform.hostPermissionOrigins("https://sync.example.com")).toEqual([
+      "https://sync.example.com/*",
+      "wss://sync.example.com/*",
+    ]);
     expect(platform.hostPermissionOrigins("http://[::1]:8080")).toEqual(["http://[::1]/*", "ws://[::1]/*"]);
   });
 });

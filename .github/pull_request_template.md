@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] The relevant checks pass locally (server: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`; extension and web: `npm run typecheck`, `npm test`, `npm run build`).
+- [ ] The relevant checks pass locally (server: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`; extension and web: `pnpm run typecheck`, `pnpm test`, `pnpm run build`; root: `pnpm lint`, `pnpm fmt:check`).
 - [ ] Behavior changes come with tests.
 - [ ] If I added or changed a `sqlx::query!` family macro in `server/src`, I regenerated and committed `server/.sqlx/` (`cargo sqlx prepare`).
 - [ ] If I changed the wire format, an endpoint or the schema, I updated `docs/protocol.md` and the other affected docs.

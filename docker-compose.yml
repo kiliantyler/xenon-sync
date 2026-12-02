@@ -101,7 +101,9 @@ services:
 
   web:
     build:
-      context: ./web
+      # The repository root is the pnpm workspace the image installs from.
+      context: .
+      dockerfile: web/Dockerfile
       # VITE_API_BASE_URL is compiled into the static JS bundle by Vite at
       # build time, not read at container runtime — it must be a build arg,
       # not an `environment:` entry (docker compose does not evaluate

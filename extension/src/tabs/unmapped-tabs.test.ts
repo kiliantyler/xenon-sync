@@ -62,7 +62,9 @@ vi.mock("../sync/mapping", () => ({
   forgetMapping: vi.fn(),
   getOrCreateObjectId: vi.fn(async (type: string, localId: string) => `${type}-${localId}`),
   lookupChromiumLocalId: vi.fn(async () => undefined),
-  lookupObjectId: vi.fn(async (type: string, localId: string) => (type === "tab" ? mapped.get(localId) : `${type}-${localId}`)),
+  lookupObjectId: vi.fn(async (type: string, localId: string) =>
+    type === "tab" ? mapped.get(localId) : `${type}-${localId}`,
+  ),
 }));
 
 vi.mock("../sync/conflict", () => ({
@@ -73,7 +75,10 @@ vi.mock("../sync/conflict", () => ({
 }));
 
 const createLocalOperationsBatchMock = vi.fn(async (items: PendingLocalOperation[]) =>
-  items.map((_item, idx) => ({ operation: { operationId: `op-${idx}`, lamportTimestamp: idx + 1 }, deviceId: "device-1" })),
+  items.map((_item, idx) => ({
+    operation: { operationId: `op-${idx}`, lamportTimestamp: idx + 1 },
+    deviceId: "device-1",
+  })),
 );
 vi.mock("../sync/engine", () => ({
   createLocalOperationsBatch: (items: PendingLocalOperation[]) => createLocalOperationsBatchMock(items),
@@ -87,7 +92,8 @@ vi.mock("../api/client", () => ({
   fetchTabRestorePolicy: vi.fn(async () => "ask"),
 }));
 
-const { captureOpenTabs, flushTabEvents, registerCapture, resetCaptureStateForTesting, restoreTab } = await import("./index");
+const { captureOpenTabs, flushTabEvents, registerCapture, resetCaptureStateForTesting, restoreTab } =
+  await import("./index");
 
 function tab(id: number, url: string): chrome.tabs.Tab {
   return { id, windowId: 1, url, title: url, pinned: false, index: 0, active: false } as chrome.tabs.Tab;
@@ -115,7 +121,15 @@ describe("capturing tabs that have no object yet", () => {
   it("captures the tabs already open when capture starts, skipping unchanged ones", async () => {
     const known = tab(1, "https://known.test/");
     mapped.set("1", "tab-1");
-    recordedState.set("tab-1", { url: known.url, title: known.title, pinned: false, index: 0, windowObjectId: "window-1", active: false, groupObjectId: null });
+    recordedState.set("tab-1", {
+      url: known.url,
+      title: known.title,
+      pinned: false,
+      index: 0,
+      windowObjectId: "window-1",
+      active: false,
+      groupObjectId: null,
+    });
     chromeTabsQueryMock.mockResolvedValue([known, tab(2, "https://new.test/")]);
 
     registerCapture();
@@ -123,9 +137,7 @@ describe("capturing tabs that have no object yet", () => {
     captureOpenTabs();
     await vi.waitFor(() => expect(createLocalOperationsBatchMock).toHaveBeenCalled(), { timeout: 2_000 });
 
-    expect(stagedOps()).toEqual([
-      expect.objectContaining({ objectId: "tab-2", operationType: "create" }),
-    ]);
+    expect(stagedOps()).toEqual([expect.objectContaining({ objectId: "tab-2", operationType: "create" })]);
   });
 
   // After Disconnect + reconnect the listeners are still registered, so the

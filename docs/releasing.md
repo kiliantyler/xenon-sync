@@ -36,7 +36,7 @@ credentials, so it should be protected:
 5. In Settings → Branches, add a **protection rule for `main`** that requires
    pull requests and the status checks from `ci.yml` (`Server (fmt, clippy,
    tests)`, `Extension (typecheck, tests, build)`, `Web (typecheck, tests,
-   build)`, `Audit (npm, cargo)`). Require the `release-freeze` status on workflow changes.
+   build)`, `Lint (oxlint, oxfmt)`, `Audit (pnpm, cargo)`). Require the `release-freeze` status on workflow changes.
 
 ## Pinned dependencies
 

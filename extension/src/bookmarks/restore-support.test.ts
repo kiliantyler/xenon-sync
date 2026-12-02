@@ -113,7 +113,9 @@ describe("deleting a folder forgets what was inside it", () => {
     const work = byTitle.get("Work")!;
     const wikiChromiumId = byTitle.get("Wiki")!.chromiumId;
 
-    await applyOps(loaded, [{ objectType: "bookmarkFolder", objectId: work.objectId, operationType: "delete", payload: {} }]);
+    await applyOps(loaded, [
+      { objectType: "bookmarkFolder", objectId: work.objectId, operationType: "delete", payload: {} },
+    ]);
 
     expect(fake.has(folder)).toBe(false);
     expect((await loaded.db.getMappingsByLocalIds("bookmark", [work.chromiumId, wikiChromiumId])).size).toBe(0);
@@ -200,13 +202,23 @@ describe("a stale mapping does not block re-creating a node", () => {
         objectType: "bookmarkFolder",
         objectId: before.get("Work")!.objectId,
         operationType: "restore",
-        payload: { title: "Work", url: null, parent: before.get("Work")!.parentObjectId, position: before.get("Work")!.position! },
+        payload: {
+          title: "Work",
+          url: null,
+          parent: before.get("Work")!.parentObjectId,
+          position: before.get("Work")!.position!,
+        },
       },
       {
         objectType: "bookmark",
         objectId: wiki.objectId,
         operationType: "restore",
-        payload: { title: "Wiki", url: "https://example.com/wiki", parent: wiki.parentObjectId, position: wiki.position! },
+        payload: {
+          title: "Wiki",
+          url: "https://example.com/wiki",
+          parent: wiki.parentObjectId,
+          position: wiki.position!,
+        },
       },
     ]);
 
@@ -235,12 +247,12 @@ describe("a stale mapping does not block re-creating a node", () => {
     await loaded.bookmarks.backfillExisting();
     fake.remove(keep);
     await loaded.bookmarks.sweepStaleBookmarkMappingsOnce();
-    expect((await loaded.db.getMappingsByLocalIds("bookmark", [keep]))).toHaveProperty("size", 0);
+    expect(await loaded.db.getMappingsByLocalIds("bookmark", [keep])).toHaveProperty("size", 0);
     expect((await chrome.storage.local.get("bookmarkMappingSweepDone")).bookmarkMappingSweepDone).toBe(true);
 
     fake.remove(other);
     await loaded.bookmarks.sweepStaleBookmarkMappingsOnce();
-    expect((await loaded.db.getMappingsByLocalIds("bookmark", [other]))).toHaveProperty("size", 1);
+    expect(await loaded.db.getMappingsByLocalIds("bookmark", [other])).toHaveProperty("size", 1);
   });
 });
 

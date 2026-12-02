@@ -64,9 +64,7 @@ async function flushVisitEvents(items: QueuedVisitEvent[]): Promise<void> {
   // them live as well would upload them twice. The boundary is persisted
   // before capture is registered and kept after the import completes.
   const fresh =
-    device.historyBulkEndMs !== undefined
-      ? items.filter((item) => item.visitTime >= device.historyBulkEndMs!)
-      : items;
+    device.historyBulkEndMs !== undefined ? items.filter((item) => item.visitTime >= device.historyBulkEndMs!) : items;
   if (fresh.length === 0) return;
 
   // Rulesets (docs/protocol.md §17): a URL a rule blocks is never captured.

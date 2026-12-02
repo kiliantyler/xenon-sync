@@ -27,9 +27,8 @@ Chromium-based browsers on the same account.
 ## Build it yourself
 
 ```bash
-cd extension
-npm ci
-npm run build:firefox
+pnpm install --frozen-lockfile
+pnpm --dir extension run build:firefox
 ```
 
 The extension is written to `extension/dist-firefox/`. To try it, open

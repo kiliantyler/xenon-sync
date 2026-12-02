@@ -5,7 +5,13 @@
 // keeps its last known version; only an untouched Default (no envelope) is
 // "no rules".
 import { fetchOwnRulesets, serverSupportsRulesets, type OwnRulesetDto } from "../api/client";
-import { getDevice, getRulesetsRecord, putRulesetsRecord, type RulesetsRecord, type StoredRuleset } from "../storage/db";
+import {
+  getDevice,
+  getRulesetsRecord,
+  putRulesetsRecord,
+  type RulesetsRecord,
+  type StoredRuleset,
+} from "../storage/db";
 import { folderRulesOf, hasFolderRules, sameFolderRules, type EffectiveRules } from "./effective";
 import { NO_RULES, decryptRuleset, getLoadedRulesets, invalidateRulesetsMemory } from "./index";
 
@@ -39,7 +45,9 @@ let lastFetchAt = 0;
 function sameList(stored: StoredRuleset[], fetched: OwnRulesetDto[]): boolean {
   return (
     stored.length === fetched.length &&
-    stored.every((s, i) => s.id === fetched[i].id && s.revision === fetched[i].revision && s.isDefault === fetched[i].isDefault)
+    stored.every(
+      (s, i) => s.id === fetched[i].id && s.revision === fetched[i].revision && s.isDefault === fetched[i].isDefault,
+    )
   );
 }
 
@@ -83,14 +91,24 @@ async function doRefresh(force: boolean): Promise<RefreshOutcome> {
   const next: StoredRuleset[] = [];
   let failed = 0;
   for (const r of fetched) {
-    const stored: StoredRuleset = { id: r.id, revision: r.revision, isDefault: r.isDefault, envelope: r.envelope ?? null };
+    const stored: StoredRuleset = {
+      id: r.id,
+      revision: r.revision,
+      isDefault: r.isDefault,
+      envelope: r.envelope ?? null,
+    };
     // A revision never goes down. An older pair of (revision, envelope) is a
     // valid ciphertext, so the AAD alone can't tell it from a current one: a
     // server could replay it to lift a rule. The version already held stays.
     const held = known.get(r.id);
     if (held && r.revision < held.revision) {
       failed++;
-      console.error("Xenon Sync: ruleset revision went backwards; keeping the one held", r.id, r.revision, held.revision);
+      console.error(
+        "Xenon Sync: ruleset revision went backwards; keeping the one held",
+        r.id,
+        r.revision,
+        held.revision,
+      );
       next.push(held);
       continue;
     }
@@ -133,8 +151,11 @@ async function doRefresh(force: boolean): Promise<RefreshOutcome> {
 
 function announce(before: EffectiveRules, after: EffectiveRules): void {
   const changed =
-    before.hash !== after.hash || !sameFolderRules(folderRulesOf(before), folderRulesOf(after)) || hasFolderRules(before) !== hasFolderRules(after);
+    before.hash !== after.hash ||
+    !sameFolderRules(folderRulesOf(before), folderRulesOf(after)) ||
+    hasFolderRules(before) !== hasFolderRules(after);
   if (!changed) return;
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...listeners]) {
     try {
       listener(after);

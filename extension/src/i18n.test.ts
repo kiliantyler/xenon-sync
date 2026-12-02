@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  LANGUAGES,
-  createTranslator,
-  matchBrowserLanguages,
-  matchLanguageTag,
-  type Catalog,
-} from "./i18n";
+import { LANGUAGES, createTranslator, matchBrowserLanguages, matchLanguageTag, type Catalog } from "./i18n";
 
 const files = import.meta.glob<{ default: Catalog }>("../_locales/*/messages.json", { eager: true });
-const catalogs = new Map(
-  Object.entries(files).map(([path, module]) => [path.split("/")[2], module.default] as const),
-);
+const catalogs = new Map(Object.entries(files).map(([path, module]) => [path.split("/")[2], module.default] as const));
 
 function load(folder: string): Catalog {
   const catalog = catalogs.get(folder);
@@ -28,7 +20,11 @@ function placeholders(text: string): string[] {
 
 /** The plural groups of the English catalog: key stem -> forms. */
 function pluralStems(catalog: Catalog): Set<string> {
-  return new Set(Object.keys(catalog).filter((k) => PLURAL_SUFFIX.test(k)).map((k) => k.replace(PLURAL_SUFFIX, "")));
+  return new Set(
+    Object.keys(catalog)
+      .filter((k) => PLURAL_SUFFIX.test(k))
+      .map((k) => k.replace(PLURAL_SUFFIX, "")),
+  );
 }
 
 /** The categories a language really uses for whole numbers. */
@@ -50,7 +46,10 @@ describe("_locales", () => {
       const stems = pluralStems(english);
 
       it("translates every key of English (plural forms aside)", () => {
-        const plain = (c: Catalog) => Object.keys(c).filter((k) => !PLURAL_SUFFIX.test(k)).sort();
+        const plain = (c: Catalog) =>
+          Object.keys(c)
+            .filter((k) => !PLURAL_SUFFIX.test(k))
+            .sort();
         expect(plain(catalog)).toEqual(plain(english));
       });
 
@@ -84,7 +83,10 @@ describe("_locales", () => {
           const got = placeholders(entry.message);
           // A plural form may drop {count} (Arabic "two", "one"), nothing else.
           const allowedMissing = PLURAL_SUFFIX.test(key) ? ["{count}"] : [];
-          expect(got.filter((p) => !wanted.includes(p)), `${code}: ${key} adds a placeholder`).toEqual([]);
+          expect(
+            got.filter((p) => !wanted.includes(p)),
+            `${code}: ${key} adds a placeholder`,
+          ).toEqual([]);
           expect(
             wanted.filter((p) => !got.includes(p) && !allowedMissing.includes(p)),
             `${code}: ${key} drops a placeholder`,
@@ -104,7 +106,11 @@ describe("_locales", () => {
 
 describe("createTranslator", () => {
   it("interpolates, falls back to English and then to the key", () => {
-    const fr = createTranslator("de", { a: { message: "Hallo {name}" } }, { a: { message: "Hello {name}" }, b: { message: "Only English" } });
+    const fr = createTranslator(
+      "de",
+      { a: { message: "Hallo {name}" } },
+      { a: { message: "Hello {name}" }, b: { message: "Only English" } },
+    );
     expect(fr.t("a", { name: "Ada" })).toBe("Hallo Ada");
     expect(fr.t("b")).toBe("Only English");
     expect(fr.t("missing")).toBe("missing");

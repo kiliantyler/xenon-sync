@@ -65,7 +65,11 @@ export async function decryptRuleset(
 ): Promise<RulesetPlaintext> {
   assertSupportedEnvelopeVersion(envelope);
   const sdek = await getSdek(accountKey, envelope.keyVersion);
-  const value = decryptWithSdek(envelope, sdek, buildRulesetAad(rulesetId, revision)) as Partial<RulesetPlaintext> | null;
+  const value = decryptWithSdek(
+    envelope,
+    sdek,
+    buildRulesetAad(rulesetId, revision),
+  ) as Partial<RulesetPlaintext> | null;
   if (!value || value.v !== 1 || typeof value.name !== "string" || !Array.isArray(value.rules)) {
     throw new Error("malformed ruleset");
   }

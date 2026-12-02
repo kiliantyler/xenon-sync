@@ -138,7 +138,8 @@ real client IPs reach the rate limiter and when to narrow
 
 Run the server binary and PostgreSQL directly, and serve the dashboard's
 static files from a web server of your choice. You need a stable Rust
-toolchain with a C compiler, Node.js 22, and PostgreSQL 16.
+toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm
+(`corepack enable pnpm`), and PostgreSQL 16.
 
 ```bash
 git clone https://github.com/kiliantyler/xenon-sync.git
@@ -154,9 +155,9 @@ cd server
 SQLX_OFFLINE=true cargo build --release --locked
 
 # 3. Dashboard: builds static files into web/dist
-cd ../web
-npm ci
-npm run build
+cd ..
+pnpm install --frozen-lockfile
+pnpm --dir web run build
 ```
 
 Configure the server with a `.env` file in the directory you run it from (it
@@ -244,13 +245,12 @@ Pick one:
 - **From source:**
 
   ```bash
-  cd extension
-  npm ci
-  npm run build
+  pnpm install --frozen-lockfile
+  pnpm --dir extension run build
   ```
 
   Then load `extension/dist/` as an unpacked extension, as above.
-- **Firefox (from source):** build with `npm run build:firefox` and load it as described
+- **Firefox (from source):** build with `pnpm --dir extension run build:firefox` and load it as described
   in [`firefox.md`](firefox.md).
 
 ## 4. Connect your browser, and lock the server down

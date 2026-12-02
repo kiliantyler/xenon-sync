@@ -10,7 +10,14 @@ function p(o: string, t: string, parent: string, x: string, url?: string): Point
   return url === undefined ? { o, k: "f", t, p: parent, x } : { o, k: "b", t, u: url, p: parent, x };
 }
 
-function l(o: string, t: string, parent: string, x: string | undefined, url?: string, unmodifiable = false): LiveBookmarkNode {
+function l(
+  o: string,
+  t: string,
+  parent: string,
+  x: string | undefined,
+  url?: string,
+  unmodifiable = false,
+): LiveBookmarkNode {
   return {
     chromiumId: `c-${o}`,
     objectId: o,
@@ -45,7 +52,9 @@ describe("planRestore: merge", () => {
   });
 
   it("reverts a rename and a changed URL with one update of the changed fields", () => {
-    const point = { nodes: [p("a", "Old", BAR, "a0", "https://x.test/old"), p("b", "Same", BAR, "a1", "https://x.test/b")] };
+    const point = {
+      nodes: [p("a", "Old", BAR, "a0", "https://x.test/old"), p("b", "Same", BAR, "a1", "https://x.test/b")],
+    };
     const live = [l("a", "New", BAR, "a0", "https://x.test/old"), l("b", "Same", BAR, "a1", "https://x.test/other")];
     const plan = planRestore(point, live, "merge", "all");
     expect(plan.operations.map((o) => [o.objectId, o.operationType, o.payload])).toEqual([
@@ -55,7 +64,13 @@ describe("planRestore: merge", () => {
   });
 
   it("moves a node whose parent or position differs", () => {
-    const point = { nodes: [p("f", "F", BAR, "a0"), p("a", "A", "f", "a0", "https://x.test/a"), p("b", "B", BAR, "a1", "https://x.test/b")] };
+    const point = {
+      nodes: [
+        p("f", "F", BAR, "a0"),
+        p("a", "A", "f", "a0", "https://x.test/a"),
+        p("b", "B", BAR, "a1", "https://x.test/b"),
+      ],
+    };
     const live = [
       l("f", "F", BAR, "a0"),
       l("a", "A", BAR, "a0", "https://x.test/a"), // should be inside F
@@ -69,7 +84,12 @@ describe("planRestore: merge", () => {
   });
 
   it("treats a node with no recorded position as needing a move", () => {
-    const plan = planRestore({ nodes: [p("a", "A", BAR, "a0", "https://x.test/a")] }, [l("a", "A", BAR, undefined, "https://x.test/a")], "merge", "all");
+    const plan = planRestore(
+      { nodes: [p("a", "A", BAR, "a0", "https://x.test/a")] },
+      [l("a", "A", BAR, undefined, "https://x.test/a")],
+      "merge",
+      "all",
+    );
     expect(kinds(plan.operations)).toEqual(["move:A"]);
   });
 
@@ -105,7 +125,11 @@ describe("planRestore: merge", () => {
 
   it("orders restores, then updates, then moves", () => {
     const point = {
-      nodes: [p("a", "A2", BAR, "a0", "https://x.test/a"), p("b", "B", BAR, "a1", "https://x.test/b"), p("c", "C", BAR, "a2", "https://x.test/c")],
+      nodes: [
+        p("a", "A2", BAR, "a0", "https://x.test/a"),
+        p("b", "B", BAR, "a1", "https://x.test/b"),
+        p("c", "C", BAR, "a2", "https://x.test/c"),
+      ],
     };
     const live = [l("a", "A", BAR, "a0", "https://x.test/a"), l("b", "B", BAR, "zz", "https://x.test/b")];
     expect(kinds(planRestore(point, live, "merge", "all").operations)).toEqual(["restore:C", "update:A2", "move:B"]);
@@ -158,7 +182,11 @@ describe("planRestore: one folder", () => {
   };
 
   it("covers only the folder's subtree", () => {
-    const live = [l("top", "Top", BAR, "a0"), l("f", "F", "top", "a0"), l("fa", "FA-renamed", "f", "a0", "https://x.test/fa")];
+    const live = [
+      l("top", "Top", BAR, "a0"),
+      l("f", "F", "top", "a0"),
+      l("fa", "FA-renamed", "f", "a0", "https://x.test/fa"),
+    ];
     const plan = planRestore(point, live, "merge", "f");
     expect(kinds(plan.operations)).toEqual(["restore:FB", "update:FA"]);
   });
@@ -207,7 +235,9 @@ describe("planRestore: roots and samples", () => {
   });
 
   it("samples a few titles per kind", () => {
-    const nodes = Array.from({ length: 30 }, (_, i) => p(`n${i}`, `T${i}`, BAR, `a${i.toString(36).padStart(2, "0")}`, `https://x.test/${i}`));
+    const nodes = Array.from({ length: 30 }, (_, i) =>
+      p(`n${i}`, `T${i}`, BAR, `a${i.toString(36).padStart(2, "0")}`, `https://x.test/${i}`),
+    );
     const plan = planRestore({ nodes }, [], "merge", "all");
     expect(plan.counts.restored).toBe(30);
     expect(plan.sample.restored).toHaveLength(8);

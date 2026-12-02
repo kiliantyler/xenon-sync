@@ -20,7 +20,9 @@ export async function cacheDevices(devices: DeviceListEntry[]): Promise<void> {
 
 export async function cachedDeviceName(deviceId: string): Promise<string | undefined> {
   try {
-    const stored = (await chrome.storage.session.get(CACHE_KEY))[CACHE_KEY] as { id: string; name: string }[] | undefined;
+    const stored = (await chrome.storage.session.get(CACHE_KEY))[CACHE_KEY] as
+      | { id: string; name: string }[]
+      | undefined;
     return stored?.find((d) => d.id === deviceId)?.name;
   } catch {
     return undefined;

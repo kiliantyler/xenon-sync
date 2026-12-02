@@ -14,10 +14,7 @@ import { buildOperationAad, encryptPayload, UnsupportedEnvelopeVersionError } fr
 // `requeueInFlight` together, not in any single pure function.
 let store: Map<string, PendingOperationRecord>;
 
-function defaultGetPendingOperations(
-  limit = 200,
-  excludeIds?: ReadonlySet<string>,
-): PendingOperationRecord[] {
+function defaultGetPendingOperations(limit = 200, excludeIds?: ReadonlySet<string>): PendingOperationRecord[] {
   return [...store.values()]
     .filter((r) => r.state === "LOCAL_QUEUED" && (!excludeIds || !excludeIds.has(r.operation.operationId)))
     .slice(0, limit);
@@ -98,8 +95,19 @@ vi.mock("../api/client", () => ({
   fetchSnapshot: vi.fn(),
 }));
 
-const { uploadPending, runSyncCycle, clearSyncBlockedState, MAX_UPLOAD_ATTEMPTS, applySnapshot, downloadAndApply, shouldChainAnotherCycle, registerApplier, onStatusChange } = await import("./engine");
-const { getDevice, getPendingOperations, markAppliedBatch, getSyncState, updateSyncState, getAppliedOperationIds } = await import("../storage/db");
+const {
+  uploadPending,
+  runSyncCycle,
+  clearSyncBlockedState,
+  MAX_UPLOAD_ATTEMPTS,
+  applySnapshot,
+  downloadAndApply,
+  shouldChainAnotherCycle,
+  registerApplier,
+  onStatusChange,
+} = await import("./engine");
+const { getDevice, getPendingOperations, markAppliedBatch, getSyncState, updateSyncState, getAppliedOperationIds } =
+  await import("../storage/db");
 const { downloadChanges, ReauthRequiredError } = await import("../api/client");
 
 function pendingRecord(operationId: string): PendingOperationRecord {
@@ -404,9 +412,7 @@ describe("uploadPending head-of-line blocking and busy-spin prevention (EXT-01 f
     }
 
     uploadOperationsMock.mockImplementation(async (ops) => ({
-      accepted: ops
-        .filter((op) => op.operationId.startsWith("op-healthy-"))
-        .map((op) => op.operationId),
+      accepted: ops.filter((op) => op.operationId.startsWith("op-healthy-")).map((op) => op.operationId),
       duplicate: [],
       rejected: ops
         .filter((op) => op.operationId.startsWith("op-blocked-"))
@@ -452,9 +458,7 @@ describe("uploadPending head-of-line blocking and busy-spin prevention (EXT-01 f
     }
 
     uploadOperationsMock.mockImplementation(async (ops) => ({
-      accepted: ops
-        .filter((op) => op.operationId.startsWith("op-healthy-"))
-        .map((op) => op.operationId),
+      accepted: ops.filter((op) => op.operationId.startsWith("op-healthy-")).map((op) => op.operationId),
       duplicate: [],
       rejected: ops
         .filter((op) => op.operationId.startsWith("op-blocked-"))
@@ -1005,9 +1009,7 @@ describe("envelope version handling in downloadAndApply / applySnapshot", () => 
     );
     const container = { v: 1, bulkVersion: 2, visitCount: 1, segments: [segment] };
     vi.mocked(downloadChanges).mockResolvedValue({
-      operations: [
-        remoteOp("op-bulk", "h-1", container, { objectType: "historyVisit", operationType: "bulkImport" }),
-      ],
+      operations: [remoteOp("op-bulk", "h-1", container, { objectType: "historyVisit", operationType: "bulkImport" })],
       nextCursor: 6,
       hasMore: false,
     });
@@ -1051,7 +1053,16 @@ describe("envelope version handling in downloadAndApply / applySnapshot", () => 
     const snapshot = {
       snapshotCursor: 42,
       objects: [
-        { objectType: "bookmark" as const, objectId: "b-1", operationType: "create" as const, encryptionVersion: 1, payload: good.payload, lamportTimestamp: 1, deviceId: "dev-2", operationId: "op-1" },
+        {
+          objectType: "bookmark" as const,
+          objectId: "b-1",
+          operationType: "create" as const,
+          encryptionVersion: 1,
+          payload: good.payload,
+          lamportTimestamp: 1,
+          deviceId: "dev-2",
+          operationId: "op-1",
+        },
         {
           objectType: "bookmark" as const,
           objectId: "b-2",
@@ -1154,7 +1165,12 @@ describe("Lamport clock observes received operations (§4.2)", () => {
       objectId,
       operationType: "create" as const,
       encryptionVersion: 1,
-      payload: await encryptPayload({ title: objectId }, device.accountKey, 1, buildOperationAad("bookmark", objectId, "create")),
+      payload: await encryptPayload(
+        { title: objectId },
+        device.accountKey,
+        1,
+        buildOperationAad("bookmark", objectId, "create"),
+      ),
       serverCursor: 1,
       createdAt: new Date().toISOString(),
     };

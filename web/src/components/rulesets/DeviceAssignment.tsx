@@ -70,16 +70,30 @@ export default function DeviceAssignment({
           aria-label={t("rulesets.devicesSearch")}
           className={`${field} min-w-48 flex-1`}
         />
-        <select value={browser} onChange={(e) => setBrowser(e.target.value)} aria-label={t("common.browser")} className={field}>
-          <option value="">{t("common.browser")}: {t("rulesets.all")}</option>
+        <select
+          value={browser}
+          onChange={(e) => setBrowser(e.target.value)}
+          aria-label={t("common.browser")}
+          className={field}
+        >
+          <option value="">
+            {t("common.browser")}: {t("rulesets.all")}
+          </option>
           {browsers.map((b) => (
             <option key={b} value={b}>
               {b}
             </option>
           ))}
         </select>
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label={t("devices.platform")} className={field}>
-          <option value="">{t("devices.platform")}: {t("rulesets.all")}</option>
+        <select
+          value={platform}
+          onChange={(e) => setPlatform(e.target.value)}
+          aria-label={t("devices.platform")}
+          className={field}
+        >
+          <option value="">
+            {t("devices.platform")}: {t("rulesets.all")}
+          </option>
           {platforms.map((p) => (
             <option key={p} value={p}>
               {p}
@@ -88,13 +102,23 @@ export default function DeviceAssignment({
         </select>
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
-        <button type="button" onClick={() => setShown(true)} className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-50">
+        <button
+          type="button"
+          onClick={() => setShown(true)}
+          className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-50"
+        >
           {t("rulesets.selectShown")} ({formatNumber(shown.length)})
         </button>
-        <button type="button" onClick={() => setShown(false)} className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-50">
+        <button
+          type="button"
+          onClick={() => setShown(false)}
+          className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-50"
+        >
           {t("rulesets.clearShown")}
         </button>
-        <span className="text-slate-500">{t("rulesets.selectedCount", { n: formatNumber(selected.size), total: formatNumber(devices.length) })}</span>
+        <span className="text-slate-500">
+          {t("rulesets.selectedCount", { n: formatNumber(selected.size), total: formatNumber(devices.length) })}
+        </span>
       </div>
       <ul className="max-h-80 overflow-y-auto rounded border border-slate-200">
         {shown.slice(0, limit).map((d) => (
@@ -106,7 +130,10 @@ export default function DeviceAssignment({
                 {[d.browser, d.platform].filter(Boolean).join(" · ")}
               </span>
               {selected.has(d.id) && ignoresRulesets(d.extensionVersion) && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" title={t("rulesets.tooOldNote")}>
+                <span
+                  className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900"
+                  title={t("rulesets.tooOldNote")}
+                >
                   {t("rulesets.tooOld")}
                 </span>
               )}

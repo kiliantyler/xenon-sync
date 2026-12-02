@@ -18,6 +18,7 @@ const changeListeners = new Set<() => void>();
 const lockListeners = new Set<() => void>();
 
 function notify(): void {
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...changeListeners]) listener();
 }
 
@@ -70,6 +71,7 @@ export function lockVault(): void {
   if (accountKey) accountKey.fill(0);
   accountKey = null;
   stopIdleWatch();
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...lockListeners]) listener();
   notify();
 }

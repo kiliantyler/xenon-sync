@@ -30,7 +30,10 @@ scope.onmessage = async (event) => {
     const res = await fetch(`${apiBase}/sync/snapshot`, { credentials: "include" });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      scope.postMessage({ ok: false, failure: { kind: "http", status: res.status, code: body.error, message: body.message } });
+      scope.postMessage({
+        ok: false,
+        failure: { kind: "http", status: res.status, code: body.error, message: body.message },
+      });
       return;
     }
     const snapshot = (await res.json()) as SnapshotWire;

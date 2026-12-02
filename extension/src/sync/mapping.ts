@@ -20,10 +20,7 @@ function saveMapping(objectType: ObjectType, chromiumLocalId: string, objectId: 
 /** Returns the Xenon Sync objectId for a Chromium-local id, minting and
  * persisting a new one if needed (docs/protocol.md §1.1). The Chromium id
  * itself is never used as an objectId. */
-export async function getOrCreateObjectId(
-  objectType: ObjectType,
-  chromiumLocalId: string,
-): Promise<string> {
+export async function getOrCreateObjectId(objectType: ObjectType, chromiumLocalId: string): Promise<string> {
   const existing = await getMappingByLocalId(objectType, chromiumLocalId);
   if (existing) return existing.objectId;
 
@@ -39,10 +36,7 @@ export async function getOrCreateObjectId(
   return stored.objectId;
 }
 
-export async function lookupObjectId(
-  objectType: ObjectType,
-  chromiumLocalId: string,
-): Promise<string | undefined> {
+export async function lookupObjectId(objectType: ObjectType, chromiumLocalId: string): Promise<string | undefined> {
   return (await getMappingByLocalId(objectType, chromiumLocalId))?.objectId;
 }
 

@@ -30,11 +30,10 @@ import {
 
 const testAad = buildOperationAad("bookmark", "test-object-id", "create");
 
+// Salts travel as base64url (docs/protocol.md), which the native decoder
+// enforces; standard base64 would only pass on the lenient fallback path.
 function randomSaltB64(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
+  return toB64(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 // SEC-14: deriveMasterKey now rejects anything below DEFAULT_KDF_PARAMS, so
@@ -119,9 +118,7 @@ describe("deriveMasterKey (Argon2id)", () => {
 
   it("accepts params exactly at the floor (the production default)", async () => {
     const salt = randomSaltB64();
-    await expect(deriveMasterKey("password", salt, { m: 19456, t: 2, p: 1 })).resolves.toBeInstanceOf(
-      Uint8Array,
-    );
+    await expect(deriveMasterKey("password", salt, { m: 19456, t: 2, p: 1 })).resolves.toBeInstanceOf(Uint8Array);
   });
 });
 
@@ -355,16 +352,21 @@ describe("envelope versioning (frozen format)", () => {
 
 // --- Native base64 dispatch (spec §A / §3.2) --------------------------
 //
-// Neither node 20 (CI) nor node 22 (local dev) implements
-// Uint8Array.prototype.toBase64/fromBase64, so the feature-detect inside
-// useNative() is always false when these tests run for real — the native
-// branch is only exercised here via an installed polyfill. That's why the
-// non-conforming-polyfill test below matters most: it's the one proof that
-// a bogus/missing-option native implementation can never silently corrupt
-// output, since the real Chromium behavior can't be asserted in CI at all.
+// The Node in .node-version implements Uint8Array.prototype.toBase64 and
+// Uint8Array.fromBase64, so every test runs the real native branch unless it
+// installs a polyfill below. The non-conforming-polyfill test proves that a
+// bogus/missing-option native implementation can never silently corrupt
+// output. Each test's polyfill is undone by restoring whatever the runtime
+// had, never by deleting it, so later tests keep the real native methods.
+const nativeToBase64 = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64");
+const nativeFromBase64 = Object.getOwnPropertyDescriptor(Uint8Array, "fromBase64");
+function restore(target: object, key: string, descriptor: PropertyDescriptor | undefined): void {
+  if (descriptor) Object.defineProperty(target, key, descriptor);
+  else delete (target as Record<string, unknown>)[key];
+}
 afterEach(() => {
-  delete (Uint8Array.prototype as { toBase64?: unknown }).toBase64;
-  delete (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64;
+  restore(Uint8Array.prototype, "toBase64", nativeToBase64);
+  restore(Uint8Array, "fromBase64", nativeFromBase64);
   resetB64DetectionForTesting();
 });
 
@@ -432,9 +434,7 @@ describe("base64 conformance vectors", () => {
 
 describe("native base64 self-check dispatch", () => {
   it("selects native when a conforming polyfill is installed", () => {
-    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (
-      this: Uint8Array,
-    ) {
+    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (this: Uint8Array) {
       return referenceToB64(this);
     };
     (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = (s: string) =>
@@ -456,8 +456,7 @@ describe("native base64 self-check dispatch", () => {
       for (const b of this) binary += String.fromCharCode(b);
       return btoa(binary); // standard alphabet, padded — wrong on purpose
     };
-    (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = () =>
-      new Uint8Array([1, 2, 3]); // also wrong; must never be reached
+    (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = () => new Uint8Array([1, 2, 3]); // also wrong; must never be reached
     resetB64DetectionForTesting();
 
     expect(activeB64ImplForTesting()).toBe("fallback");
@@ -489,9 +488,7 @@ describe("native base64 self-check dispatch", () => {
     expect(fallbackEncoded).not.toMatch(/[+/=]/);
 
     // Native path via conforming polyfill.
-    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (
-      this: Uint8Array,
-    ) {
+    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (this: Uint8Array) {
       return referenceToB64(this);
     };
     (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = (s: string) =>
@@ -504,7 +501,9 @@ describe("native base64 self-check dispatch", () => {
   it("fromB64 accepts both padded and unpadded input on the fallback path", () => {
     const bytes = makeBytes(37); // arbitrary length that needs padding
     const unpadded = toB64Fallback(bytes);
-    const standard = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+    const standard = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
     expect(standard.endsWith("=")).toBe(true); // sanity: this input does pad
     expect(fromB64(unpadded)).toEqual(bytes);
     expect(fromB64(standard)).toEqual(bytes);
@@ -550,10 +549,20 @@ describe("login with device (docs/encryption.md §9.2)", () => {
     const approval = await encryptAccountKeyForRequest(toB64(generateAccountKey()), requester.publicKey, REQUEST_ID);
 
     await expect(
-      decryptAccountKeyFromApproval(attacker.privateKeyJwk, approval.approverPublicKey, approval.encryptedAccountKey, REQUEST_ID),
+      decryptAccountKeyFromApproval(
+        attacker.privateKeyJwk,
+        approval.approverPublicKey,
+        approval.encryptedAccountKey,
+        REQUEST_ID,
+      ),
     ).rejects.toThrow();
     await expect(
-      decryptAccountKeyFromApproval(requester.privateKeyJwk, attacker.publicKey, approval.encryptedAccountKey, REQUEST_ID),
+      decryptAccountKeyFromApproval(
+        requester.privateKeyJwk,
+        attacker.publicKey,
+        approval.encryptedAccountKey,
+        REQUEST_ID,
+      ),
     ).rejects.toThrow();
   });
 

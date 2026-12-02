@@ -8,7 +8,9 @@ import { toB64 } from "../crypto";
 const AK = toB64(crypto.getRandomValues(new Uint8Array(32)));
 const BAR = "00000000-0000-7000-8000-000000000001";
 
-let device: { deviceId: string; accountKey: string; accountKeyVersion: number; initialImportCompletedAt?: string } | undefined;
+let device:
+  | { deviceId: string; accountKey: string; accountKeyVersion: number; initialImportCompletedAt?: string }
+  | undefined;
 let settings: { syncBookmarks?: boolean; restorePointsAutomatic?: boolean };
 let supported: boolean;
 let live: LiveBookmarkTree;
@@ -35,7 +37,12 @@ function liveNode(id: string, title: string): LiveBookmarkNode {
 
 async function load() {
   vi.resetModules();
-  device = { deviceId: "dev-A", accountKey: AK, accountKeyVersion: 1, initialImportCompletedAt: "2026-01-01T00:00:00Z" };
+  device = {
+    deviceId: "dev-A",
+    accountKey: AK,
+    accountKeyVersion: 1,
+    initialImportCompletedAt: "2026-01-01T00:00:00Z",
+  };
   settings = { syncBookmarks: true, restorePointsAutomatic: true };
   supported = true;
   live = { nodes: [liveNode("1", "One")], unmapped: 0 };

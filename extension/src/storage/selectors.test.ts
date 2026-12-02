@@ -12,7 +12,14 @@ function tabRecord(objectId: string, overrides: Partial<RemoteObjectRecord> = {}
     objectId,
     objectType: "tab",
     originDeviceId: "device-b",
-    payload: { url: `https://example.com/${objectId}`, title: `Tab ${objectId}`, pinned: false, index: 0, windowObjectId: "w1", active: false },
+    payload: {
+      url: `https://example.com/${objectId}`,
+      title: `Tab ${objectId}`,
+      pinned: false,
+      index: 0,
+      windowObjectId: "w1",
+      active: false,
+    },
     deleted: 0,
     updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
@@ -115,7 +122,11 @@ describe("selectFieldStateGcCandidates (storage/db.ts's gcFieldStates)", () => {
 
   it("ignores non-liveness fields even if old", () => {
     const records = [
-      { ...livenessRecord("obj-title", "deleted", { recordedAt: THIRTY_ONE_DAYS_AGO }), field: "title", value: "Some Title" },
+      {
+        ...livenessRecord("obj-title", "deleted", { recordedAt: THIRTY_ONE_DAYS_AGO }),
+        field: "title",
+        value: "Some Title",
+      },
     ];
     expect(selectFieldStateGcCandidates(records, NOW - 30 * 24 * 60 * 60 * 1000)).toEqual([]);
   });
