@@ -31,7 +31,10 @@ let device: DeviceRecord | undefined;
 let retention: string = "unlimited";
 let syncHistory: boolean | undefined = undefined;
 const uploadOperationsMock = vi.fn<
-  (ops: LocalOperation[], timeoutMs?: number) => Promise<{
+  (
+    ops: LocalOperation[],
+    timeoutMs?: number,
+  ) => Promise<{
     accepted: string[];
     duplicate: string[];
     rejected: Array<{ operationId: string; reason: string }>;
@@ -126,7 +129,9 @@ async function expandBulk(container: BulkHistoryContainer, objectId: string): Pr
 
 function historyApi(): { addUrl: ReturnType<typeof vi.fn>; getVisits: ReturnType<typeof vi.fn> } {
   return (
-    globalThis as unknown as { chrome: { history: { addUrl: ReturnType<typeof vi.fn>; getVisits: ReturnType<typeof vi.fn> } } }
+    globalThis as unknown as {
+      chrome: { history: { addUrl: ReturnType<typeof vi.fn>; getVisits: ReturnType<typeof vi.fn> } };
+    }
   ).chrome.history;
 }
 
@@ -318,7 +323,11 @@ describe("bulk backfill: chunked import", () => {
     const now = Date.now();
     const visitCount = BULK_CHUNK_TARGET_VISITS + 1_000;
     installFakeChromeHistory([
-      { url: "https://hot.test", lastVisitTime: now, visitTimes: Array.from({ length: visitCount }, (_, i) => now - i) },
+      {
+        url: "https://hot.test",
+        lastVisitTime: now,
+        visitTimes: Array.from({ length: visitCount }, (_, i) => now - i),
+      },
     ]);
 
     await backfillExisting();
@@ -475,9 +484,9 @@ describe("bulk container versions (spec §C: bulkVersion 2)", () => {
     );
     for (const version of [1, 3]) {
       const container = { v: 1, bulkVersion: 1, visitCount: 1, segments: [{ ...envelope, v: version }] };
-      await expect(
-        expandBulk(container as never, TEST_BULK_OBJECT_ID),
-      ).rejects.toBeInstanceOf(UnsupportedEnvelopeVersionError);
+      await expect(expandBulk(container as never, TEST_BULK_OBJECT_ID)).rejects.toBeInstanceOf(
+        UnsupportedEnvelopeVersionError,
+      );
     }
   });
 
@@ -682,9 +691,7 @@ describe("bulk compression (spec §D: deflate-raw)", () => {
       resetDeflateSupportForTesting();
 
       const now = Date.now();
-      installFakeChromeHistory([
-        { url: "https://nostream.test", lastVisitTime: now, visitTimes: [now, now - 1000] },
-      ]);
+      installFakeChromeHistory([{ url: "https://nostream.test", lastVisitTime: now, visitTimes: [now, now - 1000] }]);
       const op = await collectSingleChunk(0);
       expect(op).not.toBeNull();
       const container = op!.payload as { codec?: string; bulkVersion: number };
@@ -852,9 +859,8 @@ describe("bulk paging cursor (fix B: correct cursor, no stall escalation)", () =
     expect(op).not.toBeNull();
     expect(op!.visitCount).toBe(600);
 
-    const chromeHistory = (
-      globalThis as unknown as { chrome: { history: { search: ReturnType<typeof vi.fn> } } }
-    ).chrome.history;
+    const chromeHistory = (globalThis as unknown as { chrome: { history: { search: ReturnType<typeof vi.fn> } } })
+      .chrome.history;
     // Bounded, not runaway: with 3 URLs and page size 5, this must resolve
     // in a small number of pages, not hang or loop indefinitely.
     expect(chromeHistory.search.mock.calls.length).toBeLessThan(50);
@@ -891,11 +897,7 @@ describe("bulk import window (fix A: fixed [cutoffMs, endMs))", () => {
 });
 
 describe("bulk peer expansion", () => {
-  function bulkOpFor(
-    objectId: string,
-    deviceId: string,
-    container: unknown,
-  ): { op: OperationOut; payload: unknown } {
+  function bulkOpFor(objectId: string, deviceId: string, container: unknown): { op: OperationOut; payload: unknown } {
     return {
       op: {
         operationId: "op-bulk-1",
@@ -920,7 +922,11 @@ describe("bulk peer expansion", () => {
     const now = Date.now();
     installFakeChromeHistory([
       { url: "https://a.test", lastVisitTime: now, visitTimes: Array.from({ length: 60 }, (_, i) => now - i * 1000) },
-      { url: "https://b.test", lastVisitTime: now - 1000, visitTimes: Array.from({ length: 40 }, (_, i) => now - 2000 - i * 1000) },
+      {
+        url: "https://b.test",
+        lastVisitTime: now - 1000,
+        visitTimes: Array.from({ length: 40 }, (_, i) => now - 2000 - i * 1000),
+      },
     ]);
     const op = await collectSingleChunk(0);
     expect(op).not.toBeNull();
@@ -938,7 +944,11 @@ describe("bulk peer expansion", () => {
     const now = Date.now();
     installFakeChromeHistory([
       { url: "https://a.test", lastVisitTime: now, visitTimes: Array.from({ length: 60 }, (_, i) => now - i * 1000) },
-      { url: "https://b.test", lastVisitTime: now - 1000, visitTimes: Array.from({ length: 40 }, (_, i) => now - 2000 - i * 1000) },
+      {
+        url: "https://b.test",
+        lastVisitTime: now - 1000,
+        visitTimes: Array.from({ length: 40 }, (_, i) => now - 2000 - i * 1000),
+      },
     ]);
     const op = await collectSingleChunk(0);
     expect(op).not.toBeNull();
@@ -1239,9 +1249,8 @@ describe("backfillExisting capture toggle", () => {
 
     await backfillExisting();
 
-    const chromeHistory = (
-      globalThis as unknown as { chrome: { history: { search: ReturnType<typeof vi.fn> } } }
-    ).chrome.history;
+    const chromeHistory = (globalThis as unknown as { chrome: { history: { search: ReturnType<typeof vi.fn> } } })
+      .chrome.history;
     expect(chromeHistory.search).not.toHaveBeenCalled();
     expect(uploadOperationsMock).not.toHaveBeenCalled();
   });
@@ -1258,9 +1267,8 @@ describe("backfillExisting visit-transition filter", () => {
   it("skips auto_subframe visits but keeps user-navigated ones", async () => {
     const now = Date.now();
     installFakeChromeHistory([{ url: "https://m.test", lastVisitTime: now, visitTimes: [now, now - 1000] }]);
-    const getVisits = (
-      globalThis as unknown as { chrome: { history: { getVisits: ReturnType<typeof vi.fn> } } }
-    ).chrome.history.getVisits;
+    const getVisits = (globalThis as unknown as { chrome: { history: { getVisits: ReturnType<typeof vi.fn> } } }).chrome
+      .history.getVisits;
     getVisits.mockImplementation(async () => [
       { id: "u", visitId: "1", referringVisitId: "0", visitTime: now, transition: "auto_subframe" },
       { id: "u", visitId: "2", referringVisitId: "0", visitTime: now - 1000, transition: "link" },
@@ -1317,7 +1325,9 @@ describe("importOlderHistory (retention widened after the initial import)", () =
     const now = Date.now();
     device = completedDevice(now);
     retention = "unlimited";
-    installFakeChromeHistory([{ url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] }]);
+    installFakeChromeHistory([
+      { url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] },
+    ]);
 
     await importOlderHistory();
     expect(uploadedOps()).toHaveLength(1);
@@ -1331,7 +1341,9 @@ describe("importOlderHistory (retention widened after the initial import)", () =
     const now = Date.now();
     device = completedDevice(now);
     retention = "7d";
-    installFakeChromeHistory([{ url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] }]);
+    installFakeChromeHistory([
+      { url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] },
+    ]);
 
     await importOlderHistory();
 
@@ -1343,7 +1355,9 @@ describe("importOlderHistory (retention widened after the initial import)", () =
     const now = Date.now();
     device = completedDevice(now, { initialImportCompletedAt: undefined });
     retention = "unlimited";
-    installFakeChromeHistory([{ url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] }]);
+    installFakeChromeHistory([
+      { url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] },
+    ]);
 
     await importOlderHistory();
 
@@ -1356,7 +1370,9 @@ describe("importOlderHistory (retention widened after the initial import)", () =
     device = completedDevice(now);
     retention = "unlimited";
     syncHistory = false;
-    installFakeChromeHistory([{ url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] }]);
+    installFakeChromeHistory([
+      { url: "https://old.test", lastVisitTime: now - 40 * DAY, visitTimes: [now - 40 * DAY] },
+    ]);
 
     await importOlderHistory();
 

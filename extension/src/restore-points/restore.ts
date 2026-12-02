@@ -29,14 +29,15 @@ import {
   UnsupportedRestorePointVersionError,
   type PointPlaintext,
 } from "./format";
-import { planRestore, UnknownRestoreScopeError, type RestorePlan, type RestoreMode, type RestoreScope } from "./planner";
-import { BookmarksNotReadyError } from "./snapshot";
 import {
-  getRestoreProgress,
-  isRestoreRunning,
-  RestoreError,
-  setRestoreProgress,
-} from "./state";
+  planRestore,
+  UnknownRestoreScopeError,
+  type RestorePlan,
+  type RestoreMode,
+  type RestoreScope,
+} from "./planner";
+import { BookmarksNotReadyError } from "./snapshot";
+import { getRestoreProgress, isRestoreRunning, RestoreError, setRestoreProgress } from "./state";
 
 export interface RestoreRequest {
   pointId: string;
@@ -272,10 +273,16 @@ async function uploadPreRestorePoint(): Promise<RestorePointMeta> {
         return await createUploadedRestorePoint("manual", { kind: "full" });
       } catch (retryErr) {
         if (retryErr instanceof BookmarksNotReadyError) throw retryErr;
-        throw new RestoreError("pre_restore_failed", "Could not save a copy of your bookmarks first, so nothing was restored.");
+        throw new RestoreError(
+          "pre_restore_failed",
+          "Could not save a copy of your bookmarks first, so nothing was restored.",
+        );
       }
     }
     if (err instanceof BookmarksNotReadyError) throw err;
-    throw new RestoreError("pre_restore_failed", "Could not save a copy of your bookmarks first, so nothing was restored.");
+    throw new RestoreError(
+      "pre_restore_failed",
+      "Could not save a copy of your bookmarks first, so nothing was restored.",
+    );
   }
 }

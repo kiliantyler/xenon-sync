@@ -17,7 +17,13 @@ const folder = (id: string, parent: string | null, position: string, title = id)
   parent,
   position,
 });
-const bookmark = (id: string, parent: string | null, position: string, title = id, url = `https://${id}.test/`): VaultBookmark => ({
+const bookmark = (
+  id: string,
+  parent: string | null,
+  position: string,
+  title = id,
+  url = `https://${id}.test/`,
+): VaultBookmark => ({
   id,
   title,
   url,
@@ -45,7 +51,15 @@ describe("search", () => {
         terms,
       ),
     ).toHaveLength(2);
-    expect(filterBookmarks([bookmark("a", null, "a", "Zed", "https://example.com/"), bookmark("b", null, "b", "Alpha", "https://example.org/")], terms).map((b) => b.id)).toEqual(["b", "a"]);
+    expect(
+      filterBookmarks(
+        [
+          bookmark("a", null, "a", "Zed", "https://example.com/"),
+          bookmark("b", null, "b", "Alpha", "https://example.org/"),
+        ],
+        terms,
+      ).map((b) => b.id),
+    ).toEqual(["b", "a"]);
   });
 });
 
@@ -78,7 +92,14 @@ describe("buildBookmarkTree", () => {
 });
 
 describe("groupTabs", () => {
-  const tab = (id: string, deviceId: string, windowId: string, index: number, groupId: string | null = null, title = id): VaultTab => ({
+  const tab = (
+    id: string,
+    deviceId: string,
+    windowId: string,
+    index: number,
+    groupId: string | null = null,
+    title = id,
+  ): VaultTab => ({
     id,
     deviceId,
     windowId,
@@ -100,7 +121,12 @@ describe("groupTabs", () => {
       {
         windows,
         tabGroups,
-        tabs: [tab("a", "d1", "w1", 1, "g1"), tab("b", "d1", "w1", 0), tab("c", "d1", "w2", 0), tab("d", "d2", "w9", 0, "missing")],
+        tabs: [
+          tab("a", "d1", "w1", 1, "g1"),
+          tab("b", "d1", "w1", 0),
+          tab("c", "d1", "w2", 0),
+          tab("d", "d2", "w9", 0, "missing"),
+        ],
       },
       [],
     );
@@ -129,7 +155,15 @@ describe("safeHref", () => {
   it("links web addresses only", () => {
     expect(safeHref("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
     expect(safeHref("http://example.com")).toBe("http://example.com/");
-    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<b>x</b>", "chrome://settings", "file:///etc/passwd", "not a url", ""]) {
+    for (const url of [
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "data:text/html,<b>x</b>",
+      "chrome://settings",
+      "file:///etc/passwd",
+      "not a url",
+      "",
+    ]) {
       expect(safeHref(url), url).toBeNull();
     }
   });

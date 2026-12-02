@@ -82,14 +82,16 @@ describe("keyring", () => {
 });
 
 // Every non-test source file in this folder, as text.
-const sources = import.meta.glob(["./*.ts", "!./*.test.ts"], { query: "?raw", import: "default", eager: true }) as Record<
-  string,
-  string
->;
+const sources = import.meta.glob(["./*.ts", "!./*.test.ts"], {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
 
 describe("no browser storage", () => {
   it("is not referenced by any vault source file", () => {
-    const names = /localStorage|sessionStorage|indexedDB|IDBFactory|\bcaches\b|CacheStorage|serviceWorker|document\.cookie/;
+    const names =
+      /localStorage|sessionStorage|indexedDB|IDBFactory|\bcaches\b|CacheStorage|serviceWorker|document\.cookie/;
     expect(Object.keys(sources)).toContain("./keyring.ts");
     for (const [file, text] of Object.entries(sources)) {
       const code = text

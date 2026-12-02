@@ -84,7 +84,14 @@ async function launch(label) {
     executablePath: BROWSER,
     headless: false,
     viewport: { width: 1200, height: 900 },
-    args: ["--headless=new", "--lang=en-US", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, "--no-first-run", "--no-default-browser-check"],
+    args: [
+      "--headless=new",
+      "--lang=en-US",
+      `--disable-extensions-except=${EXT}`,
+      `--load-extension=${EXT}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+    ],
   });
   const dev = { label, ctx };
   const watch = (sw) => sw.on("console", (m) => appendFileSync(LOG, `[${label} worker ${m.type()}] ${m.text()}\n`));
@@ -130,16 +137,23 @@ async function connect(dev, deviceName) {
 
 const syncNow = (popup) => popup.evaluate(() => chrome.runtime.sendMessage({ type: "SYNC_NOW" }));
 async function syncUntil(popups, predicate, timeout = 90_000) {
-  return waitFor(async () => {
-    for (const p of popups) await syncNow(p).catch(() => {});
-    return predicate();
-  }, { timeout });
+  return waitFor(
+    async () => {
+      for (const p of popups) await syncNow(p).catch(() => {});
+      return predicate();
+    },
+    { timeout },
+  );
 }
 const countUrl = (dev, url) => dev.sw.evaluate((url) => chrome.bookmarks.search({ url }).then((r) => r.length), url);
 const foldersTitled = (dev, title) =>
   dev.sw.evaluate((title) => chrome.bookmarks.search({ title }).then((r) => r.filter((n) => !n.url)), title);
 const inHistory = (dev, url) =>
-  dev.sw.evaluate((url) => chrome.history.search({ text: url, startTime: 0, maxResults: 20 }).then((r) => r.some((i) => i.url === url)), url);
+  dev.sw.evaluate(
+    (url) =>
+      chrome.history.search({ text: url, startTime: 0, maxResults: 20 }).then((r) => r.some((i) => i.url === url)),
+    url,
+  );
 async function makeFolder(dev, title, bookmarkUrl) {
   return dev.sw.evaluate(
     async ({ title, bookmarkUrl, parentId }) => {
@@ -165,7 +179,13 @@ async function openRulesets(page) {
 const addRuleKind = (page, kind) => page.locator('select[aria-label="Add a rule"]').selectOption(kind);
 async function saveRules(page, button = "Save") {
   await page.getByRole("button", { name: button, exact: true }).click();
-  return page.getByText("Saved.", { exact: true }).waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  return page
+    .getByText("Saved.", { exact: true })
+    .waitFor({ timeout: 30_000 })
+    .then(
+      () => true,
+      () => false,
+    );
 }
 
 const devices = [];
@@ -201,26 +221,36 @@ try {
 
   // Dashboard: the Default ruleset gets the folder rule and a pattern.
   await openRulesets(dash);
-  check("dashboard: Default ruleset is listed first", (await dash.locator("ul button[aria-pressed]").first().innerText()).includes("Default"));
+  check(
+    "dashboard: Default ruleset is listed first",
+    (await dash.locator("ul button[aria-pressed]").first().innerText()).includes("Default"),
+  );
   await addRuleKind(dash, "excludeFolder");
   const search = dash.getByLabel("Search folders");
   // The Vault shows A's folders once A's upload reached the server.
-  const pickerReady = await waitFor(async () => {
-    if (!(await search.isVisible().catch(() => false))) {
+  const pickerReady = await waitFor(
+    async () => {
+      if (!(await search.isVisible().catch(() => false))) {
+        await syncNow(ca.popup).catch(() => {});
+        await openRulesets(dash);
+        await addRuleKind(dash, "excludeFolder");
+        return false;
+      }
+      await search.fill(RUN);
+      const labels = await dash.locator("ul li span[title]").allInnerTexts();
+      if (labels.some((l) => l.includes(PERSONAL)) && labels.some((l) => l.includes(WORK_FOLDER))) return labels;
       await syncNow(ca.popup).catch(() => {});
       await openRulesets(dash);
       await addRuleKind(dash, "excludeFolder");
       return false;
-    }
-    await search.fill(RUN);
-    const labels = await dash.locator("ul li span[title]").allInnerTexts();
-    if (labels.some((l) => l.includes(PERSONAL)) && labels.some((l) => l.includes(WORK_FOLDER))) return labels;
-    await syncNow(ca.popup).catch(() => {});
-    await openRulesets(dash);
-    await addRuleKind(dash, "excludeFolder");
-    return false;
-  }, { timeout: 120_000, interval: 3_000 });
-  check("folder picker: lists the folders synced from A", !!pickerReady, Array.isArray(pickerReady) ? pickerReady.join(" | ") : "");
+    },
+    { timeout: 120_000, interval: 3_000 },
+  );
+  check(
+    "folder picker: lists the folders synced from A",
+    !!pickerReady,
+    Array.isArray(pickerReady) ? pickerReady.join(" | ") : "",
+  );
   await dash.locator("li", { hasText: PERSONAL }).getByRole("button", { name: "Don't sync" }).click();
   check("dashboard: the folder rule is added", await dash.getByText(`Don't sync folder:`).first().isVisible());
   await addRuleKind(dash, "blockPattern");
@@ -237,7 +267,11 @@ try {
   check("bookmarks: B does not receive A's excluded folder's contents", (await countUrl(b, P_URL)) === 0);
   // Give B's first import time to upload whatever it would.
   await syncUntil([cb.popup, ca.popup], async () => false, 20_000);
-  check("bookmarks: B's own copy of the excluded folder is not uploaded", (await countUrl(a, PB_URL)) === 0, `A has ${await countUrl(a, PB_URL)}`);
+  check(
+    "bookmarks: B's own copy of the excluded folder is not uploaded",
+    (await countUrl(a, PB_URL)) === 0,
+    `A has ${await countUrl(a, PB_URL)}`,
+  );
   check("bookmarks: B's own excluded folder stays on B", (await countUrl(b, PB_URL)) === 1);
 
   // A second ruleset, Social, with B in it as well as in Default.
@@ -250,15 +284,30 @@ try {
   check("dashboard: Social ruleset is created", await saveRules(dash, "Create ruleset"));
   await dash.locator("label", { hasText: "E2E device B" }).locator('input[type="checkbox"]').check();
   await dash.getByRole("button", { name: "Save devices" }).click();
-  check("dashboard: B is assigned to Social", await dash.getByText("Devices saved.").waitFor({ timeout: 30_000 }).then(() => true, () => false));
+  check(
+    "dashboard: B is assigned to Social",
+    await dash
+      .getByText("Devices saved.")
+      .waitFor({ timeout: 30_000 })
+      .then(
+        () => true,
+        () => false,
+      ),
+  );
 
-  const popupLine = await waitFor(async () => {
-    await syncNow(cb.popup).catch(() => {});
-    await cb.popup.reload();
-    await cb.popup.waitForSelector(".status-card", { timeout: 15_000 }).catch(() => {});
-    const text = await cb.popup.locator("#rulesets-line").innerText().catch(() => "");
-    return /Default/.test(text) && /Social/.test(text) ? text : false;
-  }, { timeout: 90_000, interval: 3_000 });
+  const popupLine = await waitFor(
+    async () => {
+      await syncNow(cb.popup).catch(() => {});
+      await cb.popup.reload();
+      await cb.popup.waitForSelector(".status-card", { timeout: 15_000 }).catch(() => {});
+      const text = await cb.popup
+        .locator("#rulesets-line")
+        .innerText()
+        .catch(() => "");
+      return /Default/.test(text) && /Social/.test(text) ? text : false;
+    },
+    { timeout: 90_000, interval: 3_000 },
+  );
   check("popup: B shows both its rulesets", !!popupLine, String(popupLine));
 
   // History on B: the pattern (Default) and the domain (Social) are kept out.
@@ -268,7 +317,10 @@ try {
   await syncUntil([cb.popup, ca.popup], async () => false, 10_000);
   check("history: a visit matching Default's pattern stays off the account", !(await inHistory(a, PATTERN_URL)));
   check("history: a visit to Social's blocked domain stays off the account", !(await inHistory(a, DOMAIN_URL)));
-  check("history: B's own browser history keeps the blocked visits", (await inHistory(b, PATTERN_URL)) && (await inHistory(b, DOMAIN_URL)));
+  check(
+    "history: B's own browser history keeps the blocked visits",
+    (await inHistory(b, PATTERN_URL)) && (await inHistory(b, DOMAIN_URL)),
+  );
 
   // Dashboard: per-device test.
   await openRulesets(dash);
@@ -276,12 +328,22 @@ try {
   await dash.getByRole("button", { name: /E2E device B/ }).click();
   await dash.getByLabel("https://example.com/page").fill(DOMAIN_URL);
   await dash.getByRole("button", { name: "Test", exact: true }).click();
-  const verdict = await dash.getByRole("status").innerText().catch(() => "");
-  check("dashboard: the device test names the blocking rule and ruleset", /Blocked by/.test(verdict) && /Social/.test(verdict), verdict);
+  const verdict = await dash
+    .getByRole("status")
+    .innerText()
+    .catch(() => "");
+  check(
+    "dashboard: the device test names the blocking rule and ruleset",
+    /Blocked by/.test(verdict) && /Social/.test(verdict),
+    verdict,
+  );
   await dash.getByRole("button", { name: /E2E device A/ }).click();
   await dash.getByLabel("https://example.com/page").fill(DOMAIN_URL);
   await dash.getByRole("button", { name: "Test", exact: true }).click();
-  const verdictA = await dash.getByRole("status").innerText().catch(() => "");
+  const verdictA = await dash
+    .getByRole("status")
+    .innerText()
+    .catch(() => "");
   check("dashboard: the same address is allowed on A (not in Social)", /Not blocked/.test(verdictA), verdictA);
 
   // Lift the folder rule: both Personal folders merge, nothing is duplicated.
@@ -294,11 +356,22 @@ try {
     150_000,
   );
   check("bookmarks: lifting the rule brings A's excluded bookmark to B", (await countUrl(b, P_URL)) === 1);
-  check("bookmarks: lifting the rule uploads B's own bookmark to A", (await countUrl(a, PB_URL)) === 1, merged ? "" : `A has ${await countUrl(a, PB_URL)}`);
+  check(
+    "bookmarks: lifting the rule uploads B's own bookmark to A",
+    (await countUrl(a, PB_URL)) === 1,
+    merged ? "" : `A has ${await countUrl(a, PB_URL)}`,
+  );
   const foldersA = (await foldersTitled(a, PERSONAL)).length;
   const foldersB = (await foldersTitled(b, PERSONAL)).length;
-  check("bookmarks: one Personal folder on each device after the merge", foldersA === 1 && foldersB === 1, `A ${foldersA}, B ${foldersB}`);
-  check("bookmarks: no bookmark is duplicated", (await countUrl(a, P_URL)) === 1 && (await countUrl(b, PB_URL)) === 1 && (await countUrl(b, W_URL)) === 1);
+  check(
+    "bookmarks: one Personal folder on each device after the merge",
+    foldersA === 1 && foldersB === 1,
+    `A ${foldersA}, B ${foldersB}`,
+  );
+  check(
+    "bookmarks: no bookmark is duplicated",
+    (await countUrl(a, P_URL)) === 1 && (await countUrl(b, PB_URL)) === 1 && (await countUrl(b, W_URL)) === 1,
+  );
 } catch (e) {
   check("test ran to completion", false, e.message.split("\n")[0]);
 } finally {
@@ -312,7 +385,9 @@ const extensionProblems = readFileSync(LOG, "utf8")
 check(
   "extension: no errors or warnings in its console",
   extensionProblems.length === 0,
-  extensionProblems.length ? `${extensionProblems.length}:\n    ${[...new Set(extensionProblems)].slice(0, 20).join("\n    ")}` : "",
+  extensionProblems.length
+    ? `${extensionProblems.length}:\n    ${[...new Set(extensionProblems)].slice(0, 20).join("\n    ")}`
+    : "",
 );
 
 const failed = results.filter((r) => !r.ok).length;

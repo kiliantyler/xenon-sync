@@ -24,7 +24,10 @@ export interface DecryptedRuleset {
 
 /** Decrypts every ruleset the server returned. An untouched Default (no
  * envelope) is an empty ruleset; one that fails to decrypt has no plaintext. */
-export async function decryptRulesets(accountKey: Uint8Array, entries: api.RulesetEntry[]): Promise<DecryptedRuleset[]> {
+export async function decryptRulesets(
+  accountKey: Uint8Array,
+  entries: api.RulesetEntry[],
+): Promise<DecryptedRuleset[]> {
   return Promise.all(
     entries.map(async (e) => {
       let plaintext: RulesetPlaintext | null;
@@ -98,7 +101,11 @@ export function findBlockingRule(input: string, deviceId: string, rulesets: Decr
 /** Numeric dotted comparison of two versions, ignoring a pre-release suffix.
  * Negative when `a < b`. */
 export function compareVersions(a: string, b: string): number {
-  const parts = (v: string) => v.split(/[-+]/, 1)[0].split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const parts = (v: string) =>
+    v
+      .split(/[-+]/, 1)[0]
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
   const pa = parts(a);
   const pb = parts(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {

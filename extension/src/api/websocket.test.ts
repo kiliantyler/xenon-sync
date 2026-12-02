@@ -9,7 +9,9 @@ vi.stubGlobal("chrome", {
   storage: {
     session: {
       get: vi.fn(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, sessionStore.get(k)]))),
-      set: vi.fn(async (obj: Record<string, unknown>) => void Object.entries(obj).forEach(([k, v]) => sessionStore.set(k, v))),
+      set: vi.fn(
+        async (obj: Record<string, unknown>) => void Object.entries(obj).forEach(([k, v]) => sessionStore.set(k, v)),
+      ),
       remove: vi.fn(async (k: string) => void sessionStore.delete(k)),
     },
   },
@@ -27,7 +29,7 @@ vi.mock("../storage/db", () => ({
 }));
 
 vi.mock("./client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./client")>(),
+  ...(await importOriginal<typeof import("./client")>()),
   fetchSettings: vi.fn(async () => ({ tabRestorePolicy: "disabled" })),
   invalidateSettingsCache: vi.fn(async () => {}),
   refreshAccessToken: vi.fn(async () => "tok"),

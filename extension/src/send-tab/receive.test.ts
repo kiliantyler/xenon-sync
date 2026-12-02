@@ -14,7 +14,9 @@ vi.stubGlobal("chrome", {
   storage: {
     session: {
       get: vi.fn(async (key: string) => ({ [key]: sessionStore.get(key) })),
-      set: vi.fn(async (obj: Record<string, unknown>) => void Object.entries(obj).forEach(([k, v]) => sessionStore.set(k, v))),
+      set: vi.fn(
+        async (obj: Record<string, unknown>) => void Object.entries(obj).forEach(([k, v]) => sessionStore.set(k, v)),
+      ),
     },
     local: { get: vi.fn(async () => ({})) },
   },
@@ -34,9 +36,7 @@ vi.mock("../i18n", () => ({
 
 const { handleTabSend, resetReceiveQueueForTesting } = await import("./receive");
 
-async function frame(
-  over: { id?: string; from?: string; to?: string; payload?: unknown; aadId?: string } = {},
-) {
+async function frame(over: { id?: string; from?: string; to?: string; payload?: unknown; aadId?: string } = {}) {
   const id = over.id ?? crypto.randomUUID();
   const from = over.from ?? SENDER;
   const payload = over.payload ?? { url: "https://example.com/page", title: "Example", sentAt: Date.now() };

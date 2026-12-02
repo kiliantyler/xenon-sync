@@ -269,9 +269,7 @@ describe("remote visit apply: replay into the browser's history", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const batch = batchAppliers.get("historyVisit");
-      await expect(
-        batch!([remoteVisitOp("remote-bad", "device-2", "https://bad.test/page")]),
-      ).resolves.toBeUndefined();
+      await expect(batch!([remoteVisitOp("remote-bad", "device-2", "https://bad.test/page")])).resolves.toBeUndefined();
       expect(addUrlMock).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();

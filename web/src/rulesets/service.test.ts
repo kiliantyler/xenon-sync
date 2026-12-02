@@ -39,7 +39,15 @@ describe("decryptRulesets", () => {
     const out = await service.decryptRulesets(accountKey, [
       { id: "id-def", revision: 1, isDefault: true, envelope: null, deviceIds: ["d1"], createdAt: "", updatedAt: "" },
       { id: "id-work", revision: 2, isDefault: false, envelope: good, deviceIds: [], createdAt: "", updatedAt: "" },
-      { id: "id-bad", revision: 4, isDefault: false, envelope: wrongRevision, deviceIds: [], createdAt: "", updatedAt: "" },
+      {
+        id: "id-bad",
+        revision: 4,
+        isDefault: false,
+        envelope: wrongRevision,
+        deviceIds: [],
+        createdAt: "",
+        updatedAt: "",
+      },
     ]);
     expect(out[0].plaintext).toEqual({ v: 1, name: "Default", rules: [] });
     expect(out[1].plaintext?.name).toBe("Work");
@@ -51,9 +59,15 @@ describe("saving", () => {
   it("creates revision 1 under a client-chosen id, encrypted for that id", async () => {
     const { service, codec } = await load();
     fetchMock
-      .mockResolvedValueOnce(json({ id: "u", email: "e", accountKeyVersion: 1, wrappedAk: "", kdfSalt: "", kdfParams: {} }))
+      .mockResolvedValueOnce(
+        json({ id: "u", email: "e", accountKeyVersion: 1, wrappedAk: "", kdfSalt: "", kdfParams: {} }),
+      )
       .mockResolvedValueOnce(json({}, 201));
-    await service.createRuleset(accountKey, { v: 1, name: "Social", rules: [{ id: "a", kind: "blockDomain", domain: "facebook.com" }] });
+    await service.createRuleset(accountKey, {
+      v: 1,
+      name: "Social",
+      rules: [{ id: "a", kind: "blockDomain", domain: "facebook.com" }],
+    });
 
     const [url, init] = fetchMock.mock.calls[1];
     expect(url).toBe("/api/xenon/v1/rulesets");
@@ -67,9 +81,7 @@ describe("saving", () => {
 
   it("updates as current revision + 1 with If-Match of the current one", async () => {
     const { service, codec } = await load();
-    fetchMock
-      .mockResolvedValueOnce(json({ accountKeyVersion: 1 }))
-      .mockResolvedValueOnce(json({}));
+    fetchMock.mockResolvedValueOnce(json({ accountKeyVersion: 1 })).mockResolvedValueOnce(json({}));
     await service.saveRuleset(accountKey, { id: "rid", revision: 4 }, { v: 1, name: "Work", rules: [] });
 
     const [url, init] = fetchMock.mock.calls[1];
@@ -86,7 +98,9 @@ describe("saving", () => {
     fetchMock
       .mockResolvedValueOnce(json({ accountKeyVersion: 1 }))
       .mockResolvedValueOnce(json({ error: "revision_conflict", message: "conflict" }, 409));
-    await expect(service.saveRuleset(accountKey, { id: "rid", revision: 1 }, { v: 1, name: "x", rules: [] })).rejects.toMatchObject({
+    await expect(
+      service.saveRuleset(accountKey, { id: "rid", revision: 1 }, { v: 1, name: "x", rules: [] }),
+    ).rejects.toMatchObject({
       status: 409,
       code: "revision_conflict",
     });
@@ -115,10 +129,15 @@ describe("per-device test of a URL", () => {
   });
   const rulesets = [
     rs("def", "Default", ["d1", "d2"], [], true),
-    rs("work", "Work", ["d1"], [
-      { id: "1", kind: "excludeFolder", folderId: "f" },
-      { id: "2", kind: "blockLocal" },
-    ]),
+    rs(
+      "work",
+      "Work",
+      ["d1"],
+      [
+        { id: "1", kind: "excludeFolder", folderId: "f" },
+        { id: "2", kind: "blockLocal" },
+      ],
+    ),
     rs("social", "Social", ["d1", "d3"], [{ id: "3", kind: "blockDomain", domain: "facebook.com" }]),
   ];
 
@@ -129,7 +148,9 @@ describe("per-device test of a URL", () => {
       rule: { id: "2" },
     });
     expect(service.findBlockingRule("www.facebook.com/x", "d1", rulesets)).toMatchObject({ ruleset: { id: "social" } });
-    expect(service.findBlockingRule("https://www.facebook.com/", "d3", rulesets)).toMatchObject({ ruleset: { id: "social" } });
+    expect(service.findBlockingRule("https://www.facebook.com/", "d3", rulesets)).toMatchObject({
+      ruleset: { id: "social" },
+    });
   });
 
   it("does not count rulesets the device isn't in", async () => {

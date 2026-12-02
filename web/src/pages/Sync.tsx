@@ -18,7 +18,10 @@ export default function Sync() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.getSettings().then(setSettings).catch((e) => setError(errorText(e)));
+    api
+      .getSettings()
+      .then(setSettings)
+      .catch((e) => setError(errorText(e)));
   }, []);
 
   async function save(patch: Partial<api.UserSettings>) {

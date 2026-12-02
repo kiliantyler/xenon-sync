@@ -99,10 +99,7 @@ function arbitrateField(
 /** One batched read, an in-memory walk in array order, then one batched
  * write of the winners. A repeated (objectId, field) sees the earlier
  * entry's result, exactly as sequential resolution would. */
-async function resolveEntriesInTx(
-  tx: FieldStateTx,
-  entries: BatchFieldResolution[],
-): Promise<ResolveResult[]> {
+async function resolveEntriesInTx(tx: FieldStateTx, entries: BatchFieldResolution[]): Promise<ResolveResult[]> {
   const store = tx.objectStore("field_state");
   const keys = entries.map((e) => fieldStateKey(e.objectId, e.field));
   const distinctKeys = [...new Set(keys)];
@@ -146,11 +143,7 @@ async function resolveInTransaction(entries: BatchFieldResolution[]): Promise<Re
 }
 
 /** Resolves one (objectId, field) slot against its recorded provenance. */
-export async function resolveField(
-  objectId: string,
-  field: string,
-  incoming: IncomingField,
-): Promise<ResolveResult> {
+export async function resolveField(objectId: string, field: string, incoming: IncomingField): Promise<ResolveResult> {
   const [result] = await resolveInTransaction([{ objectId, field, incoming }]);
   return result;
 }
@@ -163,10 +156,7 @@ export interface FieldResolution {
 /** Resolves several fields of one object in one transaction. Only valid
  * when no chrome.* mutation needs to happen between fields; results are in
  * `entries` order. */
-export async function resolveFields(
-  objectId: string,
-  entries: FieldResolution[],
-): Promise<ResolveResult[]> {
+export async function resolveFields(objectId: string, entries: FieldResolution[]): Promise<ResolveResult[]> {
   return resolveInTransaction(entries.map(({ field, incoming }) => ({ objectId, field, incoming })));
 }
 

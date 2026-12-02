@@ -99,7 +99,13 @@ export function combineRulesets(rulesets: ReadonlyArray<RulesetPlaintext & { isD
       : bytesToHex(
           sha256(
             textEncoder.encode(
-              JSON.stringify({ l: blockLocal, d: sortedDomains, p: sortedPatterns, x: sortedExcluded, i: sortedIncluded }),
+              JSON.stringify({
+                l: blockLocal,
+                d: sortedDomains,
+                p: sortedPatterns,
+                x: sortedExcluded,
+                i: sortedIncluded,
+              }),
             ),
           ),
         ),

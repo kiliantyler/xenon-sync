@@ -85,7 +85,8 @@ const getVisitsMock = vi.fn(async ({ url }: { url: string }) =>
   runtime: { getPlatformInfo: vi.fn() },
 };
 
-const set = (...rs: Array<import("../rulesets/types").Rule>) => combineRulesets([{ v: 1, name: "R", rules: rs, isDefault: false }]);
+const set = (...rs: Array<import("../rulesets/types").Rule>) =>
+  combineRulesets([{ v: 1, name: "R", rules: rs, isDefault: false }]);
 const domain = (d: string) => ({ id: d, kind: "blockDomain" as const, domain: d });
 
 setCpuPaceTargetForTesting(1);

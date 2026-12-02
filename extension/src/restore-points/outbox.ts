@@ -2,12 +2,7 @@
 // building one never blocks sync or capture and an offline moment loses
 // nothing. A retry re-sends the same point id, which the server treats as the
 // same point.
-import {
-  ApiError,
-  ReauthRequiredError,
-  uploadRestorePoint,
-  type RestorePointKind,
-} from "../api/client";
+import { ApiError, ReauthRequiredError, uploadRestorePoint, type RestorePointKind } from "../api/client";
 import {
   deleteRestorePointOutbox,
   getRestorePointOutbox,
@@ -36,7 +31,9 @@ export interface OutboxItem {
   createdAt: string;
 }
 
-export async function enqueueRestorePoint(record: Omit<RestorePointOutboxRecord, "attempts" | "createdAt">): Promise<void> {
+export async function enqueueRestorePoint(
+  record: Omit<RestorePointOutboxRecord, "attempts" | "createdAt">,
+): Promise<void> {
   await putRestorePointOutbox({ ...record, createdAt: new Date().toISOString(), attempts: 0 });
 }
 

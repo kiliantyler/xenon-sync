@@ -150,7 +150,10 @@ const NOTIFICATIONS_PERMISSION: chrome.permissions.Permissions = { permissions: 
 type SyncToggleId = (typeof SYNC_TOGGLE_IDS)[number];
 const SETTINGS_SELECT_IDS = ["tabRestorePolicy", "historyRetention"] as const;
 
-type SettingsForm = Pick<UserSettingsDto, SyncToggleId | "tabRestorePolicy" | "historyRetention" | "restorePointsAutomatic">;
+type SettingsForm = Pick<
+  UserSettingsDto,
+  SyncToggleId | "tabRestorePolicy" | "historyRetention" | "restorePointsAutomatic"
+>;
 type SettingsDraft = Partial<
   Record<SyncToggleId | "restorePointsAutomatic", boolean> & Record<"tabRestorePolicy" | "historyRetention", string>
 >;
@@ -214,7 +217,13 @@ function selectById(id: string): HTMLSelectElement {
  * otherwise the error's own message. */
 function errorMessage(err: unknown): string {
   const code =
-    err instanceof ApiError ? (err.status === 429 ? "rate_limited" : err.code) : err instanceof NetworkError ? "network" : undefined;
+    err instanceof ApiError
+      ? err.status === 429
+        ? "rate_limited"
+        : err.code
+      : err instanceof NetworkError
+        ? "network"
+        : undefined;
   if (code && hasMessage(`statusErr_${code}`)) return t(`statusErr_${code}`);
   return err instanceof Error ? err.message : String(err);
 }
@@ -651,10 +660,7 @@ async function resumePendingDeviceLogin(draft: SetupDraft, status: HTMLElement):
     showError(status, t("setup_permissionLastDevice"));
     return;
   }
-  await startDeviceLogin(
-    { serverUrl: draft.serverUrl!, email: draft.email!, deviceName: draft.deviceName! },
-    status,
-  );
+  await startDeviceLogin({ serverUrl: draft.serverUrl!, email: draft.email!, deviceName: draft.deviceName! }, status);
 }
 
 /** Creates the request and switches to the waiting view. Callers must have
@@ -932,9 +938,13 @@ function renderHeaderButton(id: string, title: string, icon: string, targetView:
   renderHeaderButtons([{ id, title, icon, targetView }]);
 }
 
-function renderHeaderButtons(buttons: Array<{ id: string; title: string; icon: string; targetView: ConnectedView }>): void {
+function renderHeaderButtons(
+  buttons: Array<{ id: string; title: string; icon: string; targetView: ConnectedView }>,
+): void {
   headerActions.innerHTML = buttons
-    .map(({ id, title, icon }) => `<button class="icon-button" id="${id}" title="${escapeAttr(title)}">${icon}</button>`)
+    .map(
+      ({ id, title, icon }) => `<button class="icon-button" id="${id}" title="${escapeAttr(title)}">${icon}</button>`,
+    )
     .join("");
   for (const { id, targetView } of buttons) {
     document.getElementById(id)?.addEventListener("click", async () => {
@@ -957,11 +967,7 @@ async function renderStatusView(device: DeviceRecord): Promise<void> {
 
   // Restore points need bookmark sync, a finished first import and a server
   // that has them; without those the button isn't shown at all.
-  if (
-    device.initialImportCompletedAt &&
-    settings?.syncBookmarks !== false &&
-    restorePointsSupported
-  ) {
+  if (device.initialImportCompletedAt && settings?.syncBookmarks !== false && restorePointsSupported) {
     renderHeaderButtons([
       { id: "open-restore-points", title: t("header_restorePoints"), icon: HISTORY_ICON, targetView: "restorePoints" },
       { id: "open-settings", title: t("header_settings"), icon: GEAR_ICON, targetView: "settings" },
@@ -1138,7 +1144,9 @@ function renderSendTabSection(): HTMLElement {
             else
               showError(
                 message,
-                result ? failureMessage(t, result, device.name) : t("sendtab_failed", { message: t("statusview_restoreRequestFailed") }),
+                result
+                  ? failureMessage(t, result, device.name)
+                  : t("sendtab_failed", { message: t("statusview_restoreRequestFailed") }),
               );
           } catch (err) {
             showError(message, t("sendtab_failed", { message: errorMessage(err) }));
@@ -1191,7 +1199,9 @@ async function renderAuthRequests(device: DeviceRecord, requests: PendingAuthReq
     const consequence = document.createElement("div");
     consequence.className = "item-meta";
     consequence.textContent = isReset
-      ? t(completesReset ? "auth_resetWarningCompletes" : "auth_resetWarningSecond", { approvals: request.approvals ?? 0 })
+      ? t(completesReset ? "auth_resetWarningCompletes" : "auth_resetWarningSecond", {
+          approvals: request.approvals ?? 0,
+        })
       : request.kind === "web"
         ? t("auth_webConsequence")
         : t("auth_deviceConsequence");
@@ -1473,7 +1483,9 @@ async function renderSettings(device: DeviceRecord): Promise<void> {
     const patch: UpdateSettingsRequest = changedSettings(loaded, form);
     // Requested before any await: chrome.permissions.request() must run inside
     // the click's user gesture. Resolves at once when already granted.
-    const tabGroupsGranted = form.syncTabGroups ? chrome.permissions.request(TAB_GROUPS_PERMISSION) : Promise.resolve(true);
+    const tabGroupsGranted = form.syncTabGroups
+      ? chrome.permissions.request(TAB_GROUPS_PERMISSION)
+      : Promise.resolve(true);
     try {
       if (!(await tabGroupsGranted)) {
         showError(status, t("settings_tabGroupsDenied"));

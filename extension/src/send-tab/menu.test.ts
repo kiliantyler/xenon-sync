@@ -111,7 +111,11 @@ describe("handleMenuClick", () => {
 
   it("flashes a failure and ignores other menu items", async () => {
     sendTabToDevice.mockResolvedValue({ ok: false, reason: "offline" });
-    await handleMenuClick({ menuItemId: "xenonsync-send-tab:a", pageUrl: "https://page.test/" } as never, undefined, hooks);
+    await handleMenuClick(
+      { menuItemId: "xenonsync-send-tab:a", pageUrl: "https://page.test/" } as never,
+      undefined,
+      hooks,
+    );
     expect(hooks.flashBadge).toHaveBeenCalledWith("!");
 
     sendTabToDevice.mockClear();

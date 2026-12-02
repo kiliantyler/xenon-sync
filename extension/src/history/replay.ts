@@ -71,7 +71,11 @@ function canonicalUrl(url: string): string {
 
 function expectEcho(url: string, callStartedAt: number): ReplayWindow {
   const key = canonicalUrl(url);
-  const window: ReplayWindow = { from: callStartedAt - ECHO_SLACK_MS, to: Number.POSITIVE_INFINITY, addedAt: callStartedAt };
+  const window: ReplayWindow = {
+    from: callStartedAt - ECHO_SLACK_MS,
+    to: Number.POSITIVE_INFINITY,
+    addedAt: callStartedAt,
+  };
   const windows = replayWindows.get(key);
   if (windows) windows.push(window);
   else replayWindows.set(key, [window]);

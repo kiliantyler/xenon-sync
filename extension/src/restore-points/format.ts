@@ -124,7 +124,14 @@ export async function decodePoint(
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROOT_IDS: ReadonlySet<string> = new Set(Object.values(ROOT_OBJECT_IDS));
-const KINDS: ReadonlySet<string> = new Set(["manual", "scheduled", "pre_restore", "pre_import", "pre_resync", "mass_delete"]);
+const KINDS: ReadonlySet<string> = new Set([
+  "manual",
+  "scheduled",
+  "pre_restore",
+  "pre_import",
+  "pre_resync",
+  "mass_delete",
+]);
 
 /** Checks the plaintext's shape and the tree it describes: ids are UUIDs and
  * unique, every parent is a root or an earlier node (so no cycles), URLs sit

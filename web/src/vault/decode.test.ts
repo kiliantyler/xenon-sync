@@ -117,9 +117,7 @@ describe("decodeSnapshot with the extension's records", () => {
 
   it("decodes a bulk v1 container", async () => {
     const data = await decodeSnapshot(snapshot([bulk(vectors.bulkV1)]), accountKey);
-    expect(data.history).toEqual([
-      { url: "https://c.test/", title: "C", t: Date.parse("2023-11-14T22:13:20.000Z") },
-    ]);
+    expect(data.history).toEqual([{ url: "https://c.test/", title: "C", t: Date.parse("2023-11-14T22:13:20.000Z") }]);
   });
 
   it("skips a segment authenticated for another object", async () => {
@@ -253,14 +251,27 @@ describe("decodeSnapshot object types", () => {
     const data = await decodeSnapshot(
       snapshot([
         await object("bookmarkFolder", "f1", "create", { title: "Work", url: null, parent: null, position: "a0" }),
-        await object("bookmark", "b1", "create", { title: "Docs", url: "https://docs.test/", parent: "f1", position: "a1" }),
+        await object("bookmark", "b1", "create", {
+          title: "Docs",
+          url: "https://docs.test/",
+          parent: "f1",
+          position: "a1",
+        }),
         await object("window", "w1", "create", { focused: true, incognito: false }, "device-b"),
         await object("tabGroup", "g1", "create", { title: "Read", color: "blue", collapsed: false }, "device-b"),
         await object(
           "tab",
           "t1",
           "create",
-          { url: "https://t.test/", title: "T", pinned: true, index: 2, windowObjectId: "w1", active: true, groupObjectId: "g1" },
+          {
+            url: "https://t.test/",
+            title: "T",
+            pinned: true,
+            index: 2,
+            windowObjectId: "w1",
+            active: true,
+            groupObjectId: "g1",
+          },
           "device-b",
         ),
       ]),
@@ -269,7 +280,9 @@ describe("decodeSnapshot object types", () => {
     expect(data.folders).toEqual([{ id: "f1", title: "Work", parent: null, position: "a0" }]);
     expect(data.bookmarks[0]).toMatchObject({ id: "b1", parent: "f1" });
     expect(data.windows).toEqual([{ id: "w1", deviceId: "device-b", focused: true, incognito: false }]);
-    expect(data.tabGroups).toEqual([{ id: "g1", deviceId: "device-b", title: "Read", color: "blue", collapsed: false }]);
+    expect(data.tabGroups).toEqual([
+      { id: "g1", deviceId: "device-b", title: "Read", color: "blue", collapsed: false },
+    ]);
     expect(data.tabs).toEqual([
       {
         id: "t1",
@@ -291,7 +304,14 @@ describe("decodeSnapshot object types", () => {
       layers: [
         {
           operationType: "create",
-          payload: (await object("bookmark", "b1", "create", { title: "Old", url: "https://a.test/", parent: null, position: "a0" })).payload,
+          payload: (
+            await object("bookmark", "b1", "create", {
+              title: "Old",
+              url: "https://a.test/",
+              parent: null,
+              position: "a0",
+            })
+          ).payload,
         },
         {
           operationType: "update",
@@ -314,7 +334,14 @@ describe("decodeSnapshot object types", () => {
         {
           operationType: "create",
           payload: (
-            await object("tab", "t1", "create", { url: "https://t.test/", title: "T", pinned: false, index: 3, windowObjectId: "w1", active: false })
+            await object("tab", "t1", "create", {
+              url: "https://t.test/",
+              title: "T",
+              pinned: false,
+              index: 3,
+              windowObjectId: "w1",
+              active: false,
+            })
           ).payload,
         },
       ],
@@ -326,8 +353,15 @@ describe("decodeSnapshot object types", () => {
 
   it("keeps what it can read when a layer fails authentication, and says so", async () => {
     const broken: SnapshotObjectWire = {
-      ...(await object("bookmark", "b1", "create", { title: "T", url: "https://a.test/", parent: null, position: "a0" })),
-      layers: [{ operationType: "update", payload: (await object("bookmark", "other", "update", { title: "X" })).payload }],
+      ...(await object("bookmark", "b1", "create", {
+        title: "T",
+        url: "https://a.test/",
+        parent: null,
+        position: "a0",
+      })),
+      layers: [
+        { operationType: "update", payload: (await object("bookmark", "other", "update", { title: "X" })).payload },
+      ],
     };
     const data = await decodeSnapshot(snapshot([broken]), accountKey);
     expect(data.bookmarks).toHaveLength(1);
@@ -336,10 +370,17 @@ describe("decodeSnapshot object types", () => {
 
   it("stops on a layer in a format it can't read", async () => {
     const future: SnapshotObjectWire = {
-      ...(await object("bookmark", "b1", "create", { title: "T", url: "https://a.test/", parent: null, position: "a0" })),
+      ...(await object("bookmark", "b1", "create", {
+        title: "T",
+        url: "https://a.test/",
+        parent: null,
+        position: "a0",
+      })),
       layers: [{ operationType: "update", payload: { ...vectors.bookmark.envelope, v: 3 } }],
     };
-    await expect(decodeSnapshot(snapshot([future]), accountKey)).rejects.toBeInstanceOf(UnsupportedEnvelopeVersionError);
+    await expect(decodeSnapshot(snapshot([future]), accountKey)).rejects.toBeInstanceOf(
+      UnsupportedEnvelopeVersionError,
+    );
   });
 
   it("counts an object whose latest operation was only a partial update as incomplete", async () => {

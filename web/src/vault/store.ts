@@ -40,8 +40,6 @@ export function clearVault(): void {
 
 onLock(clearVault);
 
-
-
 /** Downloads the snapshot and decrypts it in a worker. A second call while one
  * is running is ignored. A no-op while locked. */
 export function loadVault(): void {

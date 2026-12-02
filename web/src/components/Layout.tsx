@@ -49,7 +49,10 @@ export default function Layout() {
       </aside>
       <main className="flex-1 min-w-0 p-4 md:p-8">
         {user?.recoveryCodeConfirmed === false && (
-          <div role="alert" className="mb-6 text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded px-4 py-3">
+          <div
+            role="alert"
+            className="mb-6 text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded px-4 py-3"
+          >
             {t("layout.recoveryBanner")}{" "}
             <Link to="/security" className="font-medium underline">
               {t("layout.recoveryBannerLink")}

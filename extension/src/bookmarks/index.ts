@@ -25,12 +25,7 @@ import {
   type FieldStateRecord,
   type ObjectMappingRecord,
 } from "../storage/db";
-import {
-  establishMapping,
-  forgetMapping,
-  lookupChromiumLocalId,
-  lookupObjectId,
-} from "../sync/mapping";
+import { establishMapping, forgetMapping, lookupChromiumLocalId, lookupObjectId } from "../sync/mapping";
 import {
   recordLocalFieldStatesBatch,
   resolveFields,
@@ -125,7 +120,12 @@ async function objectIdFor(
   }
   const objectId = uuidv7();
   mappingCache?.set(chromiumId, objectId);
-  newMappings?.push({ key: mappingKey(MAP_TYPE, chromiumId), objectType: MAP_TYPE, chromiumLocalId: chromiumId, objectId });
+  newMappings?.push({
+    key: mappingKey(MAP_TYPE, chromiumId),
+    objectType: MAP_TYPE,
+    chromiumLocalId: chromiumId,
+    objectId,
+  });
   if (overlay) {
     // A freshly minted id can't have field state yet; seeding the overlay
     // saves a pointless IndexedDB miss when it's read as a sibling later.
@@ -171,11 +171,7 @@ async function chromiumIdsFor(objectIds: string[]): Promise<Map<string, string>>
 function overlayKey(objectId: string, field: string): string {
   return `${objectId}:${field}`;
 }
-async function overlayOrFieldState(
-  overlay: Map<string, unknown>,
-  objectId: string,
-  field: string,
-): Promise<unknown> {
+async function overlayOrFieldState(overlay: Map<string, unknown>, objectId: string, field: string): Promise<unknown> {
   const key = overlayKey(objectId, field);
   if (overlay.has(key)) return overlay.get(key);
   const val = (await getFieldState(objectId, field))?.value;
@@ -266,7 +262,8 @@ async function localRules(): Promise<LocalRules> {
   const rules = await getEffectiveRules();
   if (!hasFolderRules(rules)) return INACTIVE_LOCAL_RULES;
   const resolved = await chromiumIdsFor([...rules.excludedFolders, ...rules.includedFolders]);
-  const pick = (ids: ReadonlySet<string>) => new Set([...ids].map((id) => resolved.get(id)).filter((id): id is string => !!id));
+  const pick = (ids: ReadonlySet<string>) =>
+    new Set([...ids].map((id) => resolved.get(id)).filter((id): id is string => !!id));
   return {
     rules,
     active: true,
@@ -572,7 +569,14 @@ async function stageMoved(
   const objectType = bookmarkObjectType(node);
 
   const parentObjectId = await syncedParentObjectId(moveInfo.parentId, rc, mappingCache, newMappings, overlay);
-  const position = await computePosition(moveInfo.parentId, moveInfo.index, overlay, siblingCache, mappingCache, newMappings);
+  const position = await computePosition(
+    moveInfo.parentId,
+    moveInfo.index,
+    overlay,
+    siblingCache,
+    mappingCache,
+    newMappings,
+  );
   const payload = { parent: parentObjectId, position };
 
   // Same backstop as stageChanged, read through the overlay so consecutive
@@ -839,7 +843,16 @@ export async function flushBookmarkEvents(events: QueuedBookmarkEvent[]): Promis
           op = await stageChanged(event.id, event.changeInfo, overlay, mappingCache, nodeCache);
           break;
         case "moved":
-          op = await stageMoved(event.id, event.moveInfo, overlay, siblingCache, mappingCache, nodeCache, newMappings, rc);
+          op = await stageMoved(
+            event.id,
+            event.moveInfo,
+            overlay,
+            siblingCache,
+            mappingCache,
+            nodeCache,
+            newMappings,
+            rc,
+          );
           break;
       }
       if (op) {
@@ -989,7 +1002,12 @@ async function flattenForBackfill(
         runningLo = position;
 
         await emit(
-          { key: mappingKey(MAP_TYPE, child.id), objectType: MAP_TYPE, chromiumLocalId: child.id, objectId: ownObjectId },
+          {
+            key: mappingKey(MAP_TYPE, child.id),
+            objectType: MAP_TYPE,
+            chromiumLocalId: child.id,
+            objectId: ownObjectId,
+          },
           {
             objectType: bookmarkObjectType(child),
             objectId: ownObjectId,
@@ -1102,11 +1120,19 @@ export async function backfillExisting(): Promise<void> {
     await backfillCooldown();
   }
 
-  await flattenForBackfill(root, rootObjectIdByChromiumId, alreadyMapped, mappingsForAlreadyMapped, positionsForAlreadyMapped, async (mapping, node) => {
-    pendingMappings.push(mapping);
-    pendingNodes.push(node);
-    if (pendingNodes.length >= BACKFILL_FLUSH_CHUNK) await flushBackfillChunk();
-  }, lr);
+  await flattenForBackfill(
+    root,
+    rootObjectIdByChromiumId,
+    alreadyMapped,
+    mappingsForAlreadyMapped,
+    positionsForAlreadyMapped,
+    async (mapping, node) => {
+      pendingMappings.push(mapping);
+      pendingNodes.push(node);
+      if (pendingNodes.length >= BACKFILL_FLUSH_CHUNK) await flushBackfillChunk();
+    },
+    lr,
+  );
   await flushBackfillChunk();
 }
 
@@ -1177,7 +1203,10 @@ async function restoreIfStandInRoot(chromiumId: string, removeInfo: BookmarkRemo
       }
     };
     collect(removeInfo.node);
-    const mappings = await getMappingsByLocalIds(MAP_TYPE, removed.map(({ node }) => node.id));
+    const mappings = await getMappingsByLocalIds(
+      MAP_TYPE,
+      removed.map(({ node }) => node.id),
+    );
 
     // Each node waits on its parent, so recreating the stand-in cascades
     // through retryDeferredParent.
@@ -1185,8 +1214,7 @@ async function restoreIfStandInRoot(chromiumId: string, removeInfo: BookmarkRemo
     const deferred = [];
     for (const { node, parentChromiumId } of removed) {
       const objectId = mappings.get(node.id)?.objectId;
-      const waitingOnParent =
-        parentChromiumId === chromiumId ? rootObjectId : mappings.get(parentChromiumId)?.objectId;
+      const waitingOnParent = parentChromiumId === chromiumId ? rootObjectId : mappings.get(parentChromiumId)?.objectId;
       if (objectId && waitingOnParent) {
         deferred.push({ objectId, objectType: bookmarkObjectType(node), waitingOnParent, createdAt });
       }
@@ -1221,7 +1249,8 @@ export function setLinkExistingBookmarks(enabled: boolean): void {
 async function findUnlinkedMatch(parentChromiumId: string, p: BookmarkPayload): Promise<string | undefined> {
   const { standInIds } = await roots();
   const candidates = (await chrome.bookmarks.getChildren(parentChromiumId)).filter(
-    (node) => !standInIds.has(node.id) && syncedTitle(node) === p.title && (syncedUrl(node) ?? null) === (p.url ?? null),
+    (node) =>
+      !standInIds.has(node.id) && syncedTitle(node) === p.title && (syncedUrl(node) ?? null) === (p.url ?? null),
   );
   if (candidates.length === 0) return undefined;
   const linked = await getMappingsByLocalIds(
@@ -1236,7 +1265,11 @@ async function findUnlinkedMatch(parentChromiumId: string, p: BookmarkPayload): 
  * it. The first import then knows that node is the account's (excluded)
  * folder and keeps it out rather than uploading a second one, and lifting the
  * rule later merges the two instead of leaving both. */
-async function linkExcludedCreate(objectId: string, p: BookmarkPayload, prefetched?: Map<string, string>): Promise<void> {
+async function linkExcludedCreate(
+  objectId: string,
+  p: BookmarkPayload,
+  prefetched?: Map<string, string>,
+): Promise<void> {
   if (!linkExistingBookmarks || !p.parent) return;
   const ids = await chromiumIdsFor([objectId, p.parent]);
   if (ids.has(objectId)) return;
@@ -1389,14 +1422,13 @@ async function retryDeferredParent(parentObjectId: string): Promise<void> {
   if (deferred.length === 0) return;
 
   const deferredObjectIds = deferred.map((record) => record.objectId);
-  const [livenessByObjectId, moveByObjectId, titleByObjectId, urlByObjectId, chromiumIdByObjectId] =
-    await Promise.all([
-      getFieldStatesForObjects(deferredObjectIds, "liveness"),
-      getFieldStatesForObjects(deferredObjectIds, "move"),
-      getFieldStatesForObjects(deferredObjectIds, "title"),
-      getFieldStatesForObjects(deferredObjectIds, "url"),
-      chromiumIdsFor(deferredObjectIds),
-    ]);
+  const [livenessByObjectId, moveByObjectId, titleByObjectId, urlByObjectId, chromiumIdByObjectId] = await Promise.all([
+    getFieldStatesForObjects(deferredObjectIds, "liveness"),
+    getFieldStatesForObjects(deferredObjectIds, "move"),
+    getFieldStatesForObjects(deferredObjectIds, "title"),
+    getFieldStatesForObjects(deferredObjectIds, "url"),
+    chromiumIdsFor(deferredObjectIds),
+  ]);
   await deleteDeferredMaterializationsBatch(deferredObjectIds);
 
   // Each create goes at the end of its parent, so creating in position order
@@ -1495,8 +1527,7 @@ async function applyMove(
   for (const siblingChromiumId of siblingChromiumIds) {
     const siblingObjectId = mappingBySiblingId.get(siblingChromiumId)?.objectId;
     if (!siblingObjectId) continue;
-    const position = (moveStateByObjectId.get(siblingObjectId)?.value as { position?: string } | undefined)
-      ?.position;
+    const position = (moveStateByObjectId.get(siblingObjectId)?.value as { position?: string } | undefined)?.position;
     if (position) withPositions.push({ chromiumId: siblingChromiumId, position });
   }
   withPositions.sort(byPosition);
@@ -1544,10 +1575,7 @@ interface CachedParentOrder {
 
 /** Insertion index for `position`, after any equal positions: the same slot
  * as sort + findIndex(first position > target), in O(log N). */
-export function sortedInsertIndex(
-  sorted: ReadonlyArray<{ position: string }>,
-  position: string,
-): number {
+export function sortedInsertIndex(sorted: ReadonlyArray<{ position: string }>, position: string): number {
   let lo = 0;
   let hi = sorted.length;
   while (lo < hi) {
@@ -1578,9 +1606,7 @@ async function applyMovesBatch(moves: RemoteMove[]): Promise<void> {
     const siblings = await chrome.bookmarks.getChildren(parentChromiumId);
     const childChromiumIds = siblings.map((sibling) => sibling.id);
     const mappings = await getMappingsByLocalIds(MAP_TYPE, childChromiumIds);
-    const objectIds = childChromiumIds
-      .map((id) => mappings.get(id)?.objectId)
-      .filter((id): id is string => !!id);
+    const objectIds = childChromiumIds.map((id) => mappings.get(id)?.objectId).filter((id): id is string => !!id);
     const states = await getFieldStatesForObjects(objectIds, "move");
     const objectIdByChromiumId = new Map<string, string>();
     const positionByObjectId = new Map<string, string>();
@@ -1597,8 +1623,7 @@ async function applyMovesBatch(moves: RemoteMove[]): Promise<void> {
     for (const siblingChromiumId of childChromiumIds) {
       const siblingObjectId = objectIdByChromiumId.get(siblingChromiumId);
       if (!siblingObjectId) continue;
-      const position =
-        incomingPositionByObjectId.get(siblingObjectId) ?? positionByObjectId.get(siblingObjectId);
+      const position = incomingPositionByObjectId.get(siblingObjectId) ?? positionByObjectId.get(siblingObjectId);
       if (position) sorted.push({ chromiumId: siblingChromiumId, position });
     }
     sorted.sort(byPosition);
@@ -1887,12 +1912,15 @@ async function applyRemoteBatch(items: Array<{ op: OperationOut; payload: unknow
       const { kind, res } = resolved[k];
       if (rr.active && kind !== "unknown") {
         const target =
-          kind === "create" || kind === "move" ? ((payload as BookmarkPayload | BookmarkMove).parent ?? null) : undefined;
+          kind === "create" || kind === "move"
+            ? ((payload as BookmarkPayload | BookmarkMove).parent ?? null)
+            : undefined;
         if (await remoteExcluded(rr, op.objectId, target)) {
           // Left out of this device: recorded, not applied, and nothing local
           // is touched (a folder that was synced stays as it is).
           await deleteDeferredMaterialization(op.objectId);
-          if (kind === "create" && res[0]?.applied) await linkExcludedCreate(op.objectId, payload as BookmarkPayload, prefetched);
+          if (kind === "create" && res[0]?.applied)
+            await linkExcludedCreate(op.objectId, payload as BookmarkPayload, prefetched);
           await maybeYield();
           continue;
         }
@@ -1972,7 +2000,11 @@ async function applyRemoteBatch(items: Array<{ op: OperationOut; payload: unknow
 // --- Folder rules changed ---------------------------------------------------
 
 async function markFolderRulesApplied(next: { excluded: string[]; included: string[] }): Promise<void> {
-  const record = (await getRulesetsRecord()) ?? { id: "self" as const, rulesets: [], fetchedAt: new Date().toISOString() };
+  const record = (await getRulesetsRecord()) ?? {
+    id: "self" as const,
+    rulesets: [],
+    fetchedAt: new Date().toISOString(),
+  };
   await putRulesetsRecord({ ...record, appliedFolderRules: next });
 }
 
@@ -2328,10 +2360,7 @@ export async function sweepStaleBookmarkMappingsOnce(): Promise<void> {
  * deferred parent waits, URLs are scheme-checked, moves are batched. The
  * browser changes happen under the suppression guard, so nothing is
  * captured a second time. */
-export async function applyRestoreOperations(
-  created: CreatedOperation[],
-  payloads: unknown[],
-): Promise<void> {
+export async function applyRestoreOperations(created: CreatedOperation[], payloads: unknown[]): Promise<void> {
   const createdAt = new Date().toISOString();
   const items = created.map(({ operation, deviceId }, i) => ({
     op: { ...operation, deviceId, serverCursor: 0, createdAt } as OperationOut,

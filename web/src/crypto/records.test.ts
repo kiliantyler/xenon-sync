@@ -51,8 +51,13 @@ describe("record decryption, against the extension's output", () => {
     bytes[0] ^= 1;
     let binary = "";
     for (const b of bytes) binary += String.fromCharCode(b);
-    const tampered = { ...envelope, ciphertext: btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") };
-    expect(() => decryptBytesWithSdek(tampered, sdek, buildOperationAad(objectType, objectId, operationType))).toThrow();
+    const tampered = {
+      ...envelope,
+      ciphertext: btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+    };
+    expect(() =>
+      decryptBytesWithSdek(tampered, sdek, buildOperationAad(objectType, objectId, operationType)),
+    ).toThrow();
   });
 
   it("raises the distinct error for an unsupported envelope version", async () => {
@@ -74,8 +79,6 @@ describe("record decryption, against the extension's output", () => {
     void _v;
     const aad = buildOperationAad(objectType, objectId, operationType);
     expect(() => assertSupportedEnvelopeVersion(noVersion)).not.toThrow();
-    expect(() => decryptBytesWithSdek(noVersion as unknown as EncryptionEnvelope, sdek, aad)).toThrow(
-      /malformed/,
-    );
+    expect(() => decryptBytesWithSdek(noVersion as unknown as EncryptionEnvelope, sdek, aad)).toThrow(/malformed/);
   });
 });

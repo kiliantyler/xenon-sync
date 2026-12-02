@@ -58,7 +58,14 @@ describe("encodePoint / decodePoint", () => {
   it("compresses a large tree well below its plain size", async () => {
     const nodes: PointNode[] = [];
     for (let i = 0; i < 2000; i++) {
-      nodes.push({ o: uuid(100 + i), k: "b", t: `Bookmark ${i}`, u: `https://example.com/page/${i}`, p: ROOT, x: `a${i.toString(36).padStart(4, "0")}` });
+      nodes.push({
+        o: uuid(100 + i),
+        k: "b",
+        t: `Bookmark ${i}`,
+        u: `https://example.com/page/${i}`,
+        p: ROOT,
+        x: `a${i.toString(36).padStart(4, "0")}`,
+      });
     }
     const id = uuid(12);
     const encoded = await encodePoint(point(nodes), id, await resolveSdek(1), 1);
@@ -87,9 +94,7 @@ describe("encodePoint / decodePoint", () => {
     const encoded = await encodePoint(point(tree), id, await resolveSdek(1), 1);
     const { buildOperationAad, decryptWithSdek } = await import("../crypto");
     const sdek = await resolveSdek(1);
-    expect(() =>
-      decryptWithSdek(encoded.envelope, sdek, buildOperationAad("bookmark", id, "create")),
-    ).toThrow();
+    expect(() => decryptWithSdek(encoded.envelope, sdek, buildOperationAad("bookmark", id, "create"))).toThrow();
   });
 
   it("rejects an unsupported envelope version as 'update needed'", async () => {

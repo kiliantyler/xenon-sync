@@ -33,9 +33,7 @@ export function ConfirmRecoveryCodeForm() {
       setTyped("");
     } catch (err) {
       setError(
-        err instanceof api.ApiError && err.status === 401
-          ? t("safeguards.wrongCurrentGenerate")
-          : describe(err),
+        err instanceof api.ApiError && err.status === 401 ? t("safeguards.wrongCurrentGenerate") : describe(err),
       );
     } finally {
       setWorking(false);
@@ -99,11 +97,7 @@ export function PasskeySection() {
 
   if (supported === null) return null;
   if (!supported) {
-    return (
-      <p className="text-sm text-slate-500">
-        {t("safeguards.noPasskeySupport")}
-      </p>
-    );
+    return <p className="text-sm text-slate-500">{t("safeguards.noPasskeySupport")}</p>;
   }
 
   async function enrol(e: React.FormEvent) {
@@ -122,9 +116,7 @@ export function PasskeySection() {
       setTyped("");
       setStatus(t("safeguards.passkeyAdded"));
     } catch (err) {
-      setError(
-        err instanceof api.ApiError && err.status === 401 ? t("safeguards.wrongCurrent") : describe(err),
-      );
+      setError(err instanceof api.ApiError && err.status === 401 ? t("safeguards.wrongCurrent") : describe(err));
     } finally {
       setBusy(false);
     }
@@ -140,11 +132,7 @@ export function PasskeySection() {
       markRecoveryCodeConfirmed();
       setStatus(t("safeguards.passkeyWorks"));
     } catch (err) {
-      setError(
-        err instanceof api.ApiError && err.status === 401
-          ? t("safeguards.passkeyOldCode")
-          : describe(err),
-      );
+      setError(err instanceof api.ApiError && err.status === 401 ? t("safeguards.passkeyOldCode") : describe(err));
     } finally {
       setBusy(false);
     }

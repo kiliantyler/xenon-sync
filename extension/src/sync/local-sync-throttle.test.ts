@@ -17,7 +17,9 @@ vi.stubGlobal("chrome", {
 });
 
 const downloadChangesMock = vi.fn(
-  async (..._args: unknown[]): Promise<{ operations: Array<Record<string, unknown>>; nextCursor: number; hasMore: boolean }> => ({
+  async (
+    ..._args: unknown[]
+  ): Promise<{ operations: Array<Record<string, unknown>>; nextCursor: number; hasMore: boolean }> => ({
     operations: [],
     nextCursor: 0,
     hasMore: false,

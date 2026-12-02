@@ -84,9 +84,11 @@ export function downloadRescueFile(record: PasskeyRecord): void {
 export async function passkeySupported(): Promise<boolean> {
   if (typeof window === "undefined" || !window.isSecureContext) return false;
   if (typeof PublicKeyCredential === "undefined" || !navigator.credentials) return false;
-  const getCapabilities = (PublicKeyCredential as unknown as {
-    getClientCapabilities?: () => Promise<Record<string, boolean>>;
-  }).getClientCapabilities;
+  const getCapabilities = (
+    PublicKeyCredential as unknown as {
+      getClientCapabilities?: () => Promise<Record<string, boolean>>;
+    }
+  ).getClientCapabilities;
   if (!getCapabilities) return true;
   try {
     const caps = await getCapabilities.call(PublicKeyCredential);
@@ -103,7 +105,8 @@ export async function passkeySupported(): Promise<boolean> {
  * original, so passkeys are offered by the browser itself (Google Password
  * Manager, phone, security key). */
 function nativeCredentials(): CredentialsContainer {
-  const native = (fn: unknown) => typeof fn === "function" && /\[native code\]/.test(Function.prototype.toString.call(fn));
+  const native = (fn: unknown) =>
+    typeof fn === "function" && /\[native code\]/.test(Function.prototype.toString.call(fn));
   if (native(navigator.credentials.create) && native(navigator.credentials.get)) return navigator.credentials;
   try {
     let frame = document.getElementById("xenonsync-native-credentials") as HTMLIFrameElement | null;
@@ -160,16 +163,18 @@ function prfInput(salt: Uint8Array): AuthenticationExtensionsClientInputs {
 /** Asks the passkey for its PRF output over `prfSalt`: one fingerprint / OS
  * PIN prompt. */
 export async function getPasskeyPrf(credentialId: string, prfSalt: string): Promise<Uint8Array> {
-  const assertion = (await ceremony(() => nativeCredentials().get({
-    publicKey: {
-      challenge: randomBytes(32) as BufferSource,
-      rpId: window.location.hostname,
-      allowCredentials: [{ type: "public-key", id: fromB64(credentialId) as BufferSource }],
-      userVerification: "required",
-      extensions: prfInput(fromB64(prfSalt)),
-      timeout: 120000,
-    },
-  }))) as PublicKeyCredential | null;
+  const assertion = (await ceremony(() =>
+    nativeCredentials().get({
+      publicKey: {
+        challenge: randomBytes(32) as BufferSource,
+        rpId: window.location.hostname,
+        allowCredentials: [{ type: "public-key", id: fromB64(credentialId) as BufferSource }],
+        userVerification: "required",
+        extensions: prfInput(fromB64(prfSalt)),
+        timeout: 120000,
+      },
+    }),
+  )) as PublicKeyCredential | null;
   const first = (assertion?.getClientExtensionResults() as PrfExtensionResults | undefined)?.prf?.results?.first;
   if (!first) throw new LocalizedError("errors.passkeyNoSecret");
   return new Uint8Array(first);
@@ -177,27 +182,27 @@ export async function getPasskeyPrf(credentialId: string, prfSalt: string): Prom
 
 /** Creates a passkey for the dashboard's hostname and returns its id, the PRF
  * salt used, and the PRF output. */
-async function createPasskey(
-  email: string,
-): Promise<{ credentialId: string; prfSalt: string; prfOutput: Uint8Array }> {
+async function createPasskey(email: string): Promise<{ credentialId: string; prfSalt: string; prfOutput: Uint8Array }> {
   const salt = randomBytes(32);
   const prfSalt = toB64(salt);
-  const credential = (await ceremony(() => nativeCredentials().create({
-    publicKey: {
-      rp: { id: window.location.hostname, name: "Xenon Sync" },
-      user: { id: randomBytes(16) as BufferSource, name: email, displayName: email },
-      challenge: randomBytes(32) as BufferSource,
-      pubKeyCredParams: [
-        { type: "public-key", alg: -7 },
-        { type: "public-key", alg: -257 },
-      ],
-      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
-      // Only asks to enable PRF; the output is read with get() below. Passing
-      // eval here makes some providers drop the extension altogether.
-      extensions: { prf: {} } as unknown as AuthenticationExtensionsClientInputs,
-      timeout: 120000,
-    },
-  }))) as PublicKeyCredential | null;
+  const credential = (await ceremony(() =>
+    nativeCredentials().create({
+      publicKey: {
+        rp: { id: window.location.hostname, name: "Xenon Sync" },
+        user: { id: randomBytes(16) as BufferSource, name: email, displayName: email },
+        challenge: randomBytes(32) as BufferSource,
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+        // Only asks to enable PRF; the output is read with get() below. Passing
+        // eval here makes some providers drop the extension altogether.
+        extensions: { prf: {} } as unknown as AuthenticationExtensionsClientInputs,
+        timeout: 120000,
+      },
+    }),
+  )) as PublicKeyCredential | null;
   if (!credential) throw new LocalizedError("errors.passkeyNotCreated");
 
   const prf = (credential.getClientExtensionResults() as PrfExtensionResults).prf;

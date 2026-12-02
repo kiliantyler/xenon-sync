@@ -32,7 +32,8 @@ function byPosition(a: { position: string; title: string }, b: { position: strin
  * each other in a loop are unreachable and left out. */
 export function buildBookmarkTree(folders: VaultFolder[], bookmarks: VaultBookmark[]): BookmarkNode[] {
   const folderIds = new Set(folders.map((f) => f.id));
-  const parentKey = (parent: string | null): string | null => (parent !== null && folderIds.has(parent) ? parent : null);
+  const parentKey = (parent: string | null): string | null =>
+    parent !== null && folderIds.has(parent) ? parent : null;
 
   const foldersByParent = new Map<string | null, VaultFolder[]>();
   for (const folder of folders) {
@@ -160,7 +161,9 @@ export function groupTabs(data: Pick<VaultData, "tabs" | "windows" | "tabGroups"
 export function safeHref(url: string): string | null {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "ftp:" ? parsed.href : null;
+    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "ftp:"
+      ? parsed.href
+      : null;
   } catch {
     return null;
   }

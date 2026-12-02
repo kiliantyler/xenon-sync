@@ -103,10 +103,7 @@ export default function Devices() {
                   </td>
                   <td className="px-4 py-3">
                     {!d.revokedAt && (
-                      <button
-                        className="text-red-600 hover:underline"
-                        onClick={() => handleRevoke(d.id)}
-                      >
+                      <button className="text-red-600 hover:underline" onClick={() => handleRevoke(d.id)}>
                         {t("common.revoke")}
                       </button>
                     )}

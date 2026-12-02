@@ -48,11 +48,7 @@ export default function Recover() {
     setError(null);
     const record = rescue ?? loadPasskeyRecord(email);
     if (!record) {
-      setError(
-        email.includes("@")
-          ? t("recover.noPasskeyForEmail")
-          : t("recover.enterEmailOrFile"),
-      );
+      setError(email.includes("@") ? t("recover.noPasskeyForEmail") : t("recover.enterEmailOrFile"));
       return;
     }
     setPasskeyBusy(true);
@@ -108,9 +104,7 @@ export default function Recover() {
         {newCode ? (
           <>
             <p className="text-sm text-slate-500 mb-6">{t("recover.done")}</p>
-            <p className="text-sm text-slate-700 mb-4">
-              {t("recover.doneBody")}
-            </p>
+            <p className="text-sm text-slate-700 mb-4">{t("recover.doneBody")}</p>
             <RecoveryCodeNotice
               code={newCode}
               email={email}
@@ -210,9 +204,7 @@ export default function Recover() {
             <p className="mt-4 text-sm text-slate-500">
               <Trans i18nKey="recover.forgotBoth" components={{ anchor: <Link to="/reset" className="underline" /> }} />
             </p>
-            <p className="mt-4 text-sm text-slate-500">
-              {t("recover.lostBoth")}
-            </p>
+            <p className="mt-4 text-sm text-slate-500">{t("recover.lostBoth")}</p>
             <Link to="/login" className="mt-4 inline-block text-sm text-slate-500 underline">
               {t("recover.back")}
             </Link>

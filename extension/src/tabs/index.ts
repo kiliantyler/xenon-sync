@@ -3,12 +3,7 @@
 // tab only under the "automatic" restore policy (or an explicit "Restore"
 // under "ask"), and is otherwise tracked for display only. That's what
 // guarantees a remote tab can never destroy an unrelated local one.
-import {
-  createLocalOperationsBatch,
-  registerApplier,
-  registerBatchApplier,
-  scheduleLocalSync,
-} from "../sync/engine";
+import { createLocalOperationsBatch, registerApplier, registerBatchApplier, scheduleLocalSync } from "../sync/engine";
 import type { PendingLocalOperation } from "../sync/engine";
 import {
   recordLocalFieldState,
@@ -380,9 +375,7 @@ export function clearAllTitleDebounce(): void {
 /** Enqueues every pending title (debounced or stashed) from the onSuspend
  * path, so a teardown doesn't drop the final title. Clears timers first so
  * a racing timer can't enqueue twice. */
-export function flushPendingTitleDebounces(
-  enqueue: (event: QueuedTabEvent) => void = enqueueTabEvent,
-): void {
+export function flushPendingTitleDebounces(enqueue: (event: QueuedTabEvent) => void = enqueueTabEvent): void {
   const entries = [...pendingTitleTabs.entries()];
   for (const [tabId, tab] of entries) {
     const timer = pendingTitleDebounce.get(tabId);
@@ -412,11 +405,7 @@ function drainStashedBackgroundTitles(): QueuedTabEvent[] {
 function overlayKey(objectId: string, field: string): string {
   return `${objectId}:${field}`;
 }
-async function overlayOrFieldState(
-  overlay: Map<string, unknown>,
-  objectId: string,
-  field: string,
-): Promise<unknown> {
+async function overlayOrFieldState(overlay: Map<string, unknown>, objectId: string, field: string): Promise<unknown> {
   const key = overlayKey(objectId, field);
   if (overlay.has(key)) return overlay.get(key);
   const value = (await getFieldState(objectId, field))?.value;
@@ -537,9 +526,7 @@ async function syncTabGroup(chromiumTabId: string, groupObjectId: string): Promi
 
   await groupSyncLock.run(groupObjectId, async () => {
     const existingGroupId = await lookupChromiumLocalId(groupObjectId);
-    const groupId = await guard.run(() =>
-      chrome.tabs.group(tabsGroupOptions(Number(chromiumTabId), existingGroupId)),
-    );
+    const groupId = await guard.run(() => chrome.tabs.group(tabsGroupOptions(Number(chromiumTabId), existingGroupId)));
     await establishMapping(GROUP_TYPE, String(groupId), groupObjectId);
 
     const stored = await getFieldState(groupObjectId, "state");
@@ -665,7 +652,11 @@ async function seedOverlay(overlay: Map<string, unknown>, caches: TabFlushCaches
   for (const id of tabIds) overlay.set(overlayKey(id, "active"), activeLookup.get(id)?.value);
 }
 
-function stageEvent(event: QueuedTabEvent, overlay: Map<string, unknown>, caches: TabFlushCaches): Promise<StagedTabOp | null> {
+function stageEvent(
+  event: QueuedTabEvent,
+  overlay: Map<string, unknown>,
+  caches: TabFlushCaches,
+): Promise<StagedTabOp | null> {
   switch (event.kind) {
     case "tabCreated":
       return stageTabCreated(event.tab, overlay, caches);
@@ -821,10 +812,7 @@ export function handleTabUpdated(
   pendingTitleTabs.set(tabId, slim);
 }
 
-export function handleTabRemoved(
-  tabId: number,
-  enqueue: (event: QueuedTabEvent) => void = enqueueTabEvent,
-): void {
+export function handleTabRemoved(tabId: number, enqueue: (event: QueuedTabEvent) => void = enqueueTabEvent): void {
   clearTitleDebounce(tabId);
   if (tabId === lastActiveTabId) lastActiveTabId = undefined;
   if (!tabsCaptureEnabled) return;
@@ -952,11 +940,7 @@ async function applyWindowRemote(op: OperationOut, payload: unknown): Promise<vo
   }
 }
 
-async function applyTabRemote(
-  op: OperationOut,
-  payload: unknown,
-  cachedPolicy?: RestorePolicy,
-): Promise<void> {
+async function applyTabRemote(op: OperationOut, payload: unknown, cachedPolicy?: RestorePolicy): Promise<void> {
   const key = opKey(op.lamportTimestamp, op.deviceId, op.operationId, op.operationType);
 
   if (op.operationType === "close") {

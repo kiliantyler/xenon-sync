@@ -40,7 +40,11 @@ describe("ruleset codec", () => {
     const big: RulesetPlaintext = {
       v: 1,
       name: "Big",
-      rules: Array.from({ length: 500 }, (_, i) => ({ id: `${i}`, kind: "blockDomain" as const, domain: `${"a".repeat(60)}${i}.example.com` })),
+      rules: Array.from({ length: 500 }, (_, i) => ({
+        id: `${i}`,
+        kind: "blockDomain" as const,
+        domain: `${"a".repeat(60)}${i}.example.com`,
+      })),
     };
     await expect(encryptRuleset(accountKey, 1, ID, 1, big)).rejects.toBeInstanceOf(RulesetTooLargeError);
   });

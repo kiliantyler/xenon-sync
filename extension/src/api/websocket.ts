@@ -79,16 +79,12 @@ function ensureReconnectDelayHydrated(): Promise<void> {
  * only `disconnect` needs to await the write. */
 function setReconnectDelayMs(value: number): Promise<void> {
   reconnectDelayMs = value;
-  return chrome.storage.session
-    .set({ [RECONNECT_DELAY_STORAGE_KEY]: value })
-    .catch(() => {});
+  return chrome.storage.session.set({ [RECONNECT_DELAY_STORAGE_KEY]: value }).catch(() => {});
 }
 
 function setReconnectBlockedUntil(value: number): Promise<void> {
   reconnectBlockedUntil = value;
-  return chrome.storage.session
-    .set({ [RECONNECT_BLOCKED_UNTIL_STORAGE_KEY]: value })
-    .catch(() => {});
+  return chrome.storage.session.set({ [RECONNECT_BLOCKED_UNTIL_STORAGE_KEY]: value }).catch(() => {});
 }
 
 export function onChangesAvailable(handler: ChangesAvailableHandler): void {
@@ -230,7 +226,12 @@ async function connect(): Promise<void> {
       rulesetChangedHandler?.();
     } else if (type === "tab_send") {
       const { id, fromDeviceId, envelope } = msg as Partial<TabSendFrame>;
-      if (typeof id === "string" && typeof fromDeviceId === "string" && typeof envelope === "object" && envelope !== null) {
+      if (
+        typeof id === "string" &&
+        typeof fromDeviceId === "string" &&
+        typeof envelope === "object" &&
+        envelope !== null
+      ) {
         tabSendHandler?.({ id, fromDeviceId, envelope });
       }
     } else if (type === "auth_error") {
@@ -271,10 +272,13 @@ async function connect(): Promise<void> {
 /** At most one reconnect timer is ever pending. */
 function armReconnectTimer(delayMs: number): void {
   if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = undefined;
-    void startConnect();
-  }, Math.max(delayMs, 0));
+  reconnectTimer = setTimeout(
+    () => {
+      reconnectTimer = undefined;
+      void startConnect();
+    },
+    Math.max(delayMs, 0),
+  );
 }
 
 function scheduleReconnect(): void {

@@ -10,7 +10,9 @@ import { toB64 } from "../crypto";
 const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 async function encrypt(plaintext: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext)));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext)),
+  );
   return JSON.stringify({ iv: toB64(iv), ciphertext: toB64(ciphertext) });
 }
 
@@ -29,7 +31,9 @@ const storedDevice = {
 
 vi.mock("idb", () => ({
   openDB: vi.fn(async () => ({
-    get: vi.fn(async (store: string) => (store === "device" ? storedDevice : store === "device_secret_key" ? key : undefined)),
+    get: vi.fn(async (store: string) =>
+      store === "device" ? storedDevice : store === "device_secret_key" ? key : undefined,
+    ),
     put: vi.fn(async () => {}),
   })),
 }));

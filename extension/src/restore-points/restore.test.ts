@@ -295,7 +295,8 @@ describe("a restore that cannot start safely", () => {
     const { work, pointId } = await seed(loaded);
     await userRemoves(loaded, work);
     const entry = stored.get(pointId)!;
-    (entry.envelope as { ciphertext: string }).ciphertext = "AAAA" + (entry.envelope as { ciphertext: string }).ciphertext.slice(4);
+    (entry.envelope as { ciphertext: string }).ciphertext =
+      "AAAA" + (entry.envelope as { ciphertext: string }).ciphertext.slice(4);
     events.length = 0;
 
     await loaded.restore.startRestore({ pointId, mode: "merge", scope: "all" });

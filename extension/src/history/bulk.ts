@@ -19,11 +19,7 @@ import {
   UnsupportedEnvelopeVersionError,
 } from "../crypto";
 import type { EncryptionEnvelope } from "../crypto";
-import {
-  getDevice,
-  putDevice,
-  reserveSequenceBatch,
-} from "../storage/db";
+import { getDevice, putDevice, reserveSequenceBatch } from "../storage/db";
 import { isBulkContainer } from "../sync/bulk-container";
 import { deflateRaw, inflateRaw, resetDeflateSupportForTesting, supportsDeflateRaw } from "../util/compression";
 import { uploadPending } from "../sync/engine";
@@ -462,10 +458,15 @@ export async function collectHistoryBulk(
     // already queued has a lower device sequence; if this chunk were accepted
     // first, the server would reject those as sequence_conflict and they'd
     // be dropped for good. So drain the queue before reserving a sequence.
-    for (let more = true; more; ) {
+    for (let more = true; more;) {
       more = await uploadPending();
     }
-    const { operationId, objectId } = await deterministicBulkIds(device.deviceId, effectiveCutoff, chunkIndex, rulesHash);
+    const { operationId, objectId } = await deterministicBulkIds(
+      device.deviceId,
+      effectiveCutoff,
+      chunkIndex,
+      rulesHash,
+    );
     const { startDeviceSequence, startLamport } = await reserveSequenceBatch(1);
     const container: BulkHistoryContainer = {
       v: 1,
@@ -557,9 +558,8 @@ export async function collectHistoryBulk(
         const encryptStartedAt = Date.now();
         const plaintextBytes = codec === "deflate-raw" ? await deflateRaw(jsonBytes) : jsonBytes;
         if (currentChunkObjectId === undefined) {
-          currentChunkObjectId = (
-            await deterministicBulkIds(device.deviceId, effectiveCutoff, chunkIndex, rulesHash)
-          ).objectId;
+          currentChunkObjectId = (await deterministicBulkIds(device.deviceId, effectiveCutoff, chunkIndex, rulesHash))
+            .objectId;
         }
         const envelope = encryptBytesWithSdek(
           plaintextBytes,
@@ -671,8 +671,7 @@ export async function backfillHistoryBulk(cutoffMs: number): Promise<void> {
   // the same chunk ids. `historyBulkEndMs` is normally already set before
   // live capture starts; `Date.now()` is only a fallback so the import never
   // runs without an end bound.
-  const effectiveCutoff =
-    device.historyBulkCutoffMs !== undefined ? device.historyBulkCutoffMs : cutoffMs;
+  const effectiveCutoff = device.historyBulkCutoffMs !== undefined ? device.historyBulkCutoffMs : cutoffMs;
   const effectiveEndMs = device.historyBulkEndMs !== undefined ? device.historyBulkEndMs : Date.now();
   if (device.historyBulkCutoffMs === undefined) {
     const current = await getDevice();

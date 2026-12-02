@@ -121,7 +121,7 @@ async function storedLanguage(): Promise<LanguageCode | null> {
 
 function browserLanguages(): string[] {
   const ui = chrome.i18n?.getUILanguage?.();
-  return [...(ui ? [ui] : []), ...(typeof navigator === "undefined" ? [] : navigator.languages ?? [])];
+  return [...(ui ? [ui] : []), ...(typeof navigator === "undefined" ? [] : (navigator.languages ?? []))];
 }
 
 /** The explicit choice if there is one, else the browser's. */

@@ -59,10 +59,13 @@ describe("sendTabToDevice", () => {
     expect(await sendTabToDevice(TARGET, "https://example.com/")).toEqual({ ok: false, reason: "offline" });
   });
 
-  it.each(["javascript:alert(1)", "chrome://settings", "file:///x", "nope"])("refuses %s before any request", async (url) => {
-    expect(await sendTabToDevice(TARGET, url)).toEqual({ ok: false, reason: "bad_url" });
-    expect(sendTabToServer).not.toHaveBeenCalled();
-  });
+  it.each(["javascript:alert(1)", "chrome://settings", "file:///x", "nope"])(
+    "refuses %s before any request",
+    async (url) => {
+      expect(await sendTabToDevice(TARGET, url)).toEqual({ ok: false, reason: "bad_url" });
+      expect(sendTabToServer).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses an address too large for one envelope", async () => {
     const result = await sendTabToDevice(TARGET, `https://example.com/${"a".repeat(7000)}`);
@@ -82,6 +85,10 @@ describe("sendTabToDevice", () => {
     sendTabToServer.mockRejectedValueOnce(new ApiError("slow down", 429, "rate_limited", 5));
     expect(await sendTabToDevice(TARGET, "https://example.com/")).toEqual({ ok: false, reason: "rate_limited" });
     sendTabToServer.mockRejectedValueOnce(new Error("boom"));
-    expect(await sendTabToDevice(TARGET, "https://example.com/")).toEqual({ ok: false, reason: "failed", message: "boom" });
+    expect(await sendTabToDevice(TARGET, "https://example.com/")).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "boom",
+    });
   });
 });

@@ -107,7 +107,13 @@ describe("resolveFieldsBatch", () => {
       {
         objectId: "a",
         field: "url",
-        incoming: { lamportTimestamp: 1, deviceId: "d1", operationId: "op-3", operationType: "create", value: "https://a" },
+        incoming: {
+          lamportTimestamp: 1,
+          deviceId: "d1",
+          operationId: "op-3",
+          operationType: "create",
+          value: "https://a",
+        },
       },
     ]);
 
@@ -145,7 +151,13 @@ describe("resolveFieldsBatch", () => {
       {
         objectId: "a",
         field: "liveness",
-        incoming: { lamportTimestamp: 1, deviceId: "d1", operationId: "op-delete", operationType: "delete", value: "deleted" },
+        incoming: {
+          lamportTimestamp: 1,
+          deviceId: "d1",
+          operationId: "op-delete",
+          operationType: "delete",
+          value: "deleted",
+        },
       },
     ]);
 

@@ -61,7 +61,10 @@ function RulesetsView() {
         <p role="alert" className="mb-3 text-sm text-red-600">
           {error}
         </p>
-        <button onClick={() => void reload()} className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
+        <button
+          onClick={() => void reload()}
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
+        >
           {t("vault.retry")}
         </button>
       </div>
@@ -114,7 +117,8 @@ function RulesetsView() {
                       {r.isDefault ? t("rulesets.defaultName") : (r.plaintext?.name ?? t("rulesets.unreadableName"))}
                     </div>
                     <div className="text-xs text-slate-500">
-                      {t("rulesets.ruleCount", { n: formatNumber(ruleCount(r)) })} · {t("rulesets.deviceCount", { n: formatNumber(r.deviceIds.length) })}
+                      {t("rulesets.ruleCount", { n: formatNumber(ruleCount(r)) })} ·{" "}
+                      {t("rulesets.deviceCount", { n: formatNumber(r.deviceIds.length) })}
                     </div>
                   </button>
                 </li>

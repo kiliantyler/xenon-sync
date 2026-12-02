@@ -3,8 +3,14 @@ import { platform } from "./platform";
 
 describe("Chrome host permissions", () => {
   it("are the server's origin and its WebSocket counterpart, port included", () => {
-    expect(platform.hostPermissionOrigins("http://localhost:5174")).toEqual(["http://localhost:5174/*", "ws://localhost:5174/*"]);
-    expect(platform.hostPermissionOrigins("https://sync.example.com/")).toEqual(["https://sync.example.com/*", "wss://sync.example.com/*"]);
+    expect(platform.hostPermissionOrigins("http://localhost:5174")).toEqual([
+      "http://localhost:5174/*",
+      "ws://localhost:5174/*",
+    ]);
+    expect(platform.hostPermissionOrigins("https://sync.example.com/")).toEqual([
+      "https://sync.example.com/*",
+      "wss://sync.example.com/*",
+    ]);
   });
 });
 

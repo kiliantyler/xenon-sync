@@ -62,7 +62,10 @@ export default function FolderPicker({
       />
       <ul className="max-h-64 overflow-y-auto rounded border border-slate-200">
         {shown.slice(0, limit).map((e) => (
-          <li key={e.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2 first:border-t-0">
+          <li
+            key={e.id}
+            className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2 first:border-t-0"
+          >
             <span className="min-w-0 flex-1 truncate text-sm" title={e.label}>
               {e.label || t("vault.untitled")}
             </span>

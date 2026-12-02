@@ -75,9 +75,7 @@ function assertSaneKdfParams(kdfParams: KdfParams, salt: Uint8Array): void {
 }
 
 async function hkdfSha256(ikmBytes: Uint8Array, info: string, lengthBits = 256): Promise<Uint8Array> {
-  const ikm = await crypto.subtle.importKey("raw", ikmBytes.buffer as ArrayBuffer, "HKDF", false, [
-    "deriveBits",
-  ]);
+  const ikm = await crypto.subtle.importKey("raw", ikmBytes.buffer as ArrayBuffer, "HKDF", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
     {
       name: "HKDF",
@@ -94,11 +92,7 @@ async function hkdfSha256(ikmBytes: Uint8Array, info: string, lengthBits = 256):
 /** SEC-01: derive the master key `M` from the password via Argon2id, keyed
  * to `kdfSalt` (per-account, server-returned by `POST /auth/prelogin`). `M`
  * never leaves the client and is never sent anywhere. */
-export async function deriveMasterKey(
-  password: string,
-  kdfSaltB64: string,
-  kdfParams: KdfParams,
-): Promise<Uint8Array> {
+export async function deriveMasterKey(password: string, kdfSaltB64: string, kdfParams: KdfParams): Promise<Uint8Array> {
   const salt = fromB64(kdfSaltB64);
   assertSaneKdfParams(kdfParams, salt);
   return argon2idAsync(password, salt, { t: kdfParams.t, m: kdfParams.m, p: kdfParams.p, dkLen: 32 });
@@ -199,11 +193,7 @@ export function generateRecoveryCode(): string {
  * dashes anywhere, and reads I and L as 1 and O as 0. Throws on anything
  * else, or on the wrong length. */
 export function parseRecoveryCode(input: string): Uint8Array {
-  const normalized = input
-    .toUpperCase()
-    .replace(/[\s-]/g, "")
-    .replace(/[IL]/g, "1")
-    .replace(/O/g, "0");
+  const normalized = input.toUpperCase().replace(/[\s-]/g, "").replace(/[IL]/g, "1").replace(/O/g, "0");
   if (normalized.length !== RECOVERY_CODE_CHARS) {
     throw new LocalizedError("errors.codeLength");
   }
@@ -513,6 +503,11 @@ export function encryptBytesWithSdek(
 }
 
 /** JSON-encodes `plaintext`, then `encryptBytesWithSdek`. */
-export function encryptWithSdek(plaintext: unknown, sdek: Uint8Array, keyVersion: number, aad: Uint8Array): EncryptionEnvelope {
+export function encryptWithSdek(
+  plaintext: unknown,
+  sdek: Uint8Array,
+  keyVersion: number,
+  aad: Uint8Array,
+): EncryptionEnvelope {
   return encryptBytesWithSdek(sharedTextEncoder.encode(JSON.stringify(plaintext)), sdek, keyVersion, aad);
 }

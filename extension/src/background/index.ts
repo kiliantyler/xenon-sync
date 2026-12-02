@@ -461,9 +461,7 @@ async function runPeriodicSync(): Promise<void> {
     }
     await runSyncCycle();
     await updateBadge(await refreshPendingAuthRequests());
-    await runMaintenanceIfDue().catch((e) =>
-      console.error("Xenon Sync: storage maintenance failed", e),
-    );
+    await runMaintenanceIfDue().catch((e) => console.error("Xenon Sync: storage maintenance failed", e));
     await drainRestorePointOutbox();
   } catch (e) {
     console.error("Xenon Sync: periodic sync failed", e);
@@ -648,9 +646,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // No upload can survive a worker restart, so in-flight rows are reset on
 // every start. Independent of crypto, so it runs as early as possible.
-resetInFlightOperations().catch((e) =>
-  console.error("Xenon Sync: failed to reset in-flight operations", e),
-);
+resetInFlightOperations().catch((e) => console.error("Xenon Sync: failed to reset in-flight operations", e));
 
 ensureCryptoReady()
   .then(initializeCaptureForSettings)
@@ -659,7 +655,9 @@ ensureCryptoReady()
     if (!device?.initialImportCompletedAt) return;
     // Once per browser: mappings of nodes a deleted folder took with it.
     await sweepStaleBookmarkMappingsOnce().catch((e) => console.error("Xenon Sync: bookmark mapping sweep failed", e));
-    await materializeWaitingLazyRoots().catch((e) => console.error("Xenon Sync: could not apply bookmarks waiting on a root", e));
+    await materializeWaitingLazyRoots().catch((e) =>
+      console.error("Xenon Sync: could not apply bookmarks waiting on a root", e),
+    );
     await resumeInterruptedRestore().catch((e) => console.error("Xenon Sync: could not resume the restore", e));
     await drainRestorePointOutbox();
   })

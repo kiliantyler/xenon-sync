@@ -83,9 +83,7 @@ export default function RecoveryCodeNotice({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-slate-700">
-        {t("notice.intro")}
-      </p>
+      <p className="text-sm text-slate-700">{t("notice.intro")}</p>
       <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3 break-all select-all">
         {code}
       </code>
@@ -134,9 +132,15 @@ export default function RecoveryCodeNotice({
 
       <section className="recovery-kit-print" style={{ display: "none" }} aria-hidden="true">
         <h1 style={{ fontSize: "20pt", fontWeight: 600 }}>{t("kit.title")}</h1>
-        <p>{t("kit.account")}: {email}</p>
-        <p>{t("kit.server")}: {kit.serverUrl}</p>
-        <p>{t("kit.generated")}: {recoveryKitDate(generatedAt)}</p>
+        <p>
+          {t("kit.account")}: {email}
+        </p>
+        <p>
+          {t("kit.server")}: {kit.serverUrl}
+        </p>
+        <p>
+          {t("kit.generated")}: {recoveryKitDate(generatedAt)}
+        </p>
         <p style={{ fontFamily: "monospace", fontSize: "16pt", margin: "16pt 0" }}>{code}</p>
         <p>{t("kit.ifForget")}</p>
         <ol>
@@ -193,9 +197,7 @@ function PasskeySeal({ code, email }: { code: string; email: string }) {
 
   return (
     <div className="flex flex-col gap-2 border border-slate-200 rounded px-3 py-2">
-      <p className="text-sm text-slate-700">
-        {existing ? t("notice.passkeyExisting") : t("notice.passkeyNew")}
-      </p>
+      <p className="text-sm text-slate-700">{existing ? t("notice.passkeyExisting") : t("notice.passkeyNew")}</p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <button
         type="button"

@@ -1,9 +1,4 @@
-import type {
-  DownloadResponse,
-  LocalOperation,
-  SnapshotResponse,
-  UploadResponse,
-} from "../sync/types";
+import type { DownloadResponse, LocalOperation, SnapshotResponse, UploadResponse } from "../sync/types";
 import { getDevice, putDevice } from "../storage/db";
 import { addSessionStorageChangeListener } from "../util/session-storage";
 import { singleFlight } from "../util/single-flight";
@@ -208,7 +203,9 @@ export async function revokeThisDevice(timeoutMs: number = SELF_REVOKE_TIMEOUT_M
       return false;
     }
     if (!outcome.ok) {
-      console.warn(`Xenon Sync: server refused to revoke this device (${outcome.status}); disconnecting locally anyway`);
+      console.warn(
+        `Xenon Sync: server refused to revoke this device (${outcome.status}); disconnecting locally anyway`,
+      );
       return false;
     }
     return true;
@@ -561,7 +558,14 @@ export async function fetchTabRestorePolicy(): Promise<TabRestorePolicy> {
 export type UpdateSettingsRequest = Partial<
   Pick<
     UserSettingsDto,
-    "syncBookmarks" | "syncHistory" | "syncTabs" | "syncTabGroups" | "syncExtensions" | "tabRestorePolicy" | "historyRetention" | "restorePointsAutomatic"
+    | "syncBookmarks"
+    | "syncHistory"
+    | "syncTabs"
+    | "syncTabGroups"
+    | "syncExtensions"
+    | "tabRestorePolicy"
+    | "historyRetention"
+    | "restorePointsAutomatic"
   >
 >;
 
@@ -669,11 +673,7 @@ export async function uploadRestorePoint(point: RestorePointUpload): Promise<Res
 }
 
 export async function downloadRestorePoint(id: string): Promise<RestorePointDownload> {
-  const res = await authedFetch(
-    `/restore-points/${encodeURIComponent(id)}`,
-    {},
-    RESTORE_POINT_TRANSFER_TIMEOUT_MS,
-  );
+  const res = await authedFetch(`/restore-points/${encodeURIComponent(id)}`, {}, RESTORE_POINT_TRANSFER_TIMEOUT_MS);
   if (!res.ok) {
     throw await buildApiError(res, `restore point download failed (${res.status})`);
   }

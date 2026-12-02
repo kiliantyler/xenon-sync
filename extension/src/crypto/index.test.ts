@@ -118,9 +118,7 @@ describe("deriveMasterKey (Argon2id)", () => {
 
   it("accepts params exactly at the floor (the production default)", async () => {
     const salt = randomSaltB64();
-    await expect(deriveMasterKey("password", salt, { m: 19456, t: 2, p: 1 })).resolves.toBeInstanceOf(
-      Uint8Array,
-    );
+    await expect(deriveMasterKey("password", salt, { m: 19456, t: 2, p: 1 })).resolves.toBeInstanceOf(Uint8Array);
   });
 });
 
@@ -436,9 +434,7 @@ describe("base64 conformance vectors", () => {
 
 describe("native base64 self-check dispatch", () => {
   it("selects native when a conforming polyfill is installed", () => {
-    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (
-      this: Uint8Array,
-    ) {
+    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (this: Uint8Array) {
       return referenceToB64(this);
     };
     (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = (s: string) =>
@@ -460,8 +456,7 @@ describe("native base64 self-check dispatch", () => {
       for (const b of this) binary += String.fromCharCode(b);
       return btoa(binary); // standard alphabet, padded — wrong on purpose
     };
-    (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = () =>
-      new Uint8Array([1, 2, 3]); // also wrong; must never be reached
+    (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = () => new Uint8Array([1, 2, 3]); // also wrong; must never be reached
     resetB64DetectionForTesting();
 
     expect(activeB64ImplForTesting()).toBe("fallback");
@@ -493,9 +488,7 @@ describe("native base64 self-check dispatch", () => {
     expect(fallbackEncoded).not.toMatch(/[+/=]/);
 
     // Native path via conforming polyfill.
-    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (
-      this: Uint8Array,
-    ) {
+    (Uint8Array.prototype as unknown as { toBase64: (o: unknown) => string }).toBase64 = function (this: Uint8Array) {
       return referenceToB64(this);
     };
     (Uint8Array as unknown as { fromBase64: (s: string) => Uint8Array }).fromBase64 = (s: string) =>
@@ -508,7 +501,9 @@ describe("native base64 self-check dispatch", () => {
   it("fromB64 accepts both padded and unpadded input on the fallback path", () => {
     const bytes = makeBytes(37); // arbitrary length that needs padding
     const unpadded = toB64Fallback(bytes);
-    const standard = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+    const standard = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
     expect(standard.endsWith("=")).toBe(true); // sanity: this input does pad
     expect(fromB64(unpadded)).toEqual(bytes);
     expect(fromB64(standard)).toEqual(bytes);
@@ -554,10 +549,20 @@ describe("login with device (docs/encryption.md §9.2)", () => {
     const approval = await encryptAccountKeyForRequest(toB64(generateAccountKey()), requester.publicKey, REQUEST_ID);
 
     await expect(
-      decryptAccountKeyFromApproval(attacker.privateKeyJwk, approval.approverPublicKey, approval.encryptedAccountKey, REQUEST_ID),
+      decryptAccountKeyFromApproval(
+        attacker.privateKeyJwk,
+        approval.approverPublicKey,
+        approval.encryptedAccountKey,
+        REQUEST_ID,
+      ),
     ).rejects.toThrow();
     await expect(
-      decryptAccountKeyFromApproval(requester.privateKeyJwk, attacker.publicKey, approval.encryptedAccountKey, REQUEST_ID),
+      decryptAccountKeyFromApproval(
+        requester.privateKeyJwk,
+        attacker.publicKey,
+        approval.encryptedAccountKey,
+        REQUEST_ID,
+      ),
     ).rejects.toThrow();
   });
 

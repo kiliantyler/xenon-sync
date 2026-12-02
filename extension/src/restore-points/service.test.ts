@@ -51,9 +51,14 @@ beforeEach(() => {
 describe("toServiceError", () => {
   it("turns each failure into a code the popup knows", async () => {
     const { service, api, state, snapshot } = await load();
-    expect(service.toServiceError(new state.RestoreError("unreadable", "bad"))).toEqual({ code: "unreadable", message: "bad" });
+    expect(service.toServiceError(new state.RestoreError("unreadable", "bad"))).toEqual({
+      code: "unreadable",
+      message: "bad",
+    });
     expect(service.toServiceError(new snapshot.BookmarksNotReadyError(3)).code).toBe("bookmarks_not_ready");
-    expect(service.toServiceError(new api.ApiError("x", 409, "restore_point_pin_limit")).code).toBe("restore_point_pin_limit");
+    expect(service.toServiceError(new api.ApiError("x", 409, "restore_point_pin_limit")).code).toBe(
+      "restore_point_pin_limit",
+    );
     expect(service.toServiceError(new api.ApiError("x", 426)).code).toBe("update_needed");
     expect(service.toServiceError(new api.ReauthRequiredError("x")).code).toBe("reauth");
     expect(service.toServiceError(new TypeError("Failed to fetch")).code).toBe("offline");
