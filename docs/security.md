@@ -429,11 +429,11 @@ tokens is `401`.
 
 - Dependencies are locked (`Cargo.lock`, `pnpm-lock.yaml`; CI builds with
   `--locked` and `pnpm install --frozen-lockfile`) and scanned on every pull
-  request (`cargo audit`, `pnpm audit --prod`). The one ignored advisory (`rsa`, RUSTSEC-2023-0071)
-  concerns code that is compiled in with `jsonwebtoken`'s crypto backend but
-  unreachable, because the server only uses HMAC (HS256) tokens; the reasoning
-  is in `server/.cargo/audit.toml`. Updates, including base-image digests, are
-  applied by hand.
+  request (`cargo audit`, `pnpm audit --prod`). No advisory is ignored.
+  Dependabot (`.github/dependabot.yml`) proposes weekly updates for the pnpm
+  workspace, the server's Cargo lockfile, both Dockerfiles' base-image
+  digests, the Compose images and the pinned GitHub Actions; each update
+  arrives as a pull request and passes the same CI before it merges.
 - The release workflow runs the same checks first, and nothing is tagged,
   pushed or published until they pass. Every third-party GitHub Action is
   pinned to a full commit SHA, none runs in a job that can write to the

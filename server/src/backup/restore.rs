@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context};
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgConnectOptions;
-use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::mpsc;
 
 use crate::backup::catalog::{self, Catalog, MIGRATIONS_TABLE};
@@ -106,8 +106,11 @@ fn resolve_file(config: &BackupConfig, file: Option<&str>) -> anyhow::Result<Pat
 }
 
 async fn count_rows(conn: &mut PgConnection, table: &str) -> anyhow::Result<i64> {
+    // Identifiers only, quoted by `quote_ident`; no data reaches the string.
     let sql = format!("SELECT count(*) FROM public.{}", script::quote_ident(table));
-    Ok(sqlx::query_scalar(&sql).fetch_one(&mut *conn).await?)
+    Ok(sqlx::query_scalar(AssertSqlSafe(sql))
+        .fetch_one(&mut *conn)
+        .await?)
 }
 
 async fn current_counts(
@@ -232,8 +235,9 @@ async fn drop_everything(pool: &PgPool, catalog: &Catalog) -> anyhow::Result<()>
         .map(|t| format!("public.{}", script::quote_ident(&t.name)))
         .collect();
     names.push(format!("public.{}", script::quote_ident(MIGRATIONS_TABLE)));
+    // Quoted identifiers only.
     let sql = format!("DROP TABLE IF EXISTS {} CASCADE", names.join(", "));
-    sqlx::query(&sql)
+    sqlx::query(AssertSqlSafe(sql))
         .execute(pool)
         .await
         .context("could not drop the old tables")?;
@@ -285,10 +289,14 @@ async fn apply(
             .iter()
             .map(|t| format!("public.{}", script::quote_ident(&t.name)))
             .collect();
-        sqlx::query(&format!("TRUNCATE TABLE {}", tables.join(", ")))
-            .execute(&mut *tx)
-            .await
-            .context("could not empty the current tables")?;
+        // Quoted identifiers only.
+        sqlx::query(AssertSqlSafe(format!(
+            "TRUNCATE TABLE {}",
+            tables.join(", ")
+        )))
+        .execute(&mut *tx)
+        .await
+        .context("could not empty the current tables")?;
     }
 
     let mut loaded: Vec<(String, u64)> = Vec::new();

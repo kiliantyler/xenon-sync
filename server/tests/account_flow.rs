@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 use xenon_sync_server::auth::account::delete_user_by_email;
 use xenon_sync_server::auth::extractors::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME};
@@ -189,11 +189,11 @@ async fn rows_owned_by(pool: &PgPool, user_id: Uuid) -> Vec<(&'static str, i64)>
         ($table:literal) => {
             (
                 $table,
-                sqlx::query_scalar(&format!(
+                sqlx::query_scalar(AssertSqlSafe(format!(
                     "SELECT count(*) FROM {} WHERE {} = $1",
                     $table,
                     if $table == "users" { "id" } else { "user_id" }
-                ))
+                )))
                 .bind(user_id)
                 .fetch_one(pool)
                 .await

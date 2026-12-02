@@ -1,3 +1,0 @@
-# The serial dalek backend avoids RUSTSEC-2026-0620 on x86-64.
-[target.'cfg(target_arch = "x86_64")']
-rustflags = ['--cfg', 'curve25519_dalek_backend="serial"']
