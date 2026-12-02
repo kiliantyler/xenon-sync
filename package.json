@@ -1,0 +1,15 @@
+{
+  "name": "xenon-sync",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "lint": "oxlint --deny-warnings extension web third-party-licenses.ts",
+    "fmt": "oxfmt extension web third-party-licenses.ts",
+    "fmt:check": "oxfmt --check extension web third-party-licenses.ts"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0"
+  }
+}

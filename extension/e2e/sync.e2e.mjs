@@ -42,11 +42,11 @@ if (isFirefox(BROWSER_A)) {
   process.exit(2);
 }
 if (!existsSync(join(DIST, "manifest.json"))) {
-  console.error("Build the extension first: npm run build");
+  console.error("Build the extension first: pnpm run build");
   process.exit(2);
 }
 if (isFirefox(BROWSER_B) && !existsSync(join(DIST_FIREFOX, "manifest.json"))) {
-  console.error("Build the Firefox extension first: npm run build:firefox");
+  console.error("Build the Firefox extension first: pnpm run build:firefox");
   process.exit(2);
 }
 
@@ -449,7 +449,7 @@ try {
     });
     check("send tab: the tab sent from A opens in B", openedInB === true);
     // As created (the harness's own pages may take focus afterwards).
-    const createdInB = await b.sw.evaluate((url) => globalThis.__sendTabCreated ?? [], SEND_URL).catch(() => []);
+    const createdInB = await b.sw.evaluate(() => globalThis.__sendTabCreated ?? []).catch(() => []);
     check(
       "send tab: it opens as the active tab",
       createdInB.length > 0 && createdInB.every((t) => t.active),

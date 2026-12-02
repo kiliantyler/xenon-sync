@@ -427,9 +427,9 @@ tokens is `401`.
 
 ## 12. Software Supply Chain and Releases
 
-- Dependencies are locked (`Cargo.lock`, `package-lock.json`; CI builds with
-  `--locked` and `npm ci`) and scanned on every pull request (`cargo audit`,
-  `npm audit --omit=dev`). The one ignored advisory (`rsa`, RUSTSEC-2023-0071)
+- Dependencies are locked (`Cargo.lock`, `pnpm-lock.yaml`; CI builds with
+  `--locked` and `pnpm install --frozen-lockfile`) and scanned on every pull
+  request (`cargo audit`, `pnpm audit --prod`). The one ignored advisory (`rsa`, RUSTSEC-2023-0071)
   concerns code that is compiled in with `jsonwebtoken`'s crypto backend but
   unreachable, because the server only uses HMAC (HS256) tokens; the reasoning
   is in `server/.cargo/audit.toml`. Updates, including base-image digests, are

@@ -30,7 +30,7 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(BASE).hostname)) {
   process.exit(2);
 }
 if (!existsSync(join(DIST, "manifest.json"))) {
-  console.error("Build the extension first: npm run build");
+  console.error("Build the extension first: pnpm run build");
   process.exit(2);
 }
 

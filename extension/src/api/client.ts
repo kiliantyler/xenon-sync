@@ -152,7 +152,7 @@ async function authedFetch(
       {
         ...init,
         headers: {
-          ...(init.headers ?? {}),
+          ...init.headers,
           Authorization: `Bearer ${token}`,
           "X-Protocol-Version": String(PROTOCOL_VERSION),
         },

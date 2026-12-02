@@ -23,6 +23,7 @@ const listeners = new Set<() => void>();
 
 function setState(next: VaultState): void {
   state = next;
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...listeners]) listener();
 }
 

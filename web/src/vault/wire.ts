@@ -15,21 +15,15 @@ export interface PackedHistory {
 export type WireVaultData = Omit<VaultData, "history"> & { history: PackedHistory };
 
 export function packHistory(history: VaultVisit[]): PackedHistory {
-  const urls = new Array<string>(history.length);
-  const titles = new Array<string>(history.length);
-  const times = new Float64Array(history.length);
-  for (let i = 0; i < history.length; i++) {
-    urls[i] = history[i].url;
-    titles[i] = history[i].title;
-    times[i] = history[i].t;
-  }
-  return { urls, titles, times };
+  return {
+    urls: history.map((visit) => visit.url),
+    titles: history.map((visit) => visit.title),
+    times: Float64Array.from(history, (visit) => visit.t),
+  };
 }
 
 export function unpackHistory(packed: PackedHistory): VaultVisit[] {
-  const out = new Array<VaultVisit>(packed.times.length);
-  for (let i = 0; i < out.length; i++) out[i] = { url: packed.urls[i], title: packed.titles[i], t: packed.times[i] };
-  return out;
+  return Array.from(packed.times, (t, i) => ({ url: packed.urls[i], title: packed.titles[i], t }));
 }
 
 export function packVaultData(data: VaultData): WireVaultData {

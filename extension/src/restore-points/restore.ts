@@ -204,7 +204,7 @@ async function applyUnderLock(
   try {
     await uploadPending();
     await downloadAndApply();
-  } catch (err) {
+  } catch {
     throw new RestoreError("sync_failed", "Could not sync before restoring. Check your connection and try again.");
   }
   await sweepStaleBookmarkMappings();

@@ -22,7 +22,7 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 ## Development setup
 
 You need a recent stable Rust toolchain (with `rustfmt` and `clippy`),
-Node.js 22 and npm, and PostgreSQL 16. Docker is optional; it is only needed
+Node.js and pnpm, and PostgreSQL 16. Docker is optional; it is only needed
 to try the images or the Compose stack.
 
 ### Server
@@ -95,15 +95,29 @@ never edit an existing migration. Add the next numbered file in
 the server refuses to start when it no longer matches, so editing an old one
 breaks every existing database.
 
+### JavaScript workspace
+
+The extension and the dashboard are one pnpm workspace with one
+`pnpm-lock.yaml` at the repository root. Node's major version is in
+`.node-version`, which version managers such as mise, fnm and nvm read; pnpm's
+version is `packageManager` in the root `package.json`, which
+`corepack enable pnpm` installs. Install both clients' dependencies from the
+repository root:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm lint        # oxlint
+pnpm fmt         # oxfmt; pnpm fmt:check only checks
+```
+
 ### Extension
 
 ```bash
 cd extension
-npm ci
-npm run typecheck
-npm test
-npm run build          # Chrome, output in extension/dist/
-npm run build:firefox  # Firefox, output in extension/dist-firefox/
+pnpm run typecheck
+pnpm test
+pnpm run build          # Chrome, output in extension/dist/
+pnpm run build:firefox  # Firefox, output in extension/dist-firefox/
 ```
 
 Shared code lives in `src/`. What differs per browser lives in `chrome/` and
@@ -117,7 +131,7 @@ To try it, open `chrome://extensions`, enable Developer mode and load
 `extension/dist/` as an unpacked extension. The popup is the whole UI; set its
 Server URL to your dashboard's origin (HTTPS, except `localhost`).
 
-**End-to-end test.** `npm run test:e2e` drives the built extension in two
+**End-to-end test.** `pnpm run test:e2e` drives the built extension in two
 throwaway browser profiles against a local stack and checks every feature
 from a user's side: connecting (password, and approval from the other
 browser), bookmark create, rename, move and delete, live updates, history,
@@ -135,13 +149,13 @@ only accepts a local server; give it a stack of its own. CI doesn't run it.
 ```bash
 # from the repository root, with .env set up as in the README
 WEB_PORT=127.0.0.1:5174 docker compose -p xenonsync-e2e up -d --build
-cd extension && npm run build
-XENON_SYNC_E2E_URL=http://localhost:5174 XENON_SYNC_E2E_BROWSER=/usr/bin/chromium npm run test:e2e
+cd extension && pnpm run build
+XENON_SYNC_E2E_URL=http://localhost:5174 XENON_SYNC_E2E_BROWSER=/usr/bin/chromium pnpm run test:e2e
 cd .. && docker compose -p xenonsync-e2e down -v
 ```
 
 `XENON_SYNC_E2E_BROWSER_B` runs the second device in a different browser.
-Set it to Firefox (`/usr/bin/firefox`, after `npm run build:firefox`) to test
+Set it to Firefox (`/usr/bin/firefox`, after `pnpm run build:firefox`) to test
 Chromium and Firefox syncing with each other: the test drives Firefox over its
 built-in WebDriver BiDi, so no geckodriver is needed, and adds Firefox-only
 checks (separators and the Bookmarks Menu in both directions). The first
@@ -151,11 +165,10 @@ device must be Chromium-based.
 
 ```bash
 cd web
-npm ci
-npm run typecheck
-npm test
-npm run build
-npm run dev            # Vite dev server on :5173; needs the server on :8080
+pnpm run typecheck
+pnpm test
+pnpm run build
+pnpm run dev            # Vite dev server on :5173; needs the server on :8080
 ```
 
 The dev server does not proxy `/api` for you: either serve the dashboard from
@@ -175,9 +188,12 @@ cargo test --locked
 SQLX_OFFLINE=true cargo check --locked --lib --bins
 cargo audit                                  # cargo install cargo-audit --locked
 
-# extension/ and web/
-npm run typecheck && npm test && npm run build
-npm audit --omit=dev --audit-level=high
+# extension/ and web/, each
+pnpm run typecheck && pnpm test && pnpm run build
+
+# repository root
+pnpm lint && pnpm fmt:check
+pnpm audit --prod --audit-level high
 ```
 
 The release workflow calls the same checks, and nothing is tagged, pushed or
@@ -237,7 +253,7 @@ clients word themselves, with the server's English `message` as the fallback.
 To add a language, add it to the `LANGUAGES` list in
 `web/src/i18n/languages.ts` and `extension/src/i18n.ts`, import its catalog in
 `web/src/i18n/index.ts`, and add the catalog files. To change a text, change
-it in `en` first, then in every other language. The tests (`npm test` in
+it in `en` first, then in every other language. The tests (`pnpm test` in
 `web/` and `extension/`) fail when a language has different keys or
 placeholders than English, or lacks a plural form its language uses. The
 extension's end-to-end test pins the browser to `--lang=en-US`, because it

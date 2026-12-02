@@ -279,7 +279,10 @@ async function reissueRestoresAsCreate(records: PendingOperationRecord[]): Promi
       buildOperationAad(record.operation.objectType, record.operation.objectId, "create"),
     ),
   }));
-  await replaceQueuedOperations([...records.map((r) => r.operation.operationId)], replacements);
+  await replaceQueuedOperations(
+    records.map((r) => r.operation.operationId),
+    replacements,
+  );
 
   await recordLocalFieldStatesBatch(
     replacements.flatMap((operation, i) => {
@@ -557,7 +560,7 @@ export async function downloadAndApply(): Promise<boolean> {
       for (const { op } of items) await markApplied(op.operationId);
     };
     const flushAllBatchBuffers = async () => {
-      for (const objectType of [...batchBuffers.keys()]) {
+      for (const objectType of batchBuffers.keys()) {
         await flushBatchBuffer(objectType);
       }
     };

@@ -13,12 +13,12 @@ and [The SQLx offline cache](../CONTRIBUTING.md#the-sqlx-offline-cache) for the 
 
 ## Extension (`extension/`) and dashboard (`web/`)
 
-Unit tests sit beside the code as `*.test.ts` and run with `npm test` (Vitest). Each client also runs `npm run
-typecheck` and `npm run build`; see [Extension](../CONTRIBUTING.md#extension) and
+Unit tests sit beside the code as `*.test.ts` and run with `pnpm test` (Vitest). Each client also runs `pnpm run
+typecheck` and `pnpm run build`, and `pnpm lint` and `pnpm fmt:check` at the repository root check both; see [Extension](../CONTRIBUTING.md#extension) and
 [Web dashboard](../CONTRIBUTING.md#web-dashboard). The translation tests in both clients fail when a language's keys,
 placeholders or plural forms differ from English ([Translations](../CONTRIBUTING.md#translations)).
 
-`npm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose
+`pnpm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose
 stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTING.md#extension).
 
 ## Cross-client crypto fixtures

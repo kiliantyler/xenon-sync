@@ -1,29 +1,38 @@
 # syntax=docker/dockerfile:1
+# Built from the repository root (the pnpm workspace):
+#   docker build -f web/Dockerfile .
 # Base images are pinned by digest so builds are reproducible and a moved tag
 # cannot change what we ship. The tag is kept for readability (Docker ignores
-# it when a digest is present). Refresh with:
+# it when a digest is present); its major matches .node-version. Refresh with:
 #   docker buildx imagetools inspect <tag>
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS builder
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS builder
+
+# Node 25 and later ship without Corepack; it installs the pnpm that the root
+# package.json's packageManager names.
+RUN npm install --global corepack@0.36.0 && corepack enable pnpm
 
 WORKDIR /build
 
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY web/package.json web/package.json
+COPY extension/package.json extension/package.json
+RUN pnpm install --frozen-lockfile --filter ./web...
 
-COPY . .
+COPY third-party-licenses.ts ./
+COPY web web
 
 # Baked into the static JS bundle at build time (see docker-compose.yml).
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
-RUN npm run build
+RUN pnpm --dir web run build
 
 FROM nginx:1.30-alpine@sha256:47928bf67eb62a1863cb08d9ecb52d3e704304ba614eaee17884204677702951 AS runtime
 
-COPY --from=builder /build/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
-COPY docker-entrypoint.d/10-real-ip.sh /docker-entrypoint.d/10-real-ip.sh
+COPY --from=builder /build/web/dist /usr/share/nginx/html
+COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY web/docker-entrypoint.d/10-real-ip.sh /docker-entrypoint.d/10-real-ip.sh
 RUN chmod +x /docker-entrypoint.d/10-real-ip.sh
 
 EXPOSE 80

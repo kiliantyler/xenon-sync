@@ -155,6 +155,7 @@ function announce(before: EffectiveRules, after: EffectiveRules): void {
     !sameFolderRules(folderRulesOf(before), folderRulesOf(after)) ||
     hasFolderRules(before) !== hasFolderRules(after);
   if (!changed) return;
+  // oxlint-disable-next-line unicorn/no-useless-spread -- a snapshot: a listener may subscribe or unsubscribe during the loop
   for (const listener of [...listeners]) {
     try {
       listener(after);

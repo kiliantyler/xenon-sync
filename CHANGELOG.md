@@ -43,6 +43,15 @@ All notable changes to HelixSync are documented here. The format follows
   in `GET /api/v1/version`. See `docs/protocol.md` §17, `docs/encryption.md` §6.5 and
   `PRIVACY.md`.
 
+### Changed
+
+- **Building from source uses pnpm.** The extension and the dashboard are one
+  pnpm workspace with a single `pnpm-lock.yaml` at the repository root, on the
+  Node.js major named in `.node-version`. Build with
+  `pnpm install --frozen-lockfile`, then `pnpm --dir extension run build` (or
+  `build:firefox`) or `pnpm --dir web run build`. The web image now builds from
+  the repository root: `docker build -f web/Dockerfile .`.
+
 ## [1.1.0] - 2026-11-17
 
 ### Added

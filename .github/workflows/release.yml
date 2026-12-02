@@ -39,7 +39,8 @@ jobs:
             ci.yml: Server (fmt, clippy, tests)
             ci.yml: Extension (typecheck, tests, build)
             ci.yml: Web (typecheck, tests, build)
-            ci.yml: Audit (npm, cargo)
+            ci.yml: Lint (oxlint, oxfmt)
+            ci.yml: Audit (pnpm, cargo)
 
       - id: registry
         shell: bash
@@ -213,7 +214,8 @@ jobs:
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
-          context: ./web
+          context: .
+          file: web/Dockerfile
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ needs.preflight.outputs.registry_owner }}/xenon-sync-web,push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           cache-from: type=gha,scope=web-${{ matrix.arch }}
@@ -276,7 +278,7 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "${digests[@]/#/$REGISTRY\/$OWNER\/xenon-sync-web@sha256:}"
 
   # Builds the extension zip. Read-only and holds no secrets: it runs
-  # `npm ci` (and so install scripts), which is why releasing and publishing
+  # `pnpm install` (and so install scripts), which is why releasing and publishing
   # are separate jobs that never install or build anything.
   # Built whenever `version` runs, even if extension/ did not change:
   # `extension-changes` decides by content what to publish, so changes a
@@ -297,11 +299,12 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.sha }}
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: extension/package-lock.json
+          node-version-file: .node-version
+          cache: pnpm
 
       - name: Stamp manifest versions
         run: |
@@ -310,10 +313,10 @@ jobs:
             mv "$manifest.tmp" "$manifest"
           done
 
-      - run: npm ci
-      - run: npm run build
-      - run: npm run build:firefox
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm run build:firefox
+      - run: pnpm test
 
       - name: Package extension
         run: |
@@ -531,7 +534,10 @@ jobs:
               -F "upload=$uuid" -F "source=@$source" | jq -er '.id')
           fi
 
-          notes='Build: Node.js 22, npm 10. From the source root: cd extension && npm ci && npm run build:firefox. Output: extension/dist-firefox/, identical to the package. Testing needs a Xenon Sync server: docker compose up (see README.md). innerHTML values in the popup are escaped (src/popup/main.ts, th/esc helpers).'
+          # The toolchain pins, read from the source AMO's reviewers rebuild.
+          node_major=$(unzip -p "$source" .node-version)
+          pnpm_version=$(unzip -p "$source" package.json | jq -er '.packageManager | ltrimstr("pnpm@")')
+          notes="Build: Node.js ${node_major} (latest release of that major), pnpm ${pnpm_version} (corepack enable pnpm installs it). From the source root: pnpm install --frozen-lockfile && pnpm --dir extension run build:firefox. Output: extension/dist-firefox/, identical to the package. Testing needs a Xenon Sync server: docker compose up (see README.md). innerHTML values in the popup are escaped (src/popup/main.ts, th/esc helpers)."
           call PATCH "$api/addon/$guid/versions/$version_id/" \
             -H "Content-Type: application/json" \
             -d "$(jq -nc --arg n "$notes" '{approval_notes: $n}')" > /dev/null

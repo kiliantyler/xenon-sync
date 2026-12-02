@@ -352,10 +352,10 @@ describe("envelope versioning (frozen format)", () => {
 
 // --- Native base64 dispatch (spec §A / §3.2) --------------------------
 //
-// A runtime that implements Uint8Array.prototype.toBase64 and
-// Uint8Array.fromBase64 runs the real native branch in every test unless the
-// test installs a polyfill below. The non-conforming-polyfill test proves that
-// a bogus/missing-option native implementation can never silently corrupt
+// The Node in .node-version implements Uint8Array.prototype.toBase64 and
+// Uint8Array.fromBase64, so every test runs the real native branch unless it
+// installs a polyfill below. The non-conforming-polyfill test proves that a
+// bogus/missing-option native implementation can never silently corrupt
 // output. Each test's polyfill is undone by restoring whatever the runtime
 // had, never by deleting it, so later tests keep the real native methods.
 const nativeToBase64 = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64");

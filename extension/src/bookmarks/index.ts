@@ -963,7 +963,7 @@ async function flattenForBackfill(
     // node from above, so a new node between two existing ones (linked to
     // the account's, or left by an interrupted run) keeps the folder's
     // order.
-    const nextExistingPosition: Array<string | null> = new Array(siblings.length).fill(null);
+    const nextExistingPosition: Array<string | null> = Array.from({ length: siblings.length }, () => null);
     for (let i = siblings.length - 2; i >= 0; i--) {
       nextExistingPosition[i] = existingPositionOf(siblings[i + 1]) ?? nextExistingPosition[i + 1];
     }
