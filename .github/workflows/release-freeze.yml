@@ -13,5 +13,5 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+      - uses: MaudeCode/.github/actions/release-freeze@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with: { mode: pull-request }

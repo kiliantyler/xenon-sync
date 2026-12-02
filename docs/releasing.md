@@ -8,7 +8,7 @@ the pipeline is shaped this way, see
 
 ## Publish a version
 
-Dispatch the Release workflow on main with the version tag and optional commit SHA. Preflight pins that commit and checks reusable CI results. The workflow verifies missing checks, publishes the multi-architecture server and web images, and builds the Chromium and Firefox packages. Stable releases submit to the configured store listings. The final release job creates the tag and attaches the packages. Prerelease images use versioned tags only.
+Dispatch the Release workflow on main with the version tag and optional commit SHA. Preflight pins that commit and looks up each CI suite (`server`, `extension`, `web`, `js`) that a push or manual run of `ci.yml` already passed on it. The workflow runs every other suite on that commit, and any failure stops the release before anything publishes or is tagged. It then publishes the multi-architecture server and web images, and builds the Chromium and Firefox packages. Stable releases submit to the configured store listings. The final release job creates the tag and attaches the packages. Prerelease images use versioned tags only.
 
 ## One-time repository setup
 
@@ -34,9 +34,8 @@ credentials, so it should be protected:
 4. In Settings → Code security, enable **private vulnerability reporting**
    (the link in [`SECURITY.md`](../SECURITY.md) depends on it).
 5. In Settings → Branches, add a **protection rule for `main`** that requires
-   pull requests and the status checks from `ci.yml` (`Server (fmt, clippy,
-   tests)`, `Extension (typecheck, tests, build)`, `Web (typecheck, tests,
-   build)`, `Lint (oxlint, oxfmt)`, `Audit (pnpm, cargo)`). Require the `release-freeze` status on workflow changes.
+   pull requests and two status checks: `CI Gate` from `ci.yml`, which passes
+   when every suite the change selected passed, and `release-freeze`.
 
 ## Pinned dependencies
 

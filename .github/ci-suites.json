@@ -1,0 +1,50 @@
+{
+  "suites": {
+    "server": {
+      "prePush": [
+        "cd server && cargo fmt --check",
+        "cd server && SQLX_OFFLINE=true cargo clippy --locked --lib --bins -- -D warnings"
+      ]
+    },
+    "extension": { "prePush": ["pnpm --dir extension run typecheck"] },
+    "web": { "prePush": ["pnpm --dir web run typecheck"] },
+    "js": { "prePush": ["pnpm lint", "pnpm fmt:check"] }
+  },
+  "rules": [
+    { "paths": [".github/workflows/ci.yml", ".github/ci-suites.json"], "suites": "*" },
+    {
+      "paths": [
+        "**/*.md",
+        "docs/**",
+        "LICENSE",
+        "VERSION",
+        ".env.example",
+        ".gitignore",
+        "docker-compose.yml",
+        "docker-compose.prod.yml",
+        ".githooks/**",
+        ".github/ISSUE_TEMPLATE/**",
+        ".github/pull_request_template.md",
+        ".github/dependabot.yml",
+        ".github/scripts/**",
+        ".github/workflows/release.yml",
+        ".github/workflows/release-freeze.yml"
+      ],
+      "suites": []
+    },
+    { "paths": ["server/**", "server/.*", "server/.*/**"], "suites": ["server"] },
+    {
+      "paths": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        ".node-version",
+        "third-party-licenses.ts"
+      ],
+      "suites": ["extension", "web", "js"]
+    },
+    { "paths": [".oxlintrc.json", ".oxfmtrc.json"], "suites": ["js"] },
+    { "paths": ["extension/**", "extension/**/.*"], "suites": ["extension", "js"] },
+    { "paths": ["web/**", "web/**/.*"], "suites": ["web", "js"] }
+  ]
+}

@@ -28,19 +28,38 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       sha: ${{ steps.check.outputs.sha }}
       prerelease: ${{ steps.check.outputs.prerelease }}
-      verified: ${{ steps.check.outputs.verified }}
+      missing: ${{ steps.missing.outputs.suites }}
     steps:
       - id: check
-        uses: MaudeCode/.github/actions/release-preflight@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+        uses: MaudeCode/.github/actions/release-preflight@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ inputs.sha }}
+          # Each suite's jobs, as ci.yml's push or manual run on main names them. A suite that already passed on the
+          # release commit is reused; verify runs the others. A suite that run skipped has no result to reuse.
           checks: |
-            ci.yml: Server (fmt, clippy, tests)
-            ci.yml: Extension (typecheck, tests, build)
-            ci.yml: Web (typecheck, tests, build)
-            ci.yml: Lint (oxlint, oxfmt)
-            ci.yml: Audit (pnpm, cargo)
+            ci.yml: server / *
+            ci.yml: extension / *
+            ci.yml: web / *
+            ci.yml: js / *
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.check.outputs.sha }}
+          sparse-checkout: .github/ci-suites.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Every suite in the release commit's ci-suites.json that did not pass above, so a suite missing from `checks`
+      # runs rather than going unverified.
+      - id: missing
+        shell: bash
+        env:
+          CHECKS: ${{ steps.check.outputs.checks }}
+        run: |
+          jq -r --argjson checks "$CHECKS" '
+            "suites=\([.suites | keys_unsorted[] | select($checks["ci.yml: \(.) / *"] != true)] | tojson)"
+          ' .github/ci-suites.json | tee -a "$GITHUB_OUTPUT"
 
       - id: registry
         shell: bash
@@ -51,16 +70,23 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+      - uses: MaudeCode/.github/actions/release-freeze@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with: { mode: start }
 
-  # Runs only when CI has not already passed on this commit.
+  # Runs the suites no earlier CI run passed on this commit, and only those. Any failure fails this job, and every
+  # publishing job, and so the tag, needs it.
   verify:
     needs: preflight
-    if: needs.preflight.outputs.verified != 'true'
+    if: needs.preflight.outputs.missing != '[]'
+    # The most ci.yml's jobs ask for. Its suite jobs get contents: read; only the pull-request-only supersede job
+    # asks for actions: write, and it is skipped here.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/ci.yml
     with:
       sha: ${{ needs.preflight.outputs.sha }}
+      suites: ${{ needs.preflight.outputs.missing }}
 
   server:
     needs: [preflight, freeze, verify]
@@ -554,7 +580,7 @@ jobs:
         with:
           pattern: xenon-sync-extension*
           merge-multiple: true
-      - uses: MaudeCode/.github/actions/release-tag@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+      - uses: MaudeCode/.github/actions/release-tag@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with:
           tag: ${{ inputs.tag }}
           sha: ${{ needs.preflight.outputs.sha }}
@@ -574,5 +600,5 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: { statuses: write, pull-requests: read, actions: read }
     steps:
-      - uses: MaudeCode/.github/actions/release-freeze@1e17ee3001c803227e0a82bd9e9a7ae8d278382f
+      - uses: MaudeCode/.github/actions/release-freeze@2f0903d0ba8559d799a6c4ab3109701d53b7b431
         with: { mode: end }
