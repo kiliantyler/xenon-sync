@@ -10,6 +10,41 @@ the pipeline is shaped this way, see
 
 Dispatch the Release workflow on main with the version tag and optional commit SHA. Preflight pins that commit and looks up each CI suite (`server`, `extension`, `web`, `js`) that a push or manual run of `ci.yml` already passed on it. The workflow runs every other suite on that commit, and any failure stops the release before anything publishes or is tagged. It then publishes the multi-architecture server and web images, and builds the Chromium and Firefox packages. Stable releases submit to the configured store listings. The final release job creates the tag and attaches the packages. Prerelease images use versioned tags only.
 
+## First container publication
+
+GitHub Container Registry defaults new packages to private. After the first
+image push under a new owner, a package administrator must open **Package
+settings** for both [xenon-sync-server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
+and [xenon-sync-web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
+and set **Change visibility** to **Public** for each.
+
+Before announcing prebuilt images, use a clean Docker host without registry
+credentials or a credential helper. Use `docker-compose.prod.yml` from the
+exact release commit and an isolated [Compose configuration](installation.md#configure-the-secrets-options-a-to-d).
+Set `XENON_SYNC_VERSION` in `.env` to the exact published tag without its
+leading `v`. Clear the shell override and inspect the resolved images.
+
+```sh
+unset XENON_SYNC_VERSION
+docker compose --env-file .env -f docker-compose.prod.yml config --images
+```
+
+Compare the complete server and web references, including the registry,
+owner and package names, with the [expected image pair](installation.md#start-prebuilt-services)
+for that release. A matching tag on the old namespace does not count.
+Stop on any mismatch. Run the pull in the same directory and shell.
+
+```sh
+docker compose --env-file .env -f docker-compose.prod.yml pull --policy always server web
+```
+
+Record the release commit, both full `ghcr.io/xenonbrowser/` image references
+including tags, and each successful anonymous pull. If either fails, defer
+prebuilt deployments and Portainer upgrades. Leave existing prebuilt stacks
+on their current version. New source installations and existing source
+deployments can still [build the matching release tag](installation.md#b-docker-compose-built-from-source)
+with a checkout and build tools.
+
 ## One-time repository setup
 
 Publishing to the Chrome Web Store is a separate job that holds the store

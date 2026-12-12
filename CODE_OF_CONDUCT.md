@@ -43,7 +43,7 @@ including its correction, warning, temporary ban and permanent ban steps.
 
 To report a conduct problem, contact the maintainers privately through
 GitHub: open a report at
-<https://github.com/kiliantyler/xenon-sync/security/advisories/new> and begin
+<https://github.com/xenonbrowser/sync/security/advisories/new> and begin
 the title with "Conduct". That form is visible only to the maintainers. Please
 do not report conduct problems in public issues. If the report concerns a
 maintainer, you can also use GitHub's own "Report abuse" option, which goes

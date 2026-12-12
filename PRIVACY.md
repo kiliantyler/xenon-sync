@@ -109,12 +109,12 @@ advertising code of any kind.
 ## Changes to this policy
 
 Changes will be made via pull requests to this file in the
-[Xenon Sync repository](https://github.com/kiliantyler/xenon-sync), visible in
+[Xenon Sync repository](https://github.com/xenonbrowser/sync), visible in
 its commit history.
 
 ## Contact
 
 Open an issue at
-[github.com/kiliantyler/xenon-sync](https://github.com/kiliantyler/xenon-sync/issues)
+[github.com/xenonbrowser/sync](https://github.com/xenonbrowser/sync/issues)
 for privacy-related questions. For security issues, see
 [`SECURITY.md`](SECURITY.md).

@@ -21,7 +21,7 @@ problem.**
 
 Report it privately through GitHub's private vulnerability reporting:
 
-> <https://github.com/kiliantyler/xenon-sync/security/advisories/new>
+> <https://github.com/xenonbrowser/sync/security/advisories/new>
 
 Please include what you found and where (component and version or commit),
 the steps or a proof of concept to reproduce it, and what an attacker gains.

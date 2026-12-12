@@ -1,7 +1,7 @@
 # Xenon Sync
 
-[![CI](https://github.com/kiliantyler/xenon-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/kiliantyler/xenon-sync/actions/workflows/ci.yml)
-[![Release](https://github.com/kiliantyler/xenon-sync/actions/workflows/release.yml/badge.svg)](https://github.com/kiliantyler/xenon-sync/actions/workflows/release.yml)
+[![CI](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml)
+[![Release](https://github.com/xenonbrowser/sync/actions/workflows/release.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/release.yml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 
 **Xenon Sync** is a self-hosted, end-to-end encrypted sync server for your
@@ -33,17 +33,15 @@ Passwords, cookies and site sessions are **not** synced.
 
 ## Quick start
 
-```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
-cd xenon-sync
-cp .env.example .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
-sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48)|" .env
-docker compose up -d --build
-```
+Already running Xenon Sync? Follow [Updating and backups](docs/installation.md#updating-and-backups)
+and stop there. Keep your existing deployment method.
 
-Then put HTTPS in front of it, register in the dashboard, install the
-extension and connect. Full steps: [Installation](docs/installation.md).
+For a new installation, [configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d),
+then choose [prebuilt images](docs/installation.md#a-docker-compose-with-prebuilt-images-recommended),
+[a source build](docs/installation.md#b-docker-compose-built-from-source) or
+[Portainer](docs/installation.md#c-portainer-or-another-stack-ui). The
+[installation guide](docs/installation.md) covers HTTPS, registration and
+connecting the extension.
 
 ## Documentation
 
@@ -68,12 +66,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as
 described in [`SECURITY.md`](SECURITY.md).
 
-## Upstream
-
-Xenon Sync is based on [HelixSync](https://github.com/GhaziAlibi/helixsync). Xenon Sync clients use a separate API and account encryption domain. Install the Xenon Sync extension to connect a desktop browser.
-
 ## License
 
-Xenon Sync is licensed under [GPL-3.0-only](LICENSE). It derives from
-HelixSync under the MIT License; see [the notices](NOTICE.md) for attribution.
-Third-party licenses ship in `THIRD_PARTY_LICENSES.txt` in each build.
+Xenon Sync is licensed under [GPL-3.0-only](LICENSE). See [Notices](NOTICE.md)
+for third-party attribution. Each build includes `THIRD_PARTY_LICENSES.txt`.

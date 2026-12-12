@@ -4,11 +4,11 @@
 # compose -f docker-compose.prod.yml up -d`) — no repo checkout or Docker
 # build step needed on the host.
 #
-# XENON_SYNC_VERSION is required: set it to a released version (e.g. 1.0.0)
+# XENON_SYNC_VERSION is required: set it to a Xenon Sync release without the leading v
 # so deploys are reproducible instead of floating on a moving `latest` tag —
 # see the tags at
-# https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-server
-# and https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-web
+# https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server
+# and https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web
 #
 # Note: the web image's API base URL is compiled in at build time, not
 # read at container startup, so this compose file cannot override it —
@@ -47,7 +47,7 @@ services:
         max-file: "3"
 
   server:
-    image: ghcr.io/kiliantyler/xenon-sync-server:${XENON_SYNC_VERSION:?Set XENON_SYNC_VERSION to a released version}
+    image: ghcr.io/xenonbrowser/xenon-sync-server:${XENON_SYNC_VERSION:?Set XENON_SYNC_VERSION to a released version}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -119,7 +119,7 @@ services:
         max-file: "3"
 
   web:
-    image: ghcr.io/kiliantyler/xenon-sync-web:${XENON_SYNC_VERSION:?Set XENON_SYNC_VERSION to a released version}
+    image: ghcr.io/xenonbrowser/xenon-sync-web:${XENON_SYNC_VERSION:?Set XENON_SYNC_VERSION to a released version}
     restart: unless-stopped
     depends_on:
       - server

@@ -5,7 +5,7 @@
 | `server` exits at startup mentioning `JWT_SIGNING_KEY` | The key is missing, shorter than 32 characters, or still contains `change-me` / `replace-me`. Generate one with `openssl rand -base64 48`. |
 | `server` exits at startup mentioning `DATABASE_URL` and a placeholder | `POSTGRES_PASSWORD` still has the `.env.example` value. Set it with `openssl rand -hex 32`. PostgreSQL keeps the password it was first started with, so if the stack already ran once, also run `docker compose exec postgres psql -U xenonsync -c "ALTER ROLE xenonsync PASSWORD '<the new value>'"`. |
 | `server` exits at startup naming another variable | Its value doesn't parse or is out of range; the message says what is expected. See [`deployment.md`](deployment.md#configuration-reference). |
-| `docker compose` says `XENON_SYNC_VERSION is missing a value` | `docker-compose.prod.yml` needs a released version in `.env`, for example `XENON_SYNC_VERSION=1.0.0`. |
+| `docker compose` says `XENON_SYNC_VERSION is missing a value` | Follow the [prebuilt image setup](deployment.md#deploying-prebuilt-images-portainer-etc) to select a version available for both images and clear any shell override. |
 | The extension says the Server URL must use `https://` | Only `localhost`, `127.0.0.1` and `[::1]` may use plain HTTP. Put a TLS proxy in front of `web` ([option D](installation.md#d-reverse-proxy-with-https)). |
 | The dashboard signs you out immediately, or warns that the page is not using HTTPS | Session cookies are `Secure`; load the dashboard over HTTPS (or from `localhost`). |
 | Registering returns `registration_disabled` | The server has `ALLOW_REGISTRATION=false`. Set it to `true` temporarily to add an account. |
@@ -15,5 +15,5 @@
 
 For anything else, check `docker compose logs server` and the extension's
 service-worker console, then open an
-[issue](https://github.com/kiliantyler/xenon-sync/issues) (without secrets or
+[issue](https://github.com/xenonbrowser/sync/issues) (without secrets or
 synced data in it).

@@ -27,19 +27,38 @@ an HTTP server on port 5173; put a TLS-terminating proxy in front of it
 
 ### Configure the secrets (options A to D)
 
-Every Compose-based option reads its settings from a `.env` file. Get the
-repository (for option C you only need the file contents, so you can skip the
-clone), create `.env` from the example, and fill in the two secrets:
+**Existing installation:** preserve your shell settings, environment files
+or stack settings and follow [Updating and backups](#updating-and-backups).
+If your deployment used a file that is now missing, restore the original
+settings before starting. PostgreSQL retains its initial password, and changing
+the signing key invalidates existing access tokens.
+
+**New installation:** for Docker Compose, clone the repository once.
+Skip the clone if you already have the checkout. For [Portainer](#c-portainer-or-another-stack-ui),
+enter the settings in the stack environment instead.
 
 ```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
-cp .env.example .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
-sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48)|" .env
 ```
 
-(That is GNU `sed`; on macOS use `sed -i ''`.) Then:
+From the repository root, create the configuration for a fresh database.
+This command leaves an existing `.env` untouched.
+
+```bash
+if [ ! -e .env ] && [ ! -L .env ]; then
+  (
+    set -eC
+    umask 077
+    password=$(openssl rand -hex 32)
+    signing_key=$(openssl rand -base64 48)
+    sed -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$password|" \
+        -e "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$signing_key|" .env.example > .env
+  )
+fi
+```
+
+Check the settings before starting the stack.
 
 - `POSTGRES_PASSWORD` protects the database. Use a hex value as above: the
   password is embedded in a connection URL, where characters such as `/` or
@@ -57,42 +76,58 @@ The other variables are optional; see [Configuration](#configuration).
 
 ### A. Docker Compose with prebuilt images (recommended)
 
-Pulls the images published for every release to GitHub Container Registry, so
-nothing is compiled on your machine.
+For a new deployment, choose a [published Xenon Sync release](https://github.com/xenonbrowser/sync/releases).
+Check [both packages](deployment.md#deploying-prebuilt-images-portainer-etc)
+are available. If either is missing, wait or use [option B](#b-docker-compose-built-from-source)
+on a host with a checkout and build tools. For an existing stack, follow
+[Updating and backups](#updating-and-backups) and stop there.
 
-```bash
-# in the xenonsync directory, with .env created as above:
-# set XENON_SYNC_VERSION in .env to a released version, for example
-#   XENON_SYNC_VERSION=1.0.0
-docker compose -f docker-compose.prod.yml up -d
-```
-
-`XENON_SYNC_VERSION` is required: the stack refuses to start without it rather
-than following a moving `latest` tag. See
-[Releases](https://github.com/kiliantyler/xenon-sync/releases) for the available
-versions. Database migrations run automatically when the server starts.
+Use `docker-compose.prod.yml` from the selected release and follow
+[Start prebuilt services](#start-prebuilt-services) below.
 
 ### B. Docker Compose, built from source
 
-Builds the `server` and `web` images locally from the repository:
+The source build uses your working tree and ignores `XENON_SYNC_VERSION`.
+For a release installation, use a clean checkout and choose a version from
+[Xenon Sync releases](https://github.com/xenonbrowser/sync/releases).
+Use only tags listed on that release page. Enter the selected release
+version without the leading `v`. If you came from option A, use the same
+image version. Keep the original Compose project and configuration when
+upgrading. The release workflow stamps the server version into both Cargo
+files before building. Use the same script so logs and backup headers
+identify the selected release.
 
 ```bash
-# in the xenonsync directory, with .env created as above
-docker compose up -d --build
+read -r -p 'Release version without v: ' version &&
+  git fetch origin tag "v${version:?Enter a release version}" &&
+  git switch --detach "refs/tags/v$version" &&
+  .github/scripts/set-cargo-version.sh "$version" &&
+  docker compose up -d --build
 ```
+
+The stamp can leave local changes in `server/Cargo.toml` and `server/Cargo.lock`,
+even if the build fails. Before switching tags again, inspect `git diff`
+and revert only the generated version edits. Keep any local work.
+
+If the tag is unavailable, stop and check the release. Starting a newer
+checkout can migrate the database. To try Xenon Sync before its first
+release, use a fresh clone and a separate, empty database. Run
+`docker compose up -d --build` there to build the checked-out source.
 
 The first build takes a few minutes (it compiles the Rust server and builds
 the dashboard). The dashboard is then at `http://localhost:5173`.
 
 ### C. Portainer or another stack UI
 
-[`docker-compose.prod.yml`](../docker-compose.prod.yml) is self-contained and
-pulls prebuilt images, so you can paste it into Portainer's **Stacks → Add
-stack → Web editor** with no files on the host. Add the variables from
-[`.env.example`](../.env.example) (at least `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
-`CORS_ALLOWED_ORIGINS` and `XENON_SYNC_VERSION`) in the stack's environment
-section, and deploy. Any other tool that accepts a Compose file works the same
-way.
+For an existing stack, follow [Updating and backups](#updating-and-backups)
+and stop there. For a new stack, wait until [both prebuilt images](deployment.md#deploying-prebuilt-images-portainer-etc)
+are available. The web editor cannot build a missing image from source.
+
+Copy `docker-compose.prod.yml` from the selected Xenon Sync release into
+**Stacks → Add stack → Web editor**. Set `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
+`CORS_ALLOWED_ORIGINS` and `XENON_SYNC_VERSION` in the stack environment.
+Use the version without the leading `v`. Check both
+[full image references](#start-prebuilt-services) before deploying.
 
 ### D. Reverse proxy with HTTPS
 
@@ -136,13 +171,13 @@ real client IPs reach the rate limiter and when to narrow
 
 ### E. Without Docker
 
-Run the server binary and PostgreSQL directly, and serve the dashboard's
+For a fresh installation, run the server binary and PostgreSQL directly, and serve the dashboard's
 static files from a web server of your choice. You need a stable Rust
 toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm
 (`corepack enable pnpm`), and PostgreSQL 16.
 
 ```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
 
 # 1. Database (run as the PostgreSQL superuser; use a plain alphanumeric password)
@@ -164,12 +199,13 @@ Configure the server with a `.env` file in the directory you run it from (it
 is read at startup and is git-ignored):
 
 ```bash
-cd ../server
-cp .env.example .env
-chmod 600 .env
+cd server
+if [ ! -e .env ] && [ ! -L .env ]; then
+  (umask 077 && cp .env.example .env)
+fi
 ```
 
-Edit `.env`: set `DATABASE_URL` to
+For a new configuration only, set `DATABASE_URL` in `.env` to
 `postgres://xenonsync:choose-a-password@127.0.0.1:5432/xenonsync`, set
 `JWT_SIGNING_KEY` to the output of `openssl rand -base64 48`, and add
 `BEHIND_PROXY=true` and `CORS_ALLOWED_ORIGINS=https://sync.example.com`. Keep
@@ -239,7 +275,7 @@ internet, close it once your accounts exist** (see
 Pick one:
 
 - **Prebuilt zip:** download `xenon-sync-extension-<version>.zip` from the
-  [Releases](https://github.com/kiliantyler/xenon-sync/releases) page, unzip it,
+  [Releases](https://github.com/xenonbrowser/sync/releases) page, unzip it,
   open `chrome://extensions` (or your browser's equivalent), enable
   **Developer mode**, choose **Load unpacked**, and select the unzipped folder.
 - **From source:**
@@ -267,10 +303,9 @@ Pick one:
    password, you can click **Log in with device instead** and approve the
    request from the popup of a browser that's already connected, after
    checking that both show the same phrase.
-4. **Close registration.** Once your accounts exist, set
-   `ALLOW_REGISTRATION=false` in `.env` and restart the server
-   (`docker compose up -d`, or restart the process for option E). Existing
-   accounts, logins and devices are unaffected.
+4. **[Close registration](deployment.md#closing-registration)** after creating
+   your accounts. Apply the setting to the running deployment and verify
+   `registrationEnabled` is `false` before leaving it online.
 
 Initial sync starts right away. Large histories are uploaded in chunks in the
 background, so the first full sync of a big profile can take a while.
@@ -321,28 +356,83 @@ startup and refuses to start, naming the variable, when one is invalid.
 
 ## Updating and backups
 
-Update by choosing a newer `XENON_SYNC_VERSION` in `.env` (prebuilt images) and
-restarting:
+Read the [changelog](../CHANGELOG.md) and back up the database before
+changing versions. These steps apply only to Xenon Sync installations.
+
+Check the [backup prerequisites](deployment.md#before-an-upgrade) first.
+With a valid `BACKUP_ENCRYPTION_KEY` and persistent backup storage, use
+the [Portainer console](deployment.md#portainer-backup) or the
+[Compose commands](deployment.md#commands) on the running stack. If the
+key or mount is missing or the backup fails, use a verified
+[host database backup](deployment.md#host-database-backup) before continuing.
+
+Migrations run at startup. Choose one path and stop when it completes.
+Keep your project or stack name, original settings,
+volume mappings and local overrides. Never remove the database or backup
+volumes during an upgrade.
+
+- **Source builds:** repeat [option B](#b-docker-compose-built-from-source)
+  for the selected release in your existing checkout.
+- **Prebuilt Compose and Portainer:** confirm both images are available for
+  the selected [Xenon Sync release](https://github.com/xenonbrowser/sync/releases).
+  If either is unavailable, leave the current stack running and defer the
+  upgrade. Save the old definition and settings. Obtain `docker-compose.prod.yml`
+  from the selected release and reconcile any local changes **before pulling**.
+  Older definitions still reference the previous registry owner. Changing
+  the version alone leaves those image names unchanged.
+
+  - **Compose:** update the definition in the same project directory.
+    Keep the original configuration source, including any exported shell
+    settings. Follow [Start prebuilt services](#start-prebuilt-services).
+  - **Portainer:** edit the existing stack in place. Replace its saved
+    definition with the reconciled one, preserve the environment and update
+    `XENON_SYNC_VERSION` without the leading `v`. Verify both image references
+    below and the existing volume mappings before redeploying. If either
+    image cannot be pulled, defer the cutover. A pasted stack cannot use
+    the source-build command.
+
+### Start prebuilt services
+
+From the configured project directory, set `XENON_SYNC_VERSION` to the
+selected release without the leading `v`. Keep all other settings unchanged.
+
+- **Shell:** export the selected version in the same shell as your other
+  settings. Keep it exported for every command. No `.env` file is required.
+- **Environment file:** update the version in the file you already use.
+  Only then run `unset XENON_SYNC_VERSION` to clear a stale shell override.
+
+The examples use the default project and a single production file. Retain
+your existing project name, any custom `--env-file` and all `-f` overrides
+on every invocation. Compose reads the default `.env` automatically if present.
 
 ```bash
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml config --images
 ```
 
-If you build from source, pull the repository and rebuild instead
-(`git pull && docker compose up -d --build`).
+Check the two Xenon entries against these complete references, replacing
+`<version>` with your selected image tag. Stop if either differs.
 
-Read the [changelog](../CHANGELOG.md) first: a release can contain breaking
-changes, and its upgrade notes say what to do. Migrations run automatically.
+- `ghcr.io/xenonbrowser/xenon-sync-server:<version>`
+- `ghcr.io/xenonbrowser/xenon-sync-web:<version>`
 
-**Backups.** The server can write a scheduled, encrypted dump of the whole
-database into the `xenon-backup` volume. It is on by default and starts as
-soon as you set a key in `.env` (until then the server logs a warning and
-writes nothing):
+Only after both match, run in the same shell:
 
 ```bash
-BACKUP_ENCRYPTION_KEY=...   # openssl rand -base64 48; keep a copy outside the server
+docker compose -f docker-compose.prod.yml pull &&
+  docker compose -f docker-compose.prod.yml up -d
 ```
+
+### Backup and restore
+
+Portainer web editor users can [create a backup from the server console](deployment.md#portainer-backup)
+without a host checkout. The following commands assume a Compose checkout.
+
+For prebuilt installations, substitute `docker compose -f docker-compose.prod.yml`
+for `docker compose` in the examples below. Retain your project name and overrides.
+
+To schedule encrypted database backups to the `xenon-backup` volume,
+[enable and verify the schedule](deployment.md#turning-it-on). If the
+stack explicitly disables scheduling, adding a key alone will not enable it.
 
 By default it runs every day at 03:00 UTC and keeps the newest 7 scheduled
 files (`BACKUP_CRON`, `BACKUP_KEEP_LAST`; manual and pre-restore files are kept
