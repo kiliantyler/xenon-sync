@@ -17,14 +17,15 @@ jobs:
     if: >-
       github.event_name == 'issue_comment' && github.event.issue.pull_request &&
       github.event.comment.user.type == 'User' &&
-      (contains(github.event.comment.body, '@codex review') || contains(github.event.comment.body, '@coderabbitai review'))
+      (contains(github.event.comment.body, '@codex review') || contains(github.event.comment.body, '@coderabbitai review') ||
+       contains(github.event.comment.body, 'Review Gate verified '))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       authorized: ${{ steps.request.outputs.authorized }}
     steps:
       - id: request
-        uses: MaudeCode/.github/actions/review-gate@e34caa8bf81c144684e0be41f50551954a4a0215
+        uses: MaudeCode/.github/actions/review-gate@ad461cc2a9f5d660903b1e3abc6bd37776ac4a8f
         with:
           mode: authorize
 
@@ -48,4 +49,4 @@ jobs:
       statuses: write
     steps:
       # Always use trusted code. No checkout or execution of pull request contents.
-      - uses: MaudeCode/.github/actions/review-gate@e34caa8bf81c144684e0be41f50551954a4a0215
+      - uses: MaudeCode/.github/actions/review-gate@ad461cc2a9f5d660903b1e3abc6bd37776ac4a8f
