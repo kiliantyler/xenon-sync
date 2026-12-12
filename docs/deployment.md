@@ -8,9 +8,11 @@ images, building from source, Portainer and a non-Docker install, is in the
 
 ## Quick start (Docker Compose)
 
+For a fresh database, [configure the stack](installation.md#configure-the-secrets-options-a-to-d)
+first. For an existing deployment, keep your settings and follow the
+[upgrade instructions](installation.md#updating-and-backups).
+
 ```bash
-cp .env.example .env
-# edit .env: set POSTGRES_PASSWORD, JWT_SIGNING_KEY, CORS_ALLOWED_ORIGINS
 docker compose up -d --build
 ```
 
@@ -54,15 +56,11 @@ public. Maintainers must [verify anonymous pulls](releasing.md#first-container-p
 after the first publication in a new namespace. Until then, use the
 [source build](installation.md#b-docker-compose-built-from-source).
 
-For Docker Compose, create `.env` only if you do not already have one.
-
-```bash
-test -f .env || cp .env.example .env
-```
-
-Configure the [database password, signing key and dashboard origin](installation.md#configure-the-secrets-options-a-to-d).
-Set `XENON_SYNC_VERSION` in `.env` to the chosen image tag **without the leading
-`v`**. Save the file before starting the stack.
+For a fresh database, [create and configure `.env`](installation.md#configure-the-secrets-options-a-to-d).
+For an existing deployment, [update the version](installation.md#updating-and-backups)
+in the original `.env`. Keep the database password, signing key and other
+settings unchanged. Set `XENON_SYNC_VERSION` to the chosen image tag without
+the leading `v` and save the file before starting the stack.
 
 ```bash
 unset XENON_SYNC_VERSION  # use the value from .env

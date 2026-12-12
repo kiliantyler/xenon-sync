@@ -33,12 +33,13 @@ Passwords, cookies and site sessions are **not** synced.
 
 ## Quick start
 
+For a new installation, [clone the repository and configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d).
+If you already run Xenon Sync, keep your existing configuration and follow
+[Updating and backups](docs/installation.md#updating-and-backups).
+
+To build the current checkout from source, run this from the repository root.
+
 ```bash
-git clone https://github.com/xenonbrowser/sync.git xenon-sync
-cd xenon-sync
-cp .env.example .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
-sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48)|" .env
 docker compose up -d --build
 ```
 

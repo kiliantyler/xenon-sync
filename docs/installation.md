@@ -27,19 +27,38 @@ an HTTP server on port 5173; put a TLS-terminating proxy in front of it
 
 ### Configure the secrets (options A to D)
 
-Every Compose-based option reads its settings from a `.env` file. Get the
-repository (for option C you only need the file contents, so you can skip the
-clone), create `.env` from the example, and fill in the two secrets:
+**Existing installation:** keep your current `.env` or stack settings and
+follow [Updating and backups](#updating-and-backups). If the database
+already exists but the file is missing, restore the original settings
+before starting. PostgreSQL retains its initial password, and changing
+the signing key invalidates existing access tokens.
+
+**New installation:** for Docker Compose, clone the repository once.
+Skip the clone if you already have the checkout. For [Portainer](#c-portainer-or-another-stack-ui),
+enter the settings in the stack environment instead.
 
 ```bash
 git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
-cp .env.example .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
-sed -i "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$(openssl rand -base64 48)|" .env
 ```
 
-(That is GNU `sed`; on macOS use `sed -i ''`.) Then:
+From the repository root, create the configuration for a fresh database.
+This command leaves an existing `.env` untouched.
+
+```bash
+if [ ! -e .env ] && [ ! -L .env ]; then
+  (
+    set -eC
+    umask 077
+    password=$(openssl rand -hex 32)
+    signing_key=$(openssl rand -base64 48)
+    sed -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$password|" \
+        -e "s|^JWT_SIGNING_KEY=.*|JWT_SIGNING_KEY=$signing_key|" .env.example > .env
+  )
+fi
+```
+
+Check the settings before starting the stack.
 
 - `POSTGRES_PASSWORD` protects the database. Use a hex value as above: the
   password is embedded in a connection URL, where characters such as `/` or
@@ -148,7 +167,7 @@ real client IPs reach the rate limiter and when to narrow
 
 ### E. Without Docker
 
-Run the server binary and PostgreSQL directly, and serve the dashboard's
+For a fresh installation, run the server binary and PostgreSQL directly, and serve the dashboard's
 static files from a web server of your choice. You need a stable Rust
 toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm
 (`corepack enable pnpm`), and PostgreSQL 16.
@@ -176,12 +195,13 @@ Configure the server with a `.env` file in the directory you run it from (it
 is read at startup and is git-ignored):
 
 ```bash
-cd ../server
-cp .env.example .env
-chmod 600 .env
+cd server
+if [ ! -e .env ] && [ ! -L .env ]; then
+  (umask 077 && cp .env.example .env)
+fi
 ```
 
-Edit `.env`: set `DATABASE_URL` to
+For a new configuration only, set `DATABASE_URL` in `.env` to
 `postgres://xenonsync:choose-a-password@127.0.0.1:5432/xenonsync`, set
 `JWT_SIGNING_KEY` to the output of `openssl rand -base64 48`, and add
 `BEHIND_PROXY=true` and `CORS_ALLOWED_ORIGINS=https://sync.example.com`. Keep

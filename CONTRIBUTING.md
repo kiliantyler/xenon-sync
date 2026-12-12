@@ -44,9 +44,10 @@ to try the images or the Compose stack.
 
    ```bash
    cd server
-   cp .env.example .env
-   # set JWT_SIGNING_KEY (openssl rand -base64 48); the server refuses any key
-   # that still contains "replace-me" or "change-me"
+   if [ ! -e .env ] && [ ! -L .env ]; then
+     (umask 077 && cp .env.example .env)
+     # Set JWT_SIGNING_KEY in the new file using openssl rand -base64 48.
+   fi
    ```
 
 3. Apply the schema once. The server applies migrations itself when it starts,
