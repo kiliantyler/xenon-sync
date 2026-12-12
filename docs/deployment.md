@@ -42,29 +42,32 @@ the other at its next poll. Several replicas are neither supported nor tested.
 
 ## Deploying prebuilt images (Portainer, etc.)
 
-`docker-compose.yml` builds `server`/`web` from source, which needs a repo
-checkout and a Docker build step on the host. If you'd rather deploy the
-images already published by CI — e.g. pasting a stack directly into
-Portainer, with no repo access on the host at all — use
-[`docker-compose.prod.yml`](../docker-compose.prod.yml) instead:
+Use [`docker-compose.prod.yml`](../docker-compose.prod.yml) to run prebuilt
+images. For [Portainer](installation.md#c-portainer-or-another-stack-ui),
+enter the settings in the stack environment.
+
+Choose a published Xenon Sync version available on both the
+[`ghcr.io/xenonbrowser/xenon-sync-server`](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
+and [`ghcr.io/xenonbrowser/xenon-sync-web`](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
+package pages. Pulling without signing in requires both packages to be
+public. Maintainers must [verify anonymous pulls](releasing.md#first-container-publication)
+after the first publication in a new namespace. Until then, use the
+[source build](installation.md#b-docker-compose-built-from-source).
+
+For Docker Compose, create `.env` only if you do not already have one.
 
 ```bash
-cp .env.example .env
-# edit .env as above
+test -f .env || cp .env.example .env
+```
+
+Configure the [database password, signing key and dashboard origin](installation.md#configure-the-secrets-options-a-to-d).
+Set `XENON_SYNC_VERSION` in `.env` to the chosen image tag **without the leading
+`v`**. Save the file before starting the stack.
+
+```bash
 unset XENON_SYNC_VERSION  # use the value from .env
 docker compose -f docker-compose.prod.yml up -d
 ```
-
-Set `XENON_SYNC_VERSION` in `.env` to a released image tag present on both
-the [server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
-and [web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
-package pages. Compose requires an explicit version.
-
-Pulling `ghcr.io/xenonbrowser/xenon-sync-server` and
-`ghcr.io/xenonbrowser/xenon-sync-web` without signing in requires both
-packages to be public. Maintainers must [verify anonymous pulls](releasing.md#first-container-publication)
-after the first publication in a new namespace. Until then, use the
-[source build](installation.md#b-docker-compose-built-from-source).
 
 Both images are multi-arch: they are published for `linux/amd64` and
 `linux/arm64`, and Docker pulls the one matching the host, so the same compose
