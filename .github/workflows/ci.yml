@@ -74,6 +74,7 @@ jobs:
       actions: read # a push compares with the last commit this workflow passed on
     outputs:
       suites: ${{ steps.suites.outputs.suites || steps.given.outputs.suites }}
+      predates_rules: ${{ steps.given.outputs.predates_rules }}
       server: ${{ steps.suites.outputs.server || steps.given.outputs.server }}
       extension: ${{ steps.suites.outputs.extension || steps.given.outputs.extension }}
       web: ${{ steps.suites.outputs.web || steps.given.outputs.web }}
@@ -96,13 +97,61 @@ jobs:
         shell: bash # with pipefail, so a jq error fails the step through tee
         env:
           SUITES: ${{ inputs.suites }}
+          RELEASE_SHA: ${{ inputs.sha }}
         run: |
+          # A release can verify an older commit. A deleted config on a newer
+          # commit must still fail. Follow every parent even when a merge
+          # took the directory from a parent that predates the rules.
+          if [[ -n "$RELEASE_SHA" ]]; then
+            rules_commit=$(git rev-list --full-history -1 HEAD -- .github/test-rules)
+            if [[ -z "$rules_commit" ]]; then
+              echo "predates_rules=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
           jq -r --argjson given "$SUITES" '
             .suites | keys_unsorted as $all
             | if ($given | type) != "array" or ($given | length) == 0 then error("suites is a non-empty JSON list")
               elif ($given - $all | length) > 0 then error("not a suite in ci-suites.json: \($given - $all | join(", "))")
               else ($all[] as $s | "\($s)=\($given | any(.[]; . == $s))"), "suites=\($given | tojson)"
               end' .github/ci-suites.json | tee -a "$GITHUB_OUTPUT"
+
+  # Keep the Node-based rule scan off the Rust and SQLx runner.
+  server-rules:
+    name: server / test rules
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout-suite
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      # Keep shared steps in the workflow: the release checkout may predate them.
+      - &setup-pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - &suite-rules
+        name: Install dependencies and check test rules
+        working-directory: .
+        env:
+          SUITE: ${{ github.job == 'server-rules' && 'server' || github.job }}
+          PREDATES_RULES: ${{ needs.changes.outputs.predates_rules }}
+        run: |
+          case "$SUITE" in
+            server) pnpm --filter . install --frozen-lockfile ;;
+            extension|web) pnpm install --frozen-lockfile ;;
+            *) echo "Unknown suite: $SUITE" >&2; exit 1 ;;
+          esac
+          if [[ "$PREDATES_RULES" != true ]]; then
+            pnpm exec maudecode-ci rules --config ".github/test-rules/$SUITE.json"
+          fi
 
   server:
     name: server / test (fmt, clippy, tests, sqlx cache)
@@ -134,10 +183,7 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -157,7 +203,21 @@ jobs:
 
       - run: cargo clippy --locked --all-targets -- -D warnings
 
-      - run: cargo test --locked
+      - name: Install pinned nextest for the Linux runner
+        env:
+          VERSION: 0.9.152
+          SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
+        run: |
+          dir="$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")"
+          release="cargo-nextest-$VERSION"
+          curl -fsSL --retry 3 "https://github.com/nextest-rs/nextest/releases/download/$release/$release-x86_64-unknown-linux-gnu.tar.gz" -o "$dir/nextest.tar.gz"
+          echo "$SHA256  $dir/nextest.tar.gz" | sha256sum --check -
+          tar -xzf "$dir/nextest.tar.gz" -C "$dir" cargo-nextest
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - run: cargo nextest run --locked
+      # Nextest runs unit and integration tests. Cargo owns rustdoc examples.
+      - run: cargo test --locked --doc
 
       # The Docker build compiles with SQLX_OFFLINE=true against the committed
       # .sqlx/ cache. This fails if a query was added or changed without
@@ -177,10 +237,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
       - name: Cache cargo-audit
         id: cargo-audit-cache
@@ -207,21 +264,24 @@ jobs:
       run:
         working-directory: extension
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
+      - *setup-pnpm
+      - *setup-node
+      - *suite-rules
+      - &client-tests
+        name: Typecheck and test the client
+        env:
+          PREDATES_RULES: ${{ needs.changes.outputs.predates_rules }}
+        run: |
+          pnpm run typecheck
+          if [[ "$PREDATES_RULES" == true ]]; then
+            pnpm test
+          else
+            report="$RUNNER_TEMP/$GITHUB_JOB.xml"
+            pnpm test --reporter=default --reporter=junit --outputFile.junit="$report"
+            pnpm --dir .. exec maudecode-ci test-durations --config .github/test-durations.json "$report"
+          fi
       - run: pnpm run build
       - run: pnpm run build:firefox
       # Mozilla's validator, the same checks AMO runs on upload.
@@ -237,21 +297,12 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
+      - *setup-pnpm
+      - *setup-node
+      - *suite-rules
+      - *client-tests
       - run: pnpm run build
 
   # oxlint and oxfmt over both clients, configured once at the repository root.
@@ -262,10 +313,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -288,10 +336,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
+      - *checkout-suite
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -303,7 +348,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, server, server-audit, extension, web, lint, pnpm-audit]
+    needs: [changes, server, server-rules, server-audit, extension, web, lint, pnpm-audit]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -313,5 +358,6 @@ jobs:
           needs: ${{ toJSON(needs) }}
           selected: ${{ needs.changes.outputs.suites }}
           jobs: >-
-            {"server": ["server"], "server-audit": ["server"], "extension": ["extension"], "web": ["web"],
+            {"server": ["server"], "server-rules": ["server"], "server-audit": ["server"],
+            "extension": ["extension"], "web": ["web"],
             "lint": ["js"], "pnpm-audit": ["js"]}

@@ -185,14 +185,23 @@ Every pull request, every push to `main` and every manual run runs
 [`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to four
 suites: `server`, `extension`, `web`, and `js` (lint, format and the npm audit
 over both clients). Only the suites a change reaches run; a path no rule names,
-and a manual run, run them all. `CI Gate` passes when every selected suite
-passed, and is the check to require. Dependabot's pull requests route the same
-way: `pnpm-lock.yaml` selects `extension`, `web` and `js`, and
-`server/Cargo.lock` selects `server`.
+and a manual run, run them all. Each pull request uses its full diff from
+the merge base. A documentation-only push to a PR that already changes
+`server/Cargo.toml` still selects the server suite. Dependabot follows the
+same rules. The root package manifest, pnpm lockfile, workspace configuration
+and Node version select all four suites because the server test rules also
+use the pinned Node toolchain. `third-party-licenses.ts` selects the two
+clients and `js`. `server/Cargo.lock` selects only `server`.
 
-The pre-push hook (`git config core.hooksPath .githooks`, after
-`pnpm install`) runs the lint and typecheck commands of the suites your push
-reaches, listed as `prePush` in the suites file. Never push with
+Merging to `main` requires signed commits, resolved conversations and green
+`CI Gate`, `Review Gate` and `release-freeze` checks. CI Gate checks every
+selected job. Run `pnpm exec maudecode-ci suites --base origin/main --merge-base --explain`
+to see why a path selects a suite.
+
+The pre-push hook (`git config core.hooksPath .githooks` after
+`pnpm install --frozen-lockfile`) runs the selected suites' fast checks,
+including the [test rules](docs/testing.md#test-checks), from the
+`prePush` entries in the suites file. Never push with
 `--no-verify`; fix the failure and push again. Run the full checks locally
 before you push:
 
@@ -200,7 +209,7 @@ before you push:
 # server/
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked  # CI splits this into nextest and doctests (docs/testing.md)
 SQLX_OFFLINE=true cargo check --locked --lib --bins
 cargo audit                                  # cargo install cargo-audit --locked
 

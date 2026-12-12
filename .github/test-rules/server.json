@@ -1,0 +1,21 @@
+{
+  "extends": "@maudecode/ci/rules/test-rules.base.json",
+  "root": "../..",
+  "roots": [
+    "server/tests"
+  ],
+  "filePattern": "\\.rs$",
+  "baseline": ".github/test-rules/server-baseline.json",
+  "rules": {
+    "rust-test-sleep": {
+      "paths": [
+        "server/tests/"
+      ],
+      "multiline": true,
+      "patterns": [
+        "\\bsleep\\s*\\("
+      ],
+      "message": "test-audit clock: wait for the event or drive a controlled clock in integration tests (docs/testing.md)"
+    }
+  }
+}
