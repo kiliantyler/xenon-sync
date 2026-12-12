@@ -430,14 +430,9 @@ without a host checkout. The following commands assume a Compose checkout.
 For prebuilt installations, substitute `docker compose -f docker-compose.prod.yml`
 for `docker compose` in the examples below. Retain your project name and overrides.
 
-The server can write a scheduled, encrypted dump of the whole
-database into the `xenon-backup` volume. It is on by default and starts as
-soon as you set a key in `.env` (until then the server logs a warning and
-writes nothing):
-
-```bash
-BACKUP_ENCRYPTION_KEY=...   # openssl rand -base64 48; keep a copy outside the server
-```
+To schedule encrypted database backups to the `xenon-backup` volume,
+[enable and verify the schedule](deployment.md#turning-it-on). If the
+stack explicitly disables scheduling, adding a key alone will not enable it.
 
 By default it runs every day at 03:00 UTC and keeps the newest 7 scheduled
 files (`BACKUP_CRON`, `BACKUP_KEEP_LAST`; manual and pre-restore files are kept

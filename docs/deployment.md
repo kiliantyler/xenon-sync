@@ -435,27 +435,32 @@ changes. To enable future backups, follow [Turning it on](#turning-it-on).
 
 ### Turning it on
 
-Keep any existing key. For first-time setup, generate a key once on a
-trusted machine and store it separately. Set the following values in the
-existing Compose environment or Portainer stack environment. Both Compose
+Keep your existing `BACKUP_ENCRYPTION_KEY`. If you have no key, generate
+one on a trusted machine with `openssl rand -base64 48`, save it separately
+and set it in the Compose or Portainer stack environment. Both Compose
 files mount the `xenon-backup` volume at `/backups`.
 
+To enable scheduled backups, remove any `BACKUP_ENABLED=false` override
+(including `0`) or set `BACKUP_ENABLED=true` in the effective server
+environment. Adding a key alone leaves an explicitly disabled schedule off.
+With the flag unset, a usable key enables scheduling. With `true`, a missing,
+short or placeholder key prevents startup.
+
+Keep your existing schedule and retention settings unless you want to
+change them. The defaults are:
+
 ```bash
-BACKUP_ENCRYPTION_KEY=...   # openssl rand -base64 48
-# optional
-BACKUP_CRON="0 3 * * *"     # five fields, UTC; this is the default
+BACKUP_CRON="0 3 * * *"     # five fields, UTC
 BACKUP_KEEP_LAST=7
 ```
 
 For Compose and Portainer, [apply settings without changing versions](#apply-settings-without-changing-versions),
 including the image ID check before the update and the web restart after
-the server is healthy. Verify a manual backup before relying on the schedule.
-
-`BACKUP_ENABLED` needs no value: unset it means
-"on, if there is a valid key". `BACKUP_ENABLED=false` turns backups off even
-with a key. Written as `true`, it is taken literally: a missing key, or one
-shorter than 32 characters or still a `change-me` placeholder, then stops the
-server at startup instead of starting with backups off.
+the server is healthy. Open [Backups](#seeing-them-in-the-dashboard) and
+confirm scheduling is enabled with the expected schedule and next run.
+If it is off or the next run is missing, check the effective settings and
+server logs before relying on it. A successful `backup-now` verifies a
+manual backup only. It can succeed while scheduling is disabled.
 
 With backups on, the server refuses to start if `BACKUP_CRON` does not parse
 or if `/backups` is not writable. If the server was down at a scheduled time it
