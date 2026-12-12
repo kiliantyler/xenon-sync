@@ -1,0 +1,34 @@
+name: Review Gate
+# The action uses this trusted event's timestamp to exclude requests from earlier heads.
+run-name: >-
+  Review Gate #${{ github.event.pull_request.number || github.event.issue.number }} at ${{ github.event.pull_request.head.sha || 'request' }}
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    name: Verify review evidence
+    if: >-
+      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft) ||
+      (github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
+       (startsWith(github.event.comment.body, '@codex review') || startsWith(github.event.comment.body, '@coderabbitai review')))
+    concurrency:
+      group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      checks: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Always use trusted code. No checkout or execution of pull request contents.
+      - uses: MaudeCode/.github/actions/review-gate@5b2db8b747b0dcba8813253ef4a225b278097d2b
