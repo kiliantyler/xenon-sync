@@ -48,3 +48,10 @@ zstd = "0.14"
 
 [dev-dependencies]
 axum-test = { version = "21", features = ["ws"] }
+
+# Keep the real password and backup work factors affordable in tests.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.scrypt]
+opt-level = 3
