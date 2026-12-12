@@ -296,13 +296,9 @@ Pick one:
    password, you can click **Log in with device instead** and approve the
    request from the popup of a browser that's already connected, after
    checking that both show the same phrase.
-4. **Close registration.** Once your accounts exist, set `ALLOW_REGISTRATION=false`
-   in the existing configuration and apply it using the same deployment method.
-   For prebuilt Compose, clear any shell override with `unset XENON_SYNC_VERSION`
-   and run `docker compose -f docker-compose.prod.yml up -d`. Use
-   `docker compose up -d` for source builds, update the existing Portainer
-   stack, or restart the process for option E. Existing accounts, logins
-   and devices are unaffected.
+4. **[Close registration](deployment.md#closing-registration)** after creating
+   your accounts. Apply the setting to the running deployment and verify
+   `registrationEnabled` is `false` before leaving it online.
 
 Initial sync starts right away. Large histories are uploaded in chunks in the
 background, so the first full sync of a big profile can take a while.
@@ -354,7 +350,9 @@ startup and refuses to start, naming the variable, when one is invalid.
 ## Updating and backups
 
 Read the [changelog](../CHANGELOG.md) and back up the database before
-changing versions. Migrations run at startup. Choose one path and stop
+changing versions. For Portainer, first [back up the running stack](deployment.md#portainer-backup)
+without changing its images. For Compose, use the [backup commands](deployment.md#commands)
+with your current project and configuration. Migrations run at startup. Choose one path and stop
 when it completes. Keep your project or stack name, original settings,
 volume mappings and local overrides. Never remove the database or backup
 volumes during an upgrade.
@@ -403,6 +401,9 @@ docker compose --env-file .env -f docker-compose.prod.yml pull &&
 ```
 
 ### Backup and restore
+
+Portainer web editor users can [create a backup from the server console](deployment.md#portainer-backup)
+without a host checkout. The following commands assume a Compose checkout.
 
 For prebuilt installations, substitute `docker compose -f docker-compose.prod.yml`
 for `docker compose` in the examples below. Retain your project name and overrides.

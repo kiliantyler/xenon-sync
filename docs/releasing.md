@@ -40,8 +40,10 @@ docker compose --env-file .env -f docker-compose.prod.yml pull --policy always s
 
 Record the release commit, both full `ghcr.io/xenonbrowser/` image references
 including tags, and each successful anonymous pull. If either fails, defer
-prebuilt deployments and Portainer upgrades. Only new installations with
-a checkout and build tools can use the matching source build in the meantime.
+prebuilt deployments and Portainer upgrades. Leave existing prebuilt stacks
+on their current version. New source installations and existing source
+deployments can still [build the matching release tag](installation.md#b-docker-compose-built-from-source)
+with a checkout and build tools.
 
 ## One-time repository setup
 

@@ -187,16 +187,28 @@ being guessed at, and the server logs a warning at startup when it is off.
 
 ### Closing registration
 
-`ALLOW_REGISTRATION` (default `true`) controls whether
-`POST /api/xenon/v1/auth/register` accepts new accounts. **On any
-internet-reachable instance, create your own account(s) first, then set
-`ALLOW_REGISTRATION=false` and restart `server`.** Otherwise anyone who finds
-the URL can sign up and store data on your server. A closed server answers
-registration attempts with `403` and error code `registration_disabled`
-(before doing any password hashing, but after rate limiting), reports
-`"registrationEnabled": false` from `GET /api/xenon/v1/version` — the dashboard uses
-that to hide its sign-up form — and keeps serving existing accounts, logins
-and devices as normal.
+Registration is open by default. After creating your accounts, set
+`ALLOW_REGISTRATION=false` in the effective configuration of the running
+server. Check for shell or override settings that would supersede it.
+Keep the current release, project name, credentials and volume mappings.
+
+- **Compose:** reuse the original working directory, project name, environment
+  files, Compose files and overrides. For prebuilt images, preserve the
+  running `XENON_SYNC_VERSION`, including when supplied only by the shell.
+  Use `docker compose config --images` with those same options and compare
+  the full references with the running containers. If they differ, stop
+  and correct the configuration first. With the same options, apply the
+  change with `docker compose up -d --no-deps --no-build --pull never server`.
+  A restart alone does not reload environment changes.
+- **Portainer:** edit the existing stack environment and update that stack
+  with the same images and volumes. Leave image re-pulling off.
+- **Standalone:** update the service environment and restart the server.
+
+Request `GET /api/xenon/v1/version` at the public origin used by your
+clients. Confirm the response contains `"registrationEnabled": false`.
+If it does not, check the active instance and configuration before exposing
+the service. Closed registration rejects new accounts with HTTP 403 and
+`registration_disabled`. Existing accounts, logins and devices keep working.
 
 Each account is also capped at `MAX_ACCOUNT_STORAGE_BYTES` of stored operation
 payloads (default 5 GiB, `5368709120`); uploads past the cap are rejected. Lower
@@ -357,6 +369,36 @@ warning. The server talks to no storage provider, so copying the files off the h
 `rsync`, ...) is your job. On its own the folder sits on the same host as the
 database and is not disaster recovery.
 
+### Portainer backup
+
+For a web-editor stack, use the running server container. You do not need
+a Compose checkout or a host `.env` file.
+
+1. In **Stacks**, open the existing stack. Confirm the server mounts its
+   persistent backup volume at `/backups`. Preserve its current image tags,
+   database volume, credentials and other stack settings. If an encryption
+   key is already configured, keep it and its off-host copy.
+2. If backups are unconfigured, generate a key once on a trusted machine
+   with `openssl rand -base64 48`. Save it in a password manager outside
+   the stack and set `BACKUP_ENCRYPTION_KEY` in the stack environment.
+   Ensure `BACKUP_ENABLED` is not false and both variables reach the
+   server service. Update the existing stack without re-pulling images.
+   Wait for the current version to be healthy before continuing.
+3. Open the stack's **server** container, select **Console**, choose
+   `/bin/sh` and connect as the container's service user. Run:
+
+   ```sh
+   /app/xenon-sync-server backup-now
+   /app/xenon-sync-server list-backups
+   ```
+
+4. Confirm the new manual file reported by `backup-now` appears in the
+   listing with a nonzero size. Copy that completed file off the host
+   through your volume backup process. Keep the key separately. If the
+   commands fail or you cannot verify the copy, defer the upgrade and ask
+   the host operator to complete the backup. Never restore over a running
+   server.
+
 ### Turning it on
 
 Set the key in `.env` (both Compose files already mount the `xenon-backup`
@@ -438,10 +480,9 @@ docker compose run --rm server restore-backup   # restore the newest scheduled o
 docker compose run --rm server restore-backup xenonsync-backup-20261113T030000Z.sql.zst.age
 ```
 
-Starting, changing or restoring a backup is not possible from the dashboard or
-the API: several people can share an instance and there is no admin role, so a
-server-wide restore cannot sit behind an account. Only someone with shell
-access to the host can run these commands.
+The Xenon account dashboard and API cannot run server-wide backup or restore
+commands. They require operator access to the service. Portainer operators can
+[create a backup in the container console](#portainer-backup).
 
 ### Restoring
 
