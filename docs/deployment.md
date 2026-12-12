@@ -425,8 +425,8 @@ changes. To enable future backups, follow [Turning it on](#turning-it-on).
 2. Run the backup and confirm the new manual file appears with a nonzero size.
 
    ```sh
-   /app/xenon-sync-server backup-now
-   /app/xenon-sync-server list-backups
+   /app/xenon-sync-server backup-now &&
+     /app/xenon-sync-server list-backups
    ```
 
 3. Copy the completed file off the host through your volume backup process.
@@ -517,8 +517,8 @@ Keep the running project's Compose options, including `-f docker-compose.prod.ym
 for prebuilt images. Run these commands in the current server container.
 
 ```sh
-docker compose exec -T server /app/xenon-sync-server backup-now
-docker compose exec -T server /app/xenon-sync-server list-backups
+docker compose exec -T server /app/xenon-sync-server backup-now &&
+  docker compose exec -T server /app/xenon-sync-server list-backups
 ```
 
 Verify the new manual backup and copy it off the host. For recovery, follow
