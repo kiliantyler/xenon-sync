@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml)
 [![Release](https://github.com/xenonbrowser/sync/actions/workflows/release.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/release.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 
 **Xenon Sync** is a self-hosted, end-to-end encrypted sync server for your
 browser. It syncs bookmarks, history, and (optionally) open tabs and tab
@@ -74,5 +74,6 @@ Xenon Sync is based on [HelixSync](https://github.com/GhaziAlibi/helixsync). Xen
 
 ## License
 
-[MIT](LICENSE). Third-party licenses ship in `THIRD_PARTY_LICENSES.txt` in
-each build.
+Xenon Sync is licensed under [GPL-3.0-only](LICENSE). It derives from
+HelixSync under the MIT License; see [the notices](NOTICE.md) for attribution.
+Third-party licenses ship in `THIRD_PARTY_LICENSES.txt` in each build.

@@ -18,7 +18,7 @@ COPY web/package.json web/package.json
 COPY extension/package.json extension/package.json
 RUN pnpm install --frozen-lockfile --filter ./web...
 
-COPY third-party-licenses.ts ./
+COPY third-party-licenses.ts LICENSE NOTICE.md ./
 COPY web web
 
 # Baked into the static JS bundle at build time (see docker-compose.yml).

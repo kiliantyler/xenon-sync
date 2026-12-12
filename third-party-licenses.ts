@@ -2,11 +2,12 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import type { Plugin } from "vite";
 
-/// Writes THIRD_PARTY_LICENSES.txt into the build output: the license of
-/// every npm package whose code ends up in the build, which those licenses
-/// require to ship with it. Taken from the modules actually rendered into the
-/// output, so build tools and tree-shaken packages are left out. The
-/// extension and the web dashboard both build with it.
+/// Writes the license files into the build output: Xenon Sync's own LICENSE
+/// and NOTICE.md from the repository root, and THIRD_PARTY_LICENSES.txt with
+/// the license of every npm package whose code ends up in the build, which
+/// those licenses require to ship with it. Packages are taken from the modules
+/// actually rendered into the output, so build tools and tree-shaken packages
+/// are left out. The extension and the web dashboard both build with it.
 export function thirdPartyLicenses(product: string): Plugin {
   return {
     name: "xenonsync-third-party-licenses",
@@ -37,6 +38,9 @@ export function thirdPartyLicenses(product: string): Plugin {
       });
       sections.sort((a, b) => a.name.localeCompare(b.name));
 
+      for (const fileName of ["LICENSE", "NOTICE.md"]) {
+        this.emitFile({ type: "asset", fileName, source: readFileSync(join(import.meta.dirname, fileName), "utf8") });
+      }
       this.emitFile({
         type: "asset",
         fileName: "THIRD_PARTY_LICENSES.txt",

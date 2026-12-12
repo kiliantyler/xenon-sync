@@ -5,6 +5,7 @@
 The desktop extension, dashboard, and server now use the Xenon Sync name. The entries below document upstream HelixSync releases.
 
 - Prebuilt deployments now use the `ghcr.io/xenonbrowser` image namespace. The installation guide covers building from source until both packages are public.
+- Xenon Sync is now licensed under GPL-3.0-only, matching the Xenon browser. Code from HelixSync keeps its MIT notice in `NOTICE.md`, which the server image, the dashboard and the extension ship next to `LICENSE`.
 - Devices and Restore points keep their action columns reachable on narrow screens and label them for screen readers. Ruleset verdicts and closed-registration notices use live status messages.
 - The server's dependencies are current, which clears every RustSec advisory it previously carried as an exception. The server image now builds on Debian 13 (trixie). Passwords and backups from earlier versions still sign in and restore.
 

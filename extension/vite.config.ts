@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync } from "fs";
-import { join, resolve } from "path";
+import { resolve } from "path";
 import { defineConfig, type Plugin } from "vite";
 import { chromeTarget } from "./chrome/target";
 import { firefoxTarget } from "./firefox/target";
@@ -20,7 +20,6 @@ function copyStaticAssets(): Plugin {
     closeBundle() {
       const out = resolve(__dirname, OUT_DIR);
       mkdirSync(out, { recursive: true });
-      cpSync(resolve(__dirname, "LICENSE"), join(out, "LICENSE"));
       cpSync(resolve(__dirname, target.manifest), resolve(out, "manifest.json"));
       // Interface strings: the manifest's __MSG_*__ names and the popup's own
       // loader (src/i18n.ts) both read these.

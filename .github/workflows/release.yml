@@ -555,10 +555,18 @@ jobs:
               exit 1
             fi
 
-            # The license is inherited from the previous version.
+            # The license is set below, with the reviewer notes.
             version_id=$(call POST "$api/addon/$guid/versions/" \
               -F "upload=$uuid" -F "source=@$source" | jq -er '.id')
           fi
+
+          # AMO's SPDX slug for the LICENSE in the source being released, set on
+          # a new and a reused version alike. Commits before XSYNC-34 are MIT.
+          case "$(unzip -p "$source" LICENSE | head -n 1 | xargs)" in
+            "GNU GENERAL PUBLIC LICENSE") license=GPL-3.0-only ;;
+            "MIT License") license=MIT ;;
+            *) echo "Unrecognized LICENSE in $source" >&2; exit 1 ;;
+          esac
 
           # The toolchain pins, read from the source AMO's reviewers rebuild.
           node_major=$(unzip -p "$source" .node-version)
@@ -566,7 +574,7 @@ jobs:
           notes="Build: Node.js ${node_major} (latest release of that major), pnpm ${pnpm_version} (corepack enable pnpm installs it). From the source root: pnpm install --frozen-lockfile && pnpm --dir extension run build:firefox. Output: extension/dist-firefox/, identical to the package. Testing needs a Xenon Sync server: docker compose up (see README.md). innerHTML values in the popup are escaped (src/popup/main.ts, th/esc helpers)."
           call PATCH "$api/addon/$guid/versions/$version_id/" \
             -H "Content-Type: application/json" \
-            -d "$(jq -nc --arg n "$notes" '{approval_notes: $n}')" > /dev/null
+            -d "$(jq -nc --arg n "$notes" --arg l "$license" '{approval_notes: $n, license: $l}')" > /dev/null
 
           echo "Submitted $VERSION to AMO for review (version $version_id)"
 

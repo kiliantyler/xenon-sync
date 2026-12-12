@@ -24,7 +24,7 @@ jobs:
       authorized: ${{ steps.request.outputs.authorized }}
     steps:
       - id: request
-        uses: MaudeCode/.github/actions/review-gate@cd78a61ec61b239cee64ad8bc734dcd79a70eea5
+        uses: MaudeCode/.github/actions/review-gate@e34caa8bf81c144684e0be41f50551954a4a0215
         with:
           mode: authorize
 
@@ -48,4 +48,4 @@ jobs:
       statuses: write
     steps:
       # Always use trusted code. No checkout or execution of pull request contents.
-      - uses: MaudeCode/.github/actions/review-gate@cd78a61ec61b239cee64ad8bc734dcd79a70eea5
+      - uses: MaudeCode/.github/actions/review-gate@e34caa8bf81c144684e0be41f50551954a4a0215
