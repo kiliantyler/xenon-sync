@@ -16,7 +16,7 @@ and open an issue first for anything that changes the wire format or the
 encryption model: a change there affects every deployed client.
 
 By contributing you agree that your work is licensed under the project's
-[MIT license](LICENSE). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+[GPL-3.0-only license](LICENSE). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Development setup
@@ -233,7 +233,7 @@ pushes or publishes nothing until every suite has passed there.
 - Never commit secrets, real browsing data, or personal information, and
   don't paste them into issues or screenshots.
 - **New dependencies** must be under a permissive license that is compatible
-  with MIT. For the server, the allowed licenses are listed in
+  with GPL-3.0-only. For the server, the allowed licenses are listed in
   `server/about.toml`, and the server image build (which also runs on pull
   requests) fails on anything else. To check locally:
   `cargo install cargo-about --locked --version 0.9.3 --features cli`, then

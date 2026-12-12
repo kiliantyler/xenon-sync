@@ -555,9 +555,9 @@ jobs:
               exit 1
             fi
 
-            # The license is inherited from the previous version.
+            # AMO's SPDX slug for the license in LICENSE.
             version_id=$(call POST "$api/addon/$guid/versions/" \
-              -F "upload=$uuid" -F "source=@$source" | jq -er '.id')
+              -F "upload=$uuid" -F "source=@$source" -F license=GPL-3.0-only | jq -er '.id')
           fi
 
           # The toolchain pins, read from the source AMO's reviewers rebuild.
