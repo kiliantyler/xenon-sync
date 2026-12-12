@@ -18,26 +18,30 @@ settings** for both [xenon-sync-server](https://github.com/xenonbrowser/sync/pkg
 and [xenon-sync-web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
 and set **Change visibility** to **Public** for each.
 
-Before announcing prebuilt images, verify both pulls on a clean Docker host
-without registry credentials or a credential helper. From the checkout with
-the [Compose configuration](installation.md#1-run-the-server) prepared,
-set `XENON_SYNC_VERSION` in `.env` to the exact published image tag without
-the leading `v`. Clear any overriding shell value and inspect the resolved images.
+Before announcing prebuilt images, use a clean Docker host without registry
+credentials or a credential helper. Use `docker-compose.prod.yml` from the
+exact release commit and an isolated [Compose configuration](installation.md#configure-the-secrets-options-a-to-d).
+Set `XENON_SYNC_VERSION` in `.env` to the exact published tag without its
+leading `v`. Clear the shell override and inspect the resolved images.
 
 ```sh
 unset XENON_SYNC_VERSION
 docker compose --env-file .env -f docker-compose.prod.yml config --images
 ```
 
-Confirm that both Xenon image names end in the intended tag. If they match,
-run the following check in the same shell.
+Compare the complete server and web references, including the registry,
+owner and package names, with the [expected image pair](installation.md#start-prebuilt-services)
+for that release. A matching tag on the old namespace does not count.
+Stop on any mismatch. Run the pull in the same directory and shell.
 
 ```sh
 docker compose --env-file .env -f docker-compose.prod.yml pull --policy always server web
 ```
 
-Record the tag and both successful pulls. If either fails, continue to
-direct users to the source build until the check passes.
+Record the release commit, both full `ghcr.io/xenonbrowser/` image references
+including tags, and each successful anonymous pull. If either fails, defer
+prebuilt deployments and Portainer upgrades. Only new installations with
+a checkout and build tools can use the matching source build in the meantime.
 
 ## One-time repository setup
 

@@ -33,18 +33,15 @@ Passwords, cookies and site sessions are **not** synced.
 
 ## Quick start
 
-For a new installation, [clone the repository and configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d).
-If you already run Xenon Sync, keep your existing configuration and follow
-[Updating and backups](docs/installation.md#updating-and-backups).
+Already running Xenon Sync? Follow [Updating and backups](docs/installation.md#updating-and-backups)
+and stop there. Keep your existing deployment method.
 
-To build the current checkout from source, run this from the repository root.
-
-```bash
-docker compose up -d --build
-```
-
-Then put HTTPS in front of it, register in the dashboard, install the
-extension and connect. Full steps: [Installation](docs/installation.md).
+For a new installation, [configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d),
+then choose [prebuilt images](docs/installation.md#a-docker-compose-with-prebuilt-images-recommended),
+[a source build](docs/installation.md#b-docker-compose-built-from-source) or
+[Portainer](docs/installation.md#c-portainer-or-another-stack-ui). The
+[installation guide](docs/installation.md) covers HTTPS, registration and
+connecting the extension.
 
 ## Documentation
 

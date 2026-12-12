@@ -76,29 +76,24 @@ The other variables are optional; see [Configuration](#configuration).
 
 ### A. Docker Compose with prebuilt images (recommended)
 
-Use this option once both images for your version are
-[publicly available](deployment.md#deploying-prebuilt-images-portainer-etc).
-If either is unavailable, follow option B for the same release tag.
+For a new deployment, choose a [published Xenon Sync release](https://github.com/xenonbrowser/sync/releases).
+Check [both packages](deployment.md#deploying-prebuilt-images-portainer-etc)
+are available. If either is missing, wait or use [option B](#b-docker-compose-built-from-source)
+on a host with a checkout and build tools. For an existing stack, follow
+[Updating and backups](#updating-and-backups) and stop there.
 
-```bash
-# in the xenon-sync directory, with .env created as above:
-# set XENON_SYNC_VERSION in .env to a published Xenon Sync version without v
-unset XENON_SYNC_VERSION  # use the value from .env
-docker compose -f docker-compose.prod.yml up -d
-```
-
-`XENON_SYNC_VERSION` is required: the stack refuses to start without it rather
-than following a moving `latest` tag. See
-[Releases](https://github.com/xenonbrowser/sync/releases) for the available
-versions. Database migrations run automatically when the server starts.
+Use `docker-compose.prod.yml` from the selected release. In the configured
+`.env`, set `XENON_SYNC_VERSION` to the release version without the leading
+`v`. Follow [Start prebuilt services](#start-prebuilt-services) below.
 
 ### B. Docker Compose, built from source
 
 The source build uses your working tree and ignores `XENON_SYNC_VERSION`.
 For a release installation, use a clean checkout and choose a version from
 [Xenon Sync releases](https://github.com/xenonbrowser/sync/releases).
-Older tags such as `v1.0.0` belong to HelixSync. Enter the same version you
-selected in `.env`, without the leading `v`. The commands add it to the Git tag.
+Older tags such as `v1.0.0` belong to HelixSync. Enter the selected release
+version without the leading `v`. If you came from option A, use the same
+version you selected in `.env`. The commands add the `v` for the Git tag.
 
 ```bash
 read -r -p 'Release version without v: ' version &&
@@ -117,13 +112,15 @@ the dashboard). The dashboard is then at `http://localhost:5173`.
 
 ### C. Portainer or another stack UI
 
-[`docker-compose.prod.yml`](../docker-compose.prod.yml) is self-contained and
-pulls prebuilt images, so you can paste it into Portainer's **Stacks → Add
-stack → Web editor** with no files on the host. Add the variables from
-[`.env.example`](../.env.example) (at least `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
-`CORS_ALLOWED_ORIGINS` and `XENON_SYNC_VERSION`) in the stack's environment
-section, and deploy. Any other tool that accepts a Compose file works the same
-way.
+For an existing stack, follow [Updating and backups](#updating-and-backups)
+and stop there. For a new stack, wait until [both prebuilt images](deployment.md#deploying-prebuilt-images-portainer-etc)
+are available. The web editor cannot build a missing image from source.
+
+Copy `docker-compose.prod.yml` from the selected Xenon Sync release into
+**Stacks → Add stack → Web editor**. Set `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY`,
+`CORS_ALLOWED_ORIGINS` and `XENON_SYNC_VERSION` in the stack environment.
+Use the version without the leading `v`. Check both
+[full image references](#start-prebuilt-services) before deploying.
 
 ### D. Reverse proxy with HTTPS
 
@@ -299,10 +296,13 @@ Pick one:
    password, you can click **Log in with device instead** and approve the
    request from the popup of a browser that's already connected, after
    checking that both show the same phrase.
-4. **Close registration.** Once your accounts exist, set
-   `ALLOW_REGISTRATION=false` in `.env` and restart the server
-   (`docker compose up -d`, or restart the process for option E). Existing
-   accounts, logins and devices are unaffected.
+4. **Close registration.** Once your accounts exist, set `ALLOW_REGISTRATION=false`
+   in the existing configuration and apply it using the same deployment method.
+   For prebuilt Compose, clear any shell override with `unset XENON_SYNC_VERSION`
+   and run `docker compose -f docker-compose.prod.yml up -d`. Use
+   `docker compose up -d` for source builds, update the existing Portainer
+   stack, or restart the process for option E. Existing accounts, logins
+   and devices are unaffected.
 
 Initial sync starts right away. Large histories are uploaded in chunks in the
 background, so the first full sync of a big profile can take a while.
@@ -353,22 +353,61 @@ startup and refuses to start, naming the variable, when one is invalid.
 
 ## Updating and backups
 
-Update by choosing a newer `XENON_SYNC_VERSION` in `.env` (prebuilt images) and
-restarting:
+Read the [changelog](../CHANGELOG.md) and back up the database before
+changing versions. Migrations run at startup. Choose one path and stop
+when it completes. Keep your project or stack name, original settings,
+volume mappings and local overrides. Never remove the database or backup
+volumes during an upgrade.
+
+- **Source builds:** repeat [option B](#b-docker-compose-built-from-source)
+  for the selected release in your existing checkout.
+- **Prebuilt Compose and Portainer:** confirm both images are available for
+  the selected [Xenon Sync release](https://github.com/xenonbrowser/sync/releases).
+  If either is unavailable, leave the current stack running and defer the
+  upgrade. Save the old definition and settings. Obtain `docker-compose.prod.yml`
+  from the selected release and reconcile any local changes **before pulling**.
+  Older definitions still reference the previous registry owner. Changing
+  the version alone leaves those image names unchanged.
+
+  - **Compose:** update the definition in the same project directory.
+    Change only `XENON_SYNC_VERSION` in the existing `.env` to the chosen
+    version without the leading `v`. Follow [Start prebuilt services](#start-prebuilt-services).
+  - **Portainer:** edit the existing stack in place. Replace its saved
+    definition with the reconciled one, preserve the environment and update
+    `XENON_SYNC_VERSION` without the leading `v`. Verify both image references
+    below and the existing volume mappings before redeploying. If either
+    image cannot be pulled, defer the cutover. A pasted stack cannot use
+    the source-build command.
+
+### Start prebuilt services
+
+For Docker Compose, run these commands from the configured project directory.
+Keep the same project name and override files for every command.
 
 ```bash
 unset XENON_SYNC_VERSION
-docker compose -f docker-compose.prod.yml pull &&
-  docker compose -f docker-compose.prod.yml up -d
+docker compose --env-file .env -f docker-compose.prod.yml config --images
 ```
 
-For source installations, repeat [option B](#b-docker-compose-built-from-source)
-with the new release version. Back up the database before changing versions.
+Check the two Xenon entries against these complete references, replacing
+`<version>` with your selected image tag. Stop if either differs.
 
-Read the [changelog](../CHANGELOG.md) first: a release can contain breaking
-changes, and its upgrade notes say what to do. Migrations run automatically.
+- `ghcr.io/xenonbrowser/xenon-sync-server:<version>`
+- `ghcr.io/xenonbrowser/xenon-sync-web:<version>`
 
-**Backups.** The server can write a scheduled, encrypted dump of the whole
+Only after both match, run in the same shell:
+
+```bash
+docker compose --env-file .env -f docker-compose.prod.yml pull &&
+  docker compose --env-file .env -f docker-compose.prod.yml up -d
+```
+
+### Backup and restore
+
+For prebuilt installations, substitute `docker compose -f docker-compose.prod.yml`
+for `docker compose` in the examples below. Retain your project name and overrides.
+
+The server can write a scheduled, encrypted dump of the whole
 database into the `xenon-backup` volume. It is on by default and starts as
 soon as you set a key in `.env` (until then the server logs a warning and
 writes nothing):

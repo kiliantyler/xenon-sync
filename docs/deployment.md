@@ -8,13 +8,13 @@ images, building from source, Portainer and a non-Docker install, is in the
 
 ## Quick start (Docker Compose)
 
-For a fresh database, [configure the stack](installation.md#configure-the-secrets-options-a-to-d)
-first. For an existing deployment, keep your settings and follow the
-[upgrade instructions](installation.md#updating-and-backups).
+**Existing deployments:** follow [Updating and backups](installation.md#updating-and-backups)
+and stop there. Running a source build after a prebuilt upgrade can replace
+the selected release and run migrations from another checkout.
 
-```bash
-docker compose up -d --build
-```
+**New deployments:** [configure the stack](installation.md#configure-the-secrets-options-a-to-d)
+and choose [prebuilt images](#deploying-prebuilt-images-portainer-etc) or
+[a source build](installation.md#b-docker-compose-built-from-source).
 
 This starts three services: `postgres`, `server` (Rust API, internal-only —
 see below), and `web` (the React dashboard, port 5173 by default). Database
@@ -44,28 +44,26 @@ the other at its next poll. Several replicas are neither supported nor tested.
 
 ## Deploying prebuilt images (Portainer, etc.)
 
-Use [`docker-compose.prod.yml`](../docker-compose.prod.yml) to run prebuilt
-images. For [Portainer](installation.md#c-portainer-or-another-stack-ui),
-enter the settings in the stack environment.
-
 Choose a published Xenon Sync version available on both the
 [`ghcr.io/xenonbrowser/xenon-sync-server`](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
 and [`ghcr.io/xenonbrowser/xenon-sync-web`](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
 package pages. Pulling without signing in requires both packages to be
 public. Maintainers must [verify anonymous pulls](releasing.md#first-container-publication)
-after the first publication in a new namespace. Until then, use the
-[source build](installation.md#b-docker-compose-built-from-source).
+after the first publication in a new namespace.
 
-For a fresh database, [create and configure `.env`](installation.md#configure-the-secrets-options-a-to-d).
-For an existing deployment, [update the version](installation.md#updating-and-backups)
-in the original `.env`. Keep the database password, signing key and other
-settings unchanged. Set `XENON_SYNC_VERSION` to the chosen image tag without
-the leading `v` and save the file before starting the stack.
+- **Existing installations** use the [upgrade procedure](installation.md#updating-and-backups)
+  for their current setup. If either image is unavailable, leave the running
+  deployment unchanged.
+- **New Docker Compose installations** follow [option A](installation.md#a-docker-compose-with-prebuilt-images-recommended).
+  Hosts with a Git checkout and build tools can instead use
+  [option B](installation.md#b-docker-compose-built-from-source).
+- **Portainer web editor installations** follow [option C](installation.md#c-portainer-or-another-stack-ui).
+  Wait for both images to be available before deploying or updating a pasted stack.
 
-```bash
-unset XENON_SYNC_VERSION  # use the value from .env
-docker compose -f docker-compose.prod.yml up -d
-```
+For later operations, the examples below use `docker compose` for a source
+checkout. For prebuilt images, use `docker compose -f docker-compose.prod.yml`
+from the existing project directory, retaining any project name and override
+files you used at installation.
 
 Both images are multi-arch: they are published for `linux/amd64` and
 `linux/arm64`, and Docker pulls the one matching the host, so the same compose
