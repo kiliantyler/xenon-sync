@@ -11,6 +11,12 @@ Integration tests are in `server/tests/`, one file per flow, with shared helpers
 and [The SQLx offline cache](../CONTRIBUTING.md#the-sqlx-offline-cache) for the check the image build runs. Queries in
 `server/tests/` use the live database and are not cached.
 
+CI uses [cargo-nextest](https://nexte.st/) to run unit and integration tests across binaries in parallel.
+It verifies the pinned Linux archive before installation and runs doctests separately. To reproduce that
+split in `server/` with the version pinned in [CI](../.github/workflows/ci.yml), run
+`cargo nextest run --locked` followed by `cargo test --locked --doc`. The regular local command
+`cargo test --locked` still works without nextest. The per-test duration check only applies to Vitest.
+
 ## Extension (`extension/`) and dashboard (`web/`)
 
 Unit tests sit beside the code as `*.test.ts` and run with `pnpm test` (Vitest). Each client also runs `pnpm run
@@ -20,6 +26,33 @@ placeholders or plural forms differ from English ([Translations](../CONTRIBUTING
 
 `pnpm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose
 stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTING.md#extension).
+
+## Test checks
+
+The pre-push hook and CI use the same [shared test rules](https://github.com/MaudeCode/.github/blob/main/CI.md#test-checks).
+From the repository root, set `suite` to `extension`, `web` or `server` and run
+`pnpm exec maudecode-ci rules --config ".github/test-rules/$suite.json"`.
+The extension includes both browsers and the local end-to-end test sources.
+The Rust check covers integration tests under `server/tests` and flags fixed sleeps.
+Each baseline records matches already present when the check was introduced.
+After removing one, run the same command with `--update` to lower its count.
+
+- For waits and elapsed-time assertions, await the event or assert the work performed.
+  Use Vitest fake timers for controlled time and restore them after each test.
+- Restore original property descriptors after replacing built-ins. Avoid test retries.
+- For an oversized test, split independent behavior or test it at a cheaper boundary.
+
+The client CI jobs check each Vitest case against the 30-second budget in
+[`.github/test-durations.json`](../.github/test-durations.json). Each job writes
+one JUnit report from its normal run. Empty and missing reports fail. To reproduce
+from the root, choose the client and run:
+
+```bash
+suite=extension  # or web
+report=$(mktemp)
+pnpm --dir "$suite" test --reporter=default --reporter=junit --outputFile.junit="$report" &&
+  pnpm exec maudecode-ci test-durations --config .github/test-durations.json "$report"
+```
 
 ## Cross-client crypto fixtures
 

@@ -2,16 +2,32 @@
   "suites": {
     "server": {
       "prePush": [
+        "pnpm exec maudecode-ci rules --config .github/test-rules/server.json",
         "cd server && cargo fmt --check",
         "cd server && SQLX_OFFLINE=true cargo clippy --locked --lib --bins -- -D warnings"
       ]
     },
-    "extension": { "prePush": ["pnpm --dir extension run typecheck"] },
-    "web": { "prePush": ["pnpm --dir web run typecheck"] },
+    "extension": {
+      "prePush": [
+        "pnpm exec maudecode-ci rules --config .github/test-rules/extension.json",
+        "pnpm --dir extension run typecheck"
+      ]
+    },
+    "web": {
+      "prePush": [
+        "pnpm exec maudecode-ci rules --config .github/test-rules/web.json",
+        "pnpm --dir web run typecheck"
+      ]
+    },
     "js": { "prePush": ["pnpm lint", "pnpm fmt:check"] }
   },
   "rules": [
     { "paths": [".github/workflows/ci.yml", ".github/ci-suites.json"], "suites": "*" },
+    { "paths": [".github/actions/check-tests/**"], "suites": ["server", "extension", "web"] },
+    { "paths": [".github/test-durations.json"], "suites": ["extension", "web"] },
+    { "paths": [".github/test-rules/server.json", ".github/test-rules/server-baseline.json"], "suites": ["server"] },
+    { "paths": [".github/test-rules/extension.json", ".github/test-rules/extension-baseline.json"], "suites": ["extension"] },
+    { "paths": [".github/test-rules/web.json", ".github/test-rules/web-baseline.json"], "suites": ["web"] },
     {
       "paths": [
         "**/*.md",

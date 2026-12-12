@@ -1,0 +1,37 @@
+name: Check suite tests
+description: Install the pinned tools, enforce test rules and run Vitest with a per-test budget for clients.
+inputs:
+  suite:
+    description: server, extension or web
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+    - name: Check test rules
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        case "$SUITE" in
+          server) pnpm --filter . install --frozen-lockfile ;;
+          extension|web) pnpm install --frozen-lockfile ;;
+          *) echo "Unknown suite: $SUITE" >&2; exit 1 ;;
+        esac
+        pnpm exec maudecode-ci rules --config ".github/test-rules/$SUITE.json"
+    - name: Typecheck and test the client
+      if: inputs.suite != 'server'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        pnpm --dir "$SUITE" run typecheck
+        report="$RUNNER_TEMP/$SUITE.xml"
+        pnpm --dir "$SUITE" test --reporter=default --reporter=junit --outputFile.junit="$report"
+        pnpm exec maudecode-ci test-durations --config .github/test-durations.json "$report"

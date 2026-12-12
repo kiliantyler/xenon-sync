@@ -1,0 +1,12 @@
+{
+  "counts": {
+    "rust-test-sleep": {
+      "server/tests/auth_flow.rs": 3,
+      "server/tests/compaction_flow.rs": 1,
+      "server/tests/housekeeping_flow.rs": 1,
+      "server/tests/snapshot_session_flow.rs": 2,
+      "server/tests/sync_flow.rs": 2
+    }
+  },
+  "exceptions": []
+}

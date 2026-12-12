@@ -139,6 +139,10 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
 
+      - uses: ./.github/actions/check-tests
+        with:
+          suite: server
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: server
@@ -157,7 +161,21 @@ jobs:
 
       - run: cargo clippy --locked --all-targets -- -D warnings
 
-      - run: cargo test --locked
+      - name: Install pinned nextest for the Linux runner
+        env:
+          VERSION: 0.9.152
+          SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
+        run: |
+          dir="$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")"
+          release="cargo-nextest-$VERSION"
+          curl -fsSL --retry 3 "https://github.com/nextest-rs/nextest/releases/download/$release/$release-x86_64-unknown-linux-gnu.tar.gz" -o "$dir/nextest.tar.gz"
+          echo "$SHA256  $dir/nextest.tar.gz" | sha256sum --check -
+          tar -xzf "$dir/nextest.tar.gz" -C "$dir" cargo-nextest
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - run: cargo nextest run --locked
+      # Nextest runs unit and integration tests. Cargo owns rustdoc examples.
+      - run: cargo test --locked --doc
 
       # The Docker build compiles with SQLX_OFFLINE=true against the committed
       # .sqlx/ cache. This fails if a query was added or changed without
@@ -212,16 +230,9 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check-tests
         with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
+          suite: extension
       - run: pnpm run build
       - run: pnpm run build:firefox
       # Mozilla's validator, the same checks AMO runs on upload.
@@ -242,16 +253,9 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/check-tests
         with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
-      - run: pnpm test
+          suite: web
       - run: pnpm run build
 
   # oxlint and oxfmt over both clients, configured once at the repository root.
