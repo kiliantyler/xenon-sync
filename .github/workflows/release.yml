@@ -532,7 +532,16 @@ jobs:
           status=$(curl -sS -o /tmp/amo_version.json -w '%{http_code}' \
             -H "Authorization: JWT $(token)" "$api/addon/$guid/versions/$VERSION/")
           case "$status" in
-            200) version_id=$(jq -er --arg v "$VERSION" 'select(.version == $v and .file.status != "disabled") | .id' /tmp/amo_version.json) ;;
+            200)
+              version_id=$(jq -er --arg v "$VERSION" 'select(.version == $v and .file.status != "disabled") | .id' /tmp/amo_version.json)
+              amo_hash=$(jq -r '(.file.hash | strings) // empty' /tmp/amo_version.json)
+              local_sha=$(sha256sum < "$zip")
+              local_hash="sha256:${local_sha%% *}"
+              if [[ "${amo_hash,,}" != "$local_hash" ]]; then
+                echo "AMO version $VERSION (id $version_id) has package hash ${amo_hash:-<missing>}, expected $local_hash; reconcile on AMO before retrying" >&2
+                exit 1
+              fi
+              ;;
             404) version_id="" ;;
             *) echo "AMO version lookup failed (HTTP $status)" >&2; exit 1 ;;
           esac
