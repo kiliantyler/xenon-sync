@@ -54,15 +54,16 @@ cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-It pulls `ghcr.io/xenonbrowser/xenon-sync-server:<tag>` and
-`ghcr.io/xenonbrowser/xenon-sync-web:<tag>` (public images, no registry login
-needed — see the
-[server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
-and
-[web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
-package pages for available tags). `XENON_SYNC_VERSION` in `.env` (e.g.
-`1.0.0`) is required and selects the released version to run; the compose
-file refuses to start without it rather than floating on `latest`.
+Set `XENON_SYNC_VERSION` in `.env` to a released image tag present on both
+the [server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
+and [web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
+package pages. Compose requires an explicit version.
+
+Pulling `ghcr.io/xenonbrowser/xenon-sync-server` and
+`ghcr.io/xenonbrowser/xenon-sync-web` without signing in requires both
+packages to be public. Maintainers must [verify anonymous pulls](releasing.md#first-container-publication)
+after the first publication in a new namespace. Until then, use the
+[source build](installation.md#b-docker-compose-built-from-source).
 
 Both images are multi-arch: they are published for `linux/amd64` and
 `linux/arm64`, and Docker pulls the one matching the host, so the same compose

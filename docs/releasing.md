@@ -10,6 +10,26 @@ the pipeline is shaped this way, see
 
 Dispatch the Release workflow on main with the version tag and optional commit SHA. Preflight pins that commit and looks up each CI suite (`server`, `extension`, `web`, `js`) that a push or manual run of `ci.yml` already passed on it. The workflow runs every other suite on that commit, and any failure stops the release before anything publishes or is tagged. It then publishes the multi-architecture server and web images, and builds the Chromium and Firefox packages. Stable releases submit to the configured store listings. The final release job creates the tag and attaches the packages. Prerelease images use versioned tags only.
 
+## First container publication
+
+GitHub Container Registry defaults new packages to private. After the first
+image push under a new owner, a package administrator must open **Package
+settings** for both [xenon-sync-server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
+and [xenon-sync-web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
+and set **Change visibility** to **Public** for each.
+
+Before announcing prebuilt images, verify both pulls on a clean Docker host
+without registry credentials or a credential helper. From the checkout with
+the [Compose configuration](installation.md#1-run-the-server) prepared,
+set `XENON_SYNC_VERSION` in `.env` to the exact published image tag and run
+
+```sh
+docker compose -f docker-compose.prod.yml pull --policy always server web
+```
+
+Record the tag and both successful pulls. If either fails, continue to
+direct users to the source build until the check passes.
+
 ## One-time repository setup
 
 Publishing to the Chrome Web Store is a separate job that holds the store

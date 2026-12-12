@@ -57,11 +57,12 @@ The other variables are optional; see [Configuration](#configuration).
 
 ### A. Docker Compose with prebuilt images (recommended)
 
-Pulls the images published for every release to GitHub Container Registry, so
-nothing is compiled on your machine.
+Use this option once both images for your version are
+[publicly available](deployment.md#deploying-prebuilt-images-portainer-etc).
+If either is unavailable, build from source with option B.
 
 ```bash
-# in the xenonsync directory, with .env created as above:
+# in the xenon-sync directory, with .env created as above:
 # set XENON_SYNC_VERSION in .env to a released version, for example
 #   XENON_SYNC_VERSION=1.0.0
 docker compose -f docker-compose.prod.yml up -d
@@ -77,7 +78,7 @@ versions. Database migrations run automatically when the server starts.
 Builds the `server` and `web` images locally from the repository:
 
 ```bash
-# in the xenonsync directory, with .env created as above
+# in the xenon-sync directory, with .env created as above
 docker compose up -d --build
 ```
 
