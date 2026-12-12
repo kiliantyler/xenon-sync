@@ -54,12 +54,12 @@ cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-It pulls `ghcr.io/kiliantyler/xenon-sync-server:<tag>` and
-`ghcr.io/kiliantyler/xenon-sync-web:<tag>` (public images, no registry login
+It pulls `ghcr.io/xenonbrowser/xenon-sync-server:<tag>` and
+`ghcr.io/xenonbrowser/xenon-sync-web:<tag>` (public images, no registry login
 needed — see the
-[server](https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-server)
+[server](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server)
 and
-[web](https://github.com/kiliantyler/xenon-sync/pkgs/container/xenon-sync-web)
+[web](https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-web)
 package pages for available tags). `XENON_SYNC_VERSION` in `.env` (e.g.
 `1.0.0`) is required and selects the released version to run; the compose
 file refuses to start without it rather than floating on `latest`.

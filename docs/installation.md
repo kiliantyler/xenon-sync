@@ -32,7 +32,7 @@ repository (for option C you only need the file contents, so you can skip the
 clone), create `.env` from the example, and fill in the two secrets:
 
 ```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
 cp .env.example .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env
@@ -69,7 +69,7 @@ docker compose -f docker-compose.prod.yml up -d
 
 `XENON_SYNC_VERSION` is required: the stack refuses to start without it rather
 than following a moving `latest` tag. See
-[Releases](https://github.com/kiliantyler/xenon-sync/releases) for the available
+[Releases](https://github.com/xenonbrowser/sync/releases) for the available
 versions. Database migrations run automatically when the server starts.
 
 ### B. Docker Compose, built from source
@@ -142,7 +142,7 @@ toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm
 (`corepack enable pnpm`), and PostgreSQL 16.
 
 ```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
 
 # 1. Database (run as the PostgreSQL superuser; use a plain alphanumeric password)
@@ -239,7 +239,7 @@ internet, close it once your accounts exist** (see
 Pick one:
 
 - **Prebuilt zip:** download `xenon-sync-extension-<version>.zip` from the
-  [Releases](https://github.com/kiliantyler/xenon-sync/releases) page, unzip it,
+  [Releases](https://github.com/xenonbrowser/sync/releases) page, unzip it,
   open `chrome://extensions` (or your browser's equivalent), enable
   **Developer mode**, choose **Load unpacked**, and select the unzipped folder.
 - **From source:**

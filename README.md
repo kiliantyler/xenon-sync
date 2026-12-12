@@ -1,7 +1,7 @@
 # Xenon Sync
 
-[![CI](https://github.com/kiliantyler/xenon-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/kiliantyler/xenon-sync/actions/workflows/ci.yml)
-[![Release](https://github.com/kiliantyler/xenon-sync/actions/workflows/release.yml/badge.svg)](https://github.com/kiliantyler/xenon-sync/actions/workflows/release.yml)
+[![CI](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/ci.yml)
+[![Release](https://github.com/xenonbrowser/sync/actions/workflows/release.yml/badge.svg)](https://github.com/xenonbrowser/sync/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Xenon Sync** is a self-hosted, end-to-end encrypted sync server for your
@@ -34,7 +34,7 @@ Passwords, cookies and site sessions are **not** synced.
 ## Quick start
 
 ```bash
-git clone https://github.com/kiliantyler/xenon-sync.git
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
 cd xenon-sync
 cp .env.example .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" .env

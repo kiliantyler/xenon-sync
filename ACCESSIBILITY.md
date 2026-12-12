@@ -46,7 +46,7 @@ the expectation until one is added.
 
 ## Reporting accessibility issues
 
-Open a [GitHub issue](https://github.com/kiliantyler/xenon-sync/issues/new/choose)
+Open a [GitHub issue](https://github.com/xenonbrowser/sync/issues/new/choose)
 using the bug report form and choose the *Browser extension* or *Web dashboard*
 component. Please include, as far as you know:
 

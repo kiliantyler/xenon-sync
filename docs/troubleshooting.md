@@ -15,5 +15,5 @@
 
 For anything else, check `docker compose logs server` and the extension's
 service-worker console, then open an
-[issue](https://github.com/kiliantyler/xenon-sync/issues) (without secrets or
+[issue](https://github.com/xenonbrowser/sync/issues) (without secrets or
 synced data in it).
