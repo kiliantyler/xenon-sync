@@ -188,8 +188,10 @@ over both clients). Only the suites a change reaches run; a path no rule names,
 and a manual run, run them all. Each pull request uses its full diff from
 the merge base. A documentation-only push to a PR that already changes
 `server/Cargo.toml` still selects the server suite. Dependabot follows the
-same rules. For example, `pnpm-lock.yaml` selects `extension`, `web` and `js`, and
-`server/Cargo.lock` selects `server`.
+same rules. The root package manifest, pnpm lockfile, workspace configuration
+and Node version select all four suites because the server test rules also
+use the pinned Node toolchain. `third-party-licenses.ts` selects the two
+clients and `js`. `server/Cargo.lock` selects only `server`.
 
 Merging to `main` requires signed commits, resolved conversations and green
 `CI Gate`, `Review Gate` and `release-freeze` checks. CI Gate checks every

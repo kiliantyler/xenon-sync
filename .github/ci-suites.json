@@ -23,7 +23,6 @@
   },
   "rules": [
     { "paths": [".github/workflows/ci.yml", ".github/ci-suites.json"], "suites": "*" },
-    { "paths": [".github/actions/check-tests/**"], "suites": ["server", "extension", "web"] },
     { "paths": [".github/test-durations.json"], "suites": ["extension", "web"] },
     { "paths": [".github/test-rules/server.json", ".github/test-rules/server-baseline.json"], "suites": ["server"] },
     { "paths": [".github/test-rules/extension.json", ".github/test-rules/extension-baseline.json"], "suites": ["extension"] },
@@ -50,16 +49,8 @@
       "suites": []
     },
     { "paths": ["server/**", "server/.*", "server/.*/**"], "suites": ["server"] },
-    {
-      "paths": [
-        "package.json",
-        "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        ".node-version",
-        "third-party-licenses.ts"
-      ],
-      "suites": ["extension", "web", "js"]
-    },
+    { "paths": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".node-version"], "suites": "*" },
+    { "paths": ["third-party-licenses.ts"], "suites": ["extension", "web", "js"] },
     { "paths": [".oxlintrc.json", ".oxfmtrc.json"], "suites": ["js"] },
     { "paths": ["extension/**", "extension/**/.*"], "suites": ["extension", "js"] },
     { "paths": ["web/**", "web/**/.*"], "suites": ["web", "js"] }

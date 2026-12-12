@@ -13,7 +13,7 @@
       ],
       "multiline": true,
       "patterns": [
-        "\\b(?:thread|time)::sleep\\s*\\("
+        "\\bsleep\\s*\\("
       ],
       "message": "test-audit clock: wait for the event or drive a controlled clock in integration tests (docs/testing.md)"
     }

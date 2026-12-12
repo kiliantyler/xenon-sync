@@ -33,7 +33,8 @@ The pre-push hook and CI use the same [shared test rules](https://github.com/Mau
 From the repository root, set `suite` to `extension`, `web` or `server` and run
 `pnpm exec maudecode-ci rules --config ".github/test-rules/$suite.json"`.
 The extension includes both browsers and the local end-to-end test sources.
-The Rust check covers integration tests under `server/tests` and flags fixed sleeps.
+The Rust check covers integration tests under `server/tests` and flags
+both imported and qualified `sleep(...)` calls.
 Each baseline records matches already present when the check was introduced.
 After removing one, run the same command with `--update` to lower its count.
 
@@ -53,6 +54,11 @@ report=$(mktemp)
 pnpm --dir "$suite" test --reporter=default --reporter=junit --outputFile.junit="$report" &&
   pnpm exec maudecode-ci test-durations --config .github/test-durations.json "$report"
 ```
+
+A release that needs fresh checks on a commit from before the first test-rule
+configuration runs the selected suites without the later rules and budgets.
+CI checks the selected commit’s history. Removing a configuration from a
+newer revision fails the check.
 
 ## Cross-client crypto fixtures
 
