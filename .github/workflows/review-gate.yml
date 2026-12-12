@@ -12,12 +12,29 @@ on:
 permissions: {}
 
 jobs:
+  authorize:
+    name: Check review request
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.comment.user.type == 'User' &&
+      (contains(github.event.comment.body, '@codex review') || contains(github.event.comment.body, '@coderabbitai review'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      authorized: ${{ steps.request.outputs.authorized }}
+    steps:
+      - id: request
+        uses: MaudeCode/.github/actions/review-gate@cd78a61ec61b239cee64ad8bc734dcd79a70eea5
+        with:
+          mode: authorize
+
   review:
     name: Verify review evidence
+    needs: authorize
     if: >-
-      (github.event_name == 'pull_request_target' && !github.event.pull_request.draft) ||
-      (github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
-       (startsWith(github.event.comment.body, '@codex review') || startsWith(github.event.comment.body, '@coderabbitai review')))
+      !cancelled() &&
+      ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft) ||
+       needs.authorize.outputs.authorized == 'true')
     concurrency:
       group: review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
@@ -31,4 +48,4 @@ jobs:
       statuses: write
     steps:
       # Always use trusted code. No checkout or execution of pull request contents.
-      - uses: MaudeCode/.github/actions/review-gate@5b2db8b747b0dcba8813253ef4a225b278097d2b
+      - uses: MaudeCode/.github/actions/review-gate@cd78a61ec61b239cee64ad8bc734dcd79a70eea5
