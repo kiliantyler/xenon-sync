@@ -532,7 +532,69 @@ jobs:
           status=$(curl -sS -o /tmp/amo_version.json -w '%{http_code}' \
             -H "Authorization: JWT $(token)" "$api/addon/$guid/versions/$VERSION/")
           case "$status" in
-            200) version_id=$(jq -er --arg v "$VERSION" 'select(.version == $v and .file.status != "disabled") | .id' /tmp/amo_version.json) ;;
+            200)
+              version_id=$(jq -er --arg v "$VERSION" 'select(.version == $v and .file.status != "disabled") | .id' /tmp/amo_version.json)
+              amo_file_url=$(jq -r '(.file.url | strings) // empty' /tmp/amo_version.json)
+              if [[ ! "$amo_file_url" =~ ^https://addons\.mozilla\.org/[^[:space:]]+$ ]]; then
+                echo "AMO version $VERSION (id $version_id) returned unexpected file URL '${amo_file_url:-<missing>}'; reconcile on AMO before retrying" >&2
+                exit 1
+              fi
+              # Compare canonical archive contents instead of raw file.hash:
+              # zip -r embeds fresh build timestamps on retries and AMO rewrites
+              # file.hash when signing the XPI (adding META-INF/* signatures).
+              dl_status=$(curl -sS -L --proto =https --proto-redir =https -o /tmp/amo_existing.xpi -w '%{http_code}' \
+                -H "Authorization: JWT $(token)" "$amo_file_url")
+              if [[ "$dl_status" -lt 200 || "$dl_status" -ge 300 ]]; then
+                echo "Failed to download AMO version $VERSION (id $version_id) package from $amo_file_url (HTTP $dl_status)" >&2
+                exit 1
+              fi
+              python3 - "$VERSION" "$version_id" /tmp/amo_existing.xpi "$zip" <<'PY'
+          import hashlib, sys, zipfile
+
+          version, version_id, amo_path, local_path = sys.argv[1:5]
+          amo_signing_files = {
+              "META-INF/manifest.mf",
+              "META-INF/mozilla.sf",
+              "META-INF/mozilla.rsa",
+              "META-INF/cose.manifest",
+              "META-INF/cose.sig",
+          }
+
+          def content_digest(path, ignore):
+              entries = {}
+              try:
+                  with zipfile.ZipFile(path, "r") as zf:
+                      for info in zf.infolist():
+                          if info.is_dir():
+                              continue
+                          name = info.filename
+                          if name in ignore:
+                              continue
+                          if name in entries:
+                              raise SystemExit(f"Duplicate ZIP entry '{name}' in {path}")
+                          if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                              raise SystemExit(f"Unexpected symlink entry '{name}' in {path}")
+                          entries[name] = hashlib.sha256(zf.read(info)).hexdigest()
+              except zipfile.BadZipFile as exc:
+                  raise SystemExit(
+                      f"AMO version {version} (id {version_id}) package check failed for {path}: {exc}"
+                  )
+              h = hashlib.sha256()
+              for name in sorted(entries):
+                  name_bytes = name.encode("utf-8")
+                  h.update(f"{len(name_bytes)}:".encode("ascii") + name_bytes + b":" + entries[name].encode("ascii") + b"\n")
+              return f"sha256:{h.hexdigest()}"
+
+          amo_hash = content_digest(amo_path, amo_signing_files)
+          local_hash = content_digest(local_path, set())
+          if amo_hash != local_hash:
+              raise SystemExit(
+                  f"AMO version {version} (id {version_id}) package contents hash {amo_hash}, "
+                  f"expected {local_hash}; reconcile on AMO before retrying"
+              )
+          PY
+              rm -f /tmp/amo_existing.xpi
+              ;;
             404) version_id="" ;;
             *) echo "AMO version lookup failed (HTTP $status)" >&2; exit 1 ;;
           esac
