@@ -51,6 +51,7 @@ Portainer, with no repo access on the host at all — use
 ```bash
 cp .env.example .env
 # edit .env as above
+unset XENON_SYNC_VERSION  # use the value from .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 

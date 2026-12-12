@@ -21,10 +21,19 @@ and set **Change visibility** to **Public** for each.
 Before announcing prebuilt images, verify both pulls on a clean Docker host
 without registry credentials or a credential helper. From the checkout with
 the [Compose configuration](installation.md#1-run-the-server) prepared,
-set `XENON_SYNC_VERSION` in `.env` to the exact published image tag and run
+set `XENON_SYNC_VERSION` in `.env` to the exact published image tag without
+the leading `v`. Clear any overriding shell value and inspect the resolved images.
 
 ```sh
-docker compose -f docker-compose.prod.yml pull --policy always server web
+unset XENON_SYNC_VERSION
+docker compose --env-file .env -f docker-compose.prod.yml config --images
+```
+
+Confirm that both Xenon image names end in the intended tag. If they match,
+run the following check in the same shell.
+
+```sh
+docker compose --env-file .env -f docker-compose.prod.yml pull --policy always server web
 ```
 
 Record the tag and both successful pulls. If either fails, continue to

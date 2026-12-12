@@ -59,12 +59,12 @@ The other variables are optional; see [Configuration](#configuration).
 
 Use this option once both images for your version are
 [publicly available](deployment.md#deploying-prebuilt-images-portainer-etc).
-If either is unavailable, build from source with option B.
+If either is unavailable, follow option B for the same release tag.
 
 ```bash
 # in the xenon-sync directory, with .env created as above:
-# set XENON_SYNC_VERSION in .env to a released version, for example
-#   XENON_SYNC_VERSION=1.0.0
+# set XENON_SYNC_VERSION in .env to a published Xenon Sync version without v
+unset XENON_SYNC_VERSION  # use the value from .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
@@ -75,12 +75,23 @@ versions. Database migrations run automatically when the server starts.
 
 ### B. Docker Compose, built from source
 
-Builds the `server` and `web` images locally from the repository:
+The source build uses your working tree and ignores `XENON_SYNC_VERSION`.
+For a release installation, use a clean checkout and choose a version from
+[Xenon Sync releases](https://github.com/xenonbrowser/sync/releases).
+Older tags such as `v1.0.0` belong to HelixSync. Enter the same version you
+selected in `.env`, without the leading `v`. The commands add it to the Git tag.
 
 ```bash
-# in the xenon-sync directory, with .env created as above
-docker compose up -d --build
+read -r -p 'Release version without v: ' version &&
+  git fetch origin tag "v${version:?Enter a release version}" &&
+  git switch --detach "refs/tags/v$version" &&
+  docker compose up -d --build
 ```
+
+If the tag is unavailable, stop and check the release. Starting a newer
+checkout can migrate the database. To try Xenon Sync before its first
+release, use a fresh clone and a separate, empty database. Run
+`docker compose up -d --build` there to build the checked-out source.
 
 The first build takes a few minutes (it compiles the Rust server and builds
 the dashboard). The dashboard is then at `http://localhost:5173`.
@@ -326,12 +337,13 @@ Update by choosing a newer `XENON_SYNC_VERSION` in `.env` (prebuilt images) and
 restarting:
 
 ```bash
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d
+unset XENON_SYNC_VERSION
+docker compose -f docker-compose.prod.yml pull &&
+  docker compose -f docker-compose.prod.yml up -d
 ```
 
-If you build from source, pull the repository and rebuild instead
-(`git pull && docker compose up -d --build`).
+For source installations, repeat [option B](#b-docker-compose-built-from-source)
+with the new release version. Back up the database before changing versions.
 
 Read the [changelog](../CHANGELOG.md) first: a release can contain breaking
 changes, and its upgrade notes say what to do. Migrations run automatically.

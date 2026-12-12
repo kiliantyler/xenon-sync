@@ -4,7 +4,7 @@
 # compose -f docker-compose.prod.yml up -d`) — no repo checkout or Docker
 # build step needed on the host.
 #
-# XENON_SYNC_VERSION is required: set it to a released version (e.g. 1.0.0)
+# XENON_SYNC_VERSION is required: set it to a Xenon Sync release without the leading v
 # so deploys are reproducible instead of floating on a moving `latest` tag —
 # see the tags at
 # https://github.com/xenonbrowser/sync/pkgs/container/xenon-sync-server
