@@ -581,9 +581,9 @@ retention applies to the copies you keep elsewhere.
 
 ## Database migrations
 
-The schema is the numbered files in `server/migrations/` (`0001_init.sql`,
-`0002_restore_points.sql`, …), applied automatically at server startup via
-`sqlx::migrate!`. Migrations are append-only. To apply them by hand instead:
+At startup, `sqlx::migrate!` applies the numbered SQL files in
+`server/migrations/`. Once deployed, migrations are append-only. To apply
+them by hand instead, run the following from the repository root.
 
 ```bash
 cd server

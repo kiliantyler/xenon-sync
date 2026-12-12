@@ -12,8 +12,8 @@ only what is local to this repository. A change to a shared rule goes to that pa
 
 **Product scope.** Only Xenon Sync clients, servers and releases are supported.
 Use published Xenon Sync releases for examples and upgrade paths. Keep the
-changelog specific to Xenon Sync. Preserve required copyright notices and
-the exact contents of applied migrations.
+changelog specific to Xenon Sync. Preserve required copyright notices.
+After the first deployment, treat shipped migrations as append-only.
 
 **Encryption exception.** Xenon Sync is end-to-end encrypted: the server stores operation payloads, rulesets and
 wrapped keys as opaque ciphertext and never holds a key that opens them. The working agreement's server-owned state
