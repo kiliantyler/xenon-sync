@@ -37,6 +37,7 @@ WORKDIR /app
 COPY --from=builder /build/target/release/xenon-sync-server /app/xenon-sync-server
 COPY --from=builder /build/migrations /app/migrations
 COPY --from=builder /build/LICENSE /app/LICENSE
+COPY --from=builder /build/NOTICE.md /app/NOTICE.md
 COPY --from=builder /build/THIRD_PARTY_LICENSES.txt /app/THIRD_PARTY_LICENSES.txt
 
 USER xenonsync
