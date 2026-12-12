@@ -359,12 +359,15 @@ startup and refuses to start, naming the variable, when one is invalid.
 Read the [changelog](../CHANGELOG.md) and back up the database before
 changing versions. These steps apply only to Xenon Sync installations.
 
-For Portainer stacks with the backup commands and volume, first
-[back up the running stack](deployment.md#portainer-backup) without changing
-its images. If either is missing, use the host backup procedure there. For
-Compose, use the [backup commands](deployment.md#commands) with your current
-project and configuration. Migrations run at startup. Choose one path and
-stop when it completes. Keep your project or stack name, original settings,
+Check the [backup prerequisites](deployment.md#before-an-upgrade) first.
+With a valid `BACKUP_ENCRYPTION_KEY` and persistent backup storage, use
+the [Portainer console](deployment.md#portainer-backup) or the
+[Compose commands](deployment.md#commands) on the running stack. If the
+key or mount is missing or the backup fails, use a verified
+[host database backup](deployment.md#host-database-backup) before continuing.
+
+Migrations run at startup. Choose one path and stop when it completes.
+Keep your project or stack name, original settings,
 volume mappings and local overrides. Never remove the database or backup
 volumes during an upgrade.
 

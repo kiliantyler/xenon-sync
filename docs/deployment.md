@@ -185,38 +185,56 @@ stay on for any deployment holding real user data — see `docs/encryption.md`
 any other non-empty value that is not `true`/`1` fails startup instead of
 being guessed at, and the server logs a warning at startup when it is off.
 
+### Apply settings without changing versions
+
+Use this procedure for registration and backup settings. Keep the current
+release, project name, credentials and volume mappings. Before applying
+changes, check the effective environment for shell or stack overrides.
+
+1. **Compose:** use the original directory, project, environment files,
+   Compose files and overrides on every command. Preserve the running
+   `XENON_SYNC_VERSION` for prebuilt images. Get the image references
+   with `docker compose config --images` and the running container IDs
+   with `docker compose ps -q`.
+
+   **Portainer:** open the existing stack. Check its environment and
+   resolved image references against the running containers on that
+   Docker host. Ask the host operator to check image IDs if needed.
+2. Before either update, verify every service that could be recreated,
+   including `server`. On that host, compare the running container's
+   image reference and ID with the configured reference and its local ID.
+   Set `container_id` to the running container ID and `image_ref` to the
+   resolved image name for that service.
+
+   ```sh
+   docker inspect --type container --format '{{.Config.Image}} {{.Image}}' "$container_id"
+   docker image inspect --format '{{.Id}}' "$image_ref"
+   ```
+
+   A local rebuild can change the image behind the same tag. Stop if
+   either lookup fails, the references differ, or the two image IDs do
+   not match. Restore the intended image and recheck first.
+3. **Compose:** apply the settings with
+   `docker compose up -d --no-deps --no-build --pull never server` using
+   the same options. **Portainer:** update the existing stack with image
+   re-pulling off. A restart alone does not reload environment changes.
+4. Wait for `server` to become healthy. Restart the existing `web` container
+   in Portainer or use `docker compose restart web` with the same project
+   options. This refreshes nginx's upstream address without replacing its
+   image. Verify `GET /api/xenon/v1/version` through the client-facing
+   origin before continuing.
+
 ### Closing registration
 
 Registration is open by default. After creating your accounts, set
-`ALLOW_REGISTRATION=false` in the effective configuration of the running
-server. Check for shell or override settings that would supersede it.
-Keep the current release, project name, credentials and volume mappings.
+`ALLOW_REGISTRATION=false` in the effective server environment. For Compose
+or Portainer, [apply settings without changing versions](#apply-settings-without-changing-versions).
+For a standalone server, restart the service with the updated environment.
 
-- **Compose:** reuse the original working directory, project name, environment
-  files, Compose files and overrides. For prebuilt images, preserve the
-  running `XENON_SYNC_VERSION`, including when supplied only by the shell.
-  Use `docker compose config --images` with those same options and compare
-  the full references with the running containers. Even if the tags match,
-  a local rebuild can have replaced the server image. Compare
-  `docker inspect --format '{{.Image}}' <running-server-container>` with
-  `docker image inspect --format '{{.Id}}' <resolved-server-image>`, using
-  the container ID from `docker compose ps -q server` and the resolved server
-  image name. Stop if either lookup fails or the references or IDs differ.
-  Restore the intended image before proceeding. With the same Compose
-  options, run `docker compose up -d --no-deps --no-build --pull never server`.
-  Once the server is healthy, run `docker compose restart web` with those
-  options to refresh nginx's upstream address without replacing its image.
-- **Portainer:** edit the existing stack environment and update that stack
-  with the same images and volumes. Leave image re-pulling off. Once the
-  server is healthy, restart the existing web container to refresh nginx.
-- **Standalone:** update the service environment and restart the server.
-
-Request `GET /api/xenon/v1/version` at the public origin used by your
-clients. Confirm the response contains `"registrationEnabled": false`.
-If the request fails, verify server health and the proxy upstream. For a
-container deployment, restart the existing web container and repeat the
-public check. If the flag is still true,
-correct the effective settings and reapply them before exposing the service.
+Confirm that `GET /api/xenon/v1/version` at the public origin returns
+`"registrationEnabled": false`. If the request fails, check server health
+and the proxy upstream. If the flag is true, correct the effective
+configuration and reapply it. Repeat the check before exposing the service.
 Closed registration rejects new accounts with HTTP 403 and
 `registration_disabled`. Existing accounts, logins and devices keep working.
 
@@ -379,52 +397,48 @@ warning. The server talks to no storage provider, so copying the files off the h
 `rsync`, ...) is your job. On its own the folder sits on the same host as the
 database and is not disaster recovery.
 
+### Before an upgrade
+
+Back up the running version before changing settings or images. The built-in
+backup needs a valid `BACKUP_ENCRYPTION_KEY`, a writable persistent
+`/backups` mount and a server that supports `backup-now`. If any is missing
+or the backup fails, use a [host database backup](#host-database-backup).
+Do not recreate services to enable backups before securing a current copy.
+
+### Host database backup
+
+Have the operator take a consistent [PostgreSQL dump](#plain-pg_dump)
+of the running database, or stop writes and shut down PostgreSQL cleanly
+before snapshotting its data volume. Preserve settings and credentials
+separately. Protect the backup, copy it off the host and verify it by
+restoring into an isolated database. Defer the upgrade if verification fails.
+
 ### Portainer backup
 
-**Check the running version first.** The container steps require Xenon Sync's
-`backup-now` and `list-backups` commands and a persistent `/backups` mount.
-Check that the running Xenon Sync image and stack provide all three.
+Use the current stack without a host checkout or `.env` file. Check the
+[backup prerequisites](#before-an-upgrade) first. If there is no configured
+key, use the [host database backup](#host-database-backup) before making any
+changes. To enable future backups, follow [Turning it on](#turning-it-on).
 
-**Host backup for stacks without these features:** before changing the
-stack, have the host operator take a consistent PostgreSQL backup using
-the running database's backup tools, or stop writes and shut down PostgreSQL
-cleanly before snapshotting its data volume. Preserve the original settings
-and credentials separately. Verify an off-host copy by restoring it into
-an isolated database. If you cannot verify the backup, defer the upgrade.
-
-**Xenon Sync with built-in backups:** for a web-editor stack, use the
-running server container. You do not need a Compose checkout or a host
-`.env` file.
-
-1. In **Stacks**, open the existing stack. Confirm the server mounts its
-   persistent backup volume at `/backups`. Preserve its current image tags,
-   database volume, credentials and other stack settings. If an encryption
-   key is already configured, keep it and its off-host copy.
-2. If backups are unconfigured, generate a key once on a trusted machine
-   with `openssl rand -base64 48`. Save it in a password manager outside
-   the stack and set `BACKUP_ENCRYPTION_KEY` in the stack environment.
-   Ensure `BACKUP_ENABLED` is not false and both variables reach the
-   server service. Update the existing stack without re-pulling images.
-   Wait for the current version to be healthy before continuing.
-3. Open the stack's **server** container, select **Console**, choose
-   `/bin/sh` and connect as the container's service user. Run:
+1. In **Stacks**, open the running stack's **server** container, select
+   **Console**, choose `/bin/sh` and connect as the service user.
+2. Run the backup and confirm the new manual file appears with a nonzero size.
 
    ```sh
    /app/xenon-sync-server backup-now
    /app/xenon-sync-server list-backups
    ```
 
-4. Confirm the new manual file reported by `backup-now` appears in the
-   listing with a nonzero size. Copy that completed file off the host
-   through your volume backup process. Keep the key separately. If the
-   commands fail or you cannot verify the copy, defer the upgrade and ask
-   the host operator to complete the backup. Never restore over a running
-   server.
+3. Copy the completed file off the host through your volume backup process.
+   Keep the key separately. If the commands or copy fail, use the
+   [host database backup](#host-database-backup) before proceeding.
 
 ### Turning it on
 
-Set the key in `.env` (both Compose files already mount the `xenon-backup`
-volume at `/backups`):
+Keep any existing key. For first-time setup, generate a key once on a
+trusted machine and store it separately. Set the following values in the
+existing Compose environment or Portainer stack environment. Both Compose
+files mount the `xenon-backup` volume at `/backups`.
 
 ```bash
 BACKUP_ENCRYPTION_KEY=...   # openssl rand -base64 48
@@ -433,7 +447,11 @@ BACKUP_CRON="0 3 * * *"     # five fields, UTC; this is the default
 BACKUP_KEEP_LAST=7
 ```
 
-then `docker compose up -d`. `BACKUP_ENABLED` needs no value: unset it means
+For Compose and Portainer, [apply settings without changing versions](#apply-settings-without-changing-versions),
+including the image ID check before the update and the web restart after
+the server is healthy. Verify a manual backup before relying on the schedule.
+
+`BACKUP_ENABLED` needs no value: unset it means
 "on, if there is a valid key". `BACKUP_ENABLED=false` turns backups off even
 with a key. Written as `true`, it is taken literally: a missing key, or one
 shorter than 32 characters or still a `change-me` placeholder, then stops the
@@ -493,14 +511,18 @@ default).
 
 ### Commands
 
-Run them through Compose; they use the same environment as the server:
+For Compose, [check the key and volume](#before-an-upgrade) first. Without
+a valid `BACKUP_ENCRYPTION_KEY`, use the [host database backup](#host-database-backup).
+Keep the running project's Compose options, including `-f docker-compose.prod.yml`
+for prebuilt images. Run these commands in the current server container.
 
-```bash
-docker compose run --rm server backup-now       # write one backup immediately
-docker compose run --rm server list-backups     # name, time, size, kind
-docker compose run --rm server restore-backup   # restore the newest scheduled or manual file
-docker compose run --rm server restore-backup xenonsync-backup-20261113T030000Z.sql.zst.age
+```sh
+docker compose exec -T server /app/xenon-sync-server backup-now
+docker compose exec -T server /app/xenon-sync-server list-backups
 ```
+
+Verify the new manual backup and copy it off the host. For recovery, follow
+[Restoring](#restoring) with the server stopped.
 
 The Xenon account dashboard and API cannot run server-wide backup or restore
 commands. They require operator access to the service. Portainer operators can
@@ -547,13 +569,18 @@ age -d xenonsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U xenons
 
 ### Plain `pg_dump`
 
-`pg_dump` against the `postgres` service still works and needs none of the
-above:
+A PostgreSQL dump needs no Xenon backup key. From the host, use the
+running project's Compose options and a new output filename. The dump
+contains private data. Protect it and verify the command succeeded before
+using it. This example uses the database settings inside the container.
+If the dump fails, defer the upgrade. Leave any pre-existing backup intact.
 
-```bash
-docker compose exec postgres pg_dump -U xenonsync xenonsync > backup.sql
-docker compose exec -T postgres psql -U xenonsync xenonsync < backup.sql   # restore
+```sh
+(umask 077 && set -C && docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql)
 ```
+
+Test the dump with `psql -X -v ON_ERROR_STOP=1` against an empty, isolated
+database with the required roles. Verify the restored data before proceeding.
 
 ### About encrypted data and account removal
 
