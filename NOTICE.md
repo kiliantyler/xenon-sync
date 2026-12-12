@@ -2,7 +2,7 @@
 
 Xenon Sync is licensed under the GNU General Public License v3.0 only. See [LICENSE](LICENSE).
 
-Xenon Sync derives from [HelixSync](https://github.com/GhaziAlibi/helixsync), which is released under the MIT License. Code from HelixSync keeps that license and its notice, reproduced below.
+The following notice applies to the portions distributed under the MIT License.
 
 ```text
 MIT License

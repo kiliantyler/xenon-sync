@@ -27,10 +27,10 @@ an HTTP server on port 5173; put a TLS-terminating proxy in front of it
 
 ### Configure the secrets (options A to D)
 
-**Existing installation:** keep your current `.env` or stack settings and
-follow [Updating and backups](#updating-and-backups). If the database
-already exists but the file is missing, restore the original settings
-before starting. PostgreSQL retains its initial password, and changing
+**Existing installation:** preserve your shell settings, environment files
+or stack settings and follow [Updating and backups](#updating-and-backups).
+If your deployment used a file that is now missing, restore the original
+settings before starting. PostgreSQL retains its initial password, and changing
 the signing key invalidates existing access tokens.
 
 **New installation:** for Docker Compose, clone the repository once.
@@ -82,25 +82,32 @@ are available. If either is missing, wait or use [option B](#b-docker-compose-bu
 on a host with a checkout and build tools. For an existing stack, follow
 [Updating and backups](#updating-and-backups) and stop there.
 
-Use `docker-compose.prod.yml` from the selected release. In the configured
-`.env`, set `XENON_SYNC_VERSION` to the release version without the leading
-`v`. Follow [Start prebuilt services](#start-prebuilt-services) below.
+Use `docker-compose.prod.yml` from the selected release and follow
+[Start prebuilt services](#start-prebuilt-services) below.
 
 ### B. Docker Compose, built from source
 
 The source build uses your working tree and ignores `XENON_SYNC_VERSION`.
 For a release installation, use a clean checkout and choose a version from
 [Xenon Sync releases](https://github.com/xenonbrowser/sync/releases).
-Older tags such as `v1.0.0` belong to HelixSync. Enter the selected release
+Use only tags listed on that release page. Enter the selected release
 version without the leading `v`. If you came from option A, use the same
-version you selected in `.env`. The commands add the `v` for the Git tag.
+image version. Keep the original Compose project and configuration when
+upgrading. The release workflow stamps the server version into both Cargo
+files before building. Use the same script so logs and backup headers
+identify the selected release.
 
 ```bash
 read -r -p 'Release version without v: ' version &&
   git fetch origin tag "v${version:?Enter a release version}" &&
   git switch --detach "refs/tags/v$version" &&
+  .github/scripts/set-cargo-version.sh "$version" &&
   docker compose up -d --build
 ```
+
+The stamp can leave local changes in `server/Cargo.toml` and `server/Cargo.lock`,
+even if the build fails. Before switching tags again, inspect `git diff`
+and revert only the generated version edits. Keep any local work.
 
 If the tag is unavailable, stop and check the release. Starting a newer
 checkout can migrate the database. To try Xenon Sync before its first
@@ -350,10 +357,14 @@ startup and refuses to start, naming the variable, when one is invalid.
 ## Updating and backups
 
 Read the [changelog](../CHANGELOG.md) and back up the database before
-changing versions. For Portainer, first [back up the running stack](deployment.md#portainer-backup)
-without changing its images. For Compose, use the [backup commands](deployment.md#commands)
-with your current project and configuration. Migrations run at startup. Choose one path and stop
-when it completes. Keep your project or stack name, original settings,
+changing versions. These steps apply only to Xenon Sync installations.
+
+For Portainer stacks with the backup commands and volume, first
+[back up the running stack](deployment.md#portainer-backup) without changing
+its images. If either is missing, use the host backup procedure there. For
+Compose, use the [backup commands](deployment.md#commands) with your current
+project and configuration. Migrations run at startup. Choose one path and
+stop when it completes. Keep your project or stack name, original settings,
 volume mappings and local overrides. Never remove the database or backup
 volumes during an upgrade.
 
@@ -368,8 +379,8 @@ volumes during an upgrade.
   the version alone leaves those image names unchanged.
 
   - **Compose:** update the definition in the same project directory.
-    Change only `XENON_SYNC_VERSION` in the existing `.env` to the chosen
-    version without the leading `v`. Follow [Start prebuilt services](#start-prebuilt-services).
+    Keep the original configuration source, including any exported shell
+    settings. Follow [Start prebuilt services](#start-prebuilt-services).
   - **Portainer:** edit the existing stack in place. Replace its saved
     definition with the reconciled one, preserve the environment and update
     `XENON_SYNC_VERSION` without the leading `v`. Verify both image references
@@ -379,12 +390,20 @@ volumes during an upgrade.
 
 ### Start prebuilt services
 
-For Docker Compose, run these commands from the configured project directory.
-Keep the same project name and override files for every command.
+From the configured project directory, set `XENON_SYNC_VERSION` to the
+selected release without the leading `v`. Keep all other settings unchanged.
+
+- **Shell:** export the selected version in the same shell as your other
+  settings. Keep it exported for every command. No `.env` file is required.
+- **Environment file:** update the version in the file you already use.
+  Only then run `unset XENON_SYNC_VERSION` to clear a stale shell override.
+
+The examples use the default project and a single production file. Retain
+your existing project name, any custom `--env-file` and all `-f` overrides
+on every invocation. Compose reads the default `.env` automatically if present.
 
 ```bash
-unset XENON_SYNC_VERSION
-docker compose --env-file .env -f docker-compose.prod.yml config --images
+docker compose -f docker-compose.prod.yml config --images
 ```
 
 Check the two Xenon entries against these complete references, replacing
@@ -396,8 +415,8 @@ Check the two Xenon entries against these complete references, replacing
 Only after both match, run in the same shell:
 
 ```bash
-docker compose --env-file .env -f docker-compose.prod.yml pull &&
-  docker compose --env-file .env -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml pull &&
+  docker compose -f docker-compose.prod.yml up -d
 ```
 
 ### Backup and restore

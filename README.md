@@ -66,12 +66,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as
 described in [`SECURITY.md`](SECURITY.md).
 
-## Upstream
-
-Xenon Sync is based on [HelixSync](https://github.com/GhaziAlibi/helixsync). Xenon Sync clients use a separate API and account encryption domain. Install the Xenon Sync extension to connect a desktop browser.
-
 ## License
 
-Xenon Sync is licensed under [GPL-3.0-only](LICENSE). It derives from
-HelixSync under the MIT License; see [the notices](NOTICE.md) for attribution.
-Third-party licenses ship in `THIRD_PARTY_LICENSES.txt` in each build.
+Xenon Sync is licensed under [GPL-3.0-only](LICENSE). See [Notices](NOTICE.md)
+for third-party attribution. Each build includes `THIRD_PARTY_LICENSES.txt`.

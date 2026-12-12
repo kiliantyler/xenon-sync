@@ -196,18 +196,28 @@ Keep the current release, project name, credentials and volume mappings.
   files, Compose files and overrides. For prebuilt images, preserve the
   running `XENON_SYNC_VERSION`, including when supplied only by the shell.
   Use `docker compose config --images` with those same options and compare
-  the full references with the running containers. If they differ, stop
-  and correct the configuration first. With the same options, apply the
-  change with `docker compose up -d --no-deps --no-build --pull never server`.
-  A restart alone does not reload environment changes.
+  the full references with the running containers. Even if the tags match,
+  a local rebuild can have replaced the server image. Compare
+  `docker inspect --format '{{.Image}}' <running-server-container>` with
+  `docker image inspect --format '{{.Id}}' <resolved-server-image>`, using
+  the container ID from `docker compose ps -q server` and the resolved server
+  image name. Stop if either lookup fails or the references or IDs differ.
+  Restore the intended image before proceeding. With the same Compose
+  options, run `docker compose up -d --no-deps --no-build --pull never server`.
+  Once the server is healthy, run `docker compose restart web` with those
+  options to refresh nginx's upstream address without replacing its image.
 - **Portainer:** edit the existing stack environment and update that stack
-  with the same images and volumes. Leave image re-pulling off.
+  with the same images and volumes. Leave image re-pulling off. Once the
+  server is healthy, restart the existing web container to refresh nginx.
 - **Standalone:** update the service environment and restart the server.
 
 Request `GET /api/xenon/v1/version` at the public origin used by your
 clients. Confirm the response contains `"registrationEnabled": false`.
-If it does not, check the active instance and configuration before exposing
-the service. Closed registration rejects new accounts with HTTP 403 and
+If the request fails, verify server health and the proxy upstream. For a
+container deployment, restart the existing web container and repeat the
+public check. If the flag is still true,
+correct the effective settings and reapply them before exposing the service.
+Closed registration rejects new accounts with HTTP 403 and
 `registration_disabled`. Existing accounts, logins and devices keep working.
 
 Each account is also capped at `MAX_ACCOUNT_STORAGE_BYTES` of stored operation
@@ -371,8 +381,20 @@ database and is not disaster recovery.
 
 ### Portainer backup
 
-For a web-editor stack, use the running server container. You do not need
-a Compose checkout or a host `.env` file.
+**Check the running version first.** The container steps require Xenon Sync's
+`backup-now` and `list-backups` commands and a persistent `/backups` mount.
+Check that the running Xenon Sync image and stack provide all three.
+
+**Host backup for stacks without these features:** before changing the
+stack, have the host operator take a consistent PostgreSQL backup using
+the running database's backup tools, or stop writes and shut down PostgreSQL
+cleanly before snapshotting its data volume. Preserve the original settings
+and credentials separately. Verify an off-host copy by restoring it into
+an isolated database. If you cannot verify the backup, defer the upgrade.
+
+**Xenon Sync with built-in backups:** for a web-editor stack, use the
+running server container. You do not need a Compose checkout or a host
+`.env` file.
 
 1. In **Stacks**, open the existing stack. Confirm the server mounts its
    persistent backup volume at `/backups`. Preserve its current image tags,
