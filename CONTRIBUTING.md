@@ -194,7 +194,7 @@ use the pinned Node toolchain. `third-party-licenses.ts` selects the two
 clients and `js`. `server/Cargo.lock` selects only `server`.
 
 Merging to `main` requires signed commits, resolved conversations and green
-`CI Gate`, `Review Gate` and `release-freeze` checks. CI Gate checks every
+`CI Gate` and `release-freeze` checks. CI Gate checks every
 selected job. Run `pnpm exec maudecode-ci suites --base origin/main --merge-base --explain`
 to see why a path selects a suite.
 

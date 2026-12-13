@@ -43,8 +43,7 @@
         ".github/dependabot.yml",
         ".github/scripts/**",
         ".github/workflows/release.yml",
-        ".github/workflows/release-freeze.yml",
-        ".github/workflows/review-gate.yml"
+        ".github/workflows/release-freeze.yml"
       ],
       "suites": []
     },
