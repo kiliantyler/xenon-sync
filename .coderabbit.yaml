@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Keep organization settings. Review a PR when it opens and when a maintainer
+# requests a review, not on every push.
+inheritance: true
+reviews:
+  auto_review:
+    auto_incremental_review: false
