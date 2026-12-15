@@ -4,6 +4,7 @@
 
 The desktop extension, dashboard and server now use the Xenon Sync name.
 
+- The separate hosted account backend supports email-free passkey sign-in. Registration defaults to closed. Self-hosted accounts are unchanged.
 - Send Tab and device presence now exclude closed and expired connections. Reconnecting discards tabs still buffered on the previous socket.
 - Concurrent uploads from different devices now share one account quota check at a time. A retry of a committed upload still succeeds as a duplicate when the account is full.
 - Prebuilt deployments now use the `ghcr.io/xenonbrowser` image namespace. The installation guide covers building from source until both packages are public.

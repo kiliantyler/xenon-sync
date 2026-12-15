@@ -77,6 +77,7 @@ jobs:
       predates_rules: ${{ steps.given.outputs.predates_rules }}
       server: ${{ steps.suites.outputs.server || steps.given.outputs.server }}
       extension: ${{ steps.suites.outputs.extension || steps.given.outputs.extension }}
+      hosted: ${{ steps.suites.outputs.hosted || steps.given.outputs.hosted }}
       web: ${{ steps.suites.outputs.web || steps.given.outputs.web }}
       js: ${{ steps.suites.outputs.js || steps.given.outputs.js }}
     steps:
@@ -146,7 +147,7 @@ jobs:
         run: |
           case "$SUITE" in
             server) pnpm --filter . install --frozen-lockfile ;;
-            extension|web) pnpm install --frozen-lockfile ;;
+            extension|web|hosted) pnpm install --frozen-lockfile ;;
             *) echo "Unknown suite: $SUITE" >&2; exit 1 ;;
           esac
           if [[ "$PREDATES_RULES" != true ]]; then
@@ -269,8 +270,8 @@ jobs:
       - *setup-pnpm
       - *setup-node
       - *suite-rules
-      - &client-tests
-        name: Typecheck and test the client
+      - &vitest-checks
+        name: Typecheck and run Vitest
         env:
           PREDATES_RULES: ${{ needs.changes.outputs.predates_rules }}
         run: |
@@ -302,10 +303,26 @@ jobs:
       - *setup-pnpm
       - *setup-node
       - *suite-rules
-      - *client-tests
+      - *vitest-checks
       - run: pnpm run build
 
-  # oxlint and oxfmt over both clients, configured once at the repository root.
+  hosted:
+    name: hosted / test (Convex accounts)
+    needs: changes
+    if: needs.changes.outputs.hosted == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: hosted
+    steps:
+      - *checkout-suite
+      - *setup-pnpm
+      - *setup-node
+      - *suite-rules
+      - *vitest-checks
+
+  # oxlint and oxfmt over the workspace, configured once at the repository root.
   lint:
     name: js / lint (oxlint, oxfmt)
     needs: changes
@@ -348,7 +365,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, server, server-rules, server-audit, extension, web, lint, pnpm-audit]
+    needs: [changes, server, server-rules, server-audit, extension, web, hosted, lint, pnpm-audit]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -359,5 +376,5 @@ jobs:
           selected: ${{ needs.changes.outputs.suites }}
           jobs: >-
             {"server": ["server"], "server-rules": ["server"], "server-audit": ["server"],
-            "extension": ["extension"], "web": ["web"],
+            "extension": ["extension"], "web": ["web"], "hosted": ["hosted"],
             "lint": ["js"], "pnpm-audit": ["js"]}

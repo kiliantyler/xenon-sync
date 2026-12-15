@@ -1,0 +1,10 @@
+{
+  "extends": "@maudecode/ci/rules/test-rules.base.json",
+  "root": "../..",
+  "roots": [
+    "hosted/convex", "hosted/tests"
+  ],
+  "filePattern": "(?:\\.(?:test|spec)\\.[cm]?[jt]sx?$|/(?:test-support|e2e)/.*\\.[cm]?[jt]sx?$|/(?:vitest|playwright)\\.config\\.ts$)",
+  "excludeFilePattern": "/(?:node_modules|dist|dist-firefox|coverage)/",
+  "baseline": ".github/test-rules/hosted-baseline.json"
+}

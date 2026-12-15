@@ -1,0 +1,20 @@
+{
+  "name": "xenon-sync-hosted",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
+    "convex": "1.51.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "convex-test": "0.0.76",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

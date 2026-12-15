@@ -1,3 +1,6 @@
 packages:
   - extension
   - web
+  - hosted
+allowBuilds:
+  esbuild: false

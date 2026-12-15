@@ -111,11 +111,11 @@ change. SQLx checks the recorded migration checksums at startup.
 
 ### JavaScript workspace
 
-The extension and the dashboard are one pnpm workspace with one
+The extension, dashboard and hosted backend share one pnpm workspace with one
 `pnpm-lock.yaml` at the repository root. Node's major version is in
 `.node-version`, which version managers such as mise, fnm and nvm read; pnpm's
 version is `packageManager` in the root `package.json`, which
-`corepack enable pnpm` installs. Install both clients' dependencies from the
+`corepack enable pnpm` installs. Install workspace dependencies from the
 repository root:
 
 ```bash
@@ -124,6 +124,13 @@ pnpm lint        # oxlint
 pnpm fmt         # oxfmt; pnpm fmt:check only checks
 git config core.hooksPath .githooks   # once: the pre-push hook below
 ```
+
+### Hosted accounts
+
+Run `pnpm --dir hosted run typecheck` and `pnpm --dir hosted test` from the
+root. [Hosted tests](docs/testing.md#hosted-accounts-hosted) use synthetic
+WebAuthn credentials and an in-memory Convex deployment. No cloud project,
+SQL service, email delivery or device is needed.
 
 ### Extension
 
@@ -195,14 +202,16 @@ the server's address and add that origin to the server's `CORS_ALLOWED_ORIGINS`.
 Every pull request, every push to `main` and every manual run runs
 [`ci.yml`](.github/workflows/ci.yml), following
 [CI.md](https://github.com/MaudeCode/.github/blob/main/CI.md) in MaudeCode/.github.
-[`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to four
-suites: `server`, `extension`, `web`, and `js` (lint, format and the npm audit
-over both clients). Only the suites a change reaches run; a path no rule names,
+[`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to five
+suites. The Rust `server` and Convex `hosted` jobs are independent. Changes
+to `hosted/`, `extension/` or `web/` select their own suite and `js` for
+lint, formatting and the npm audit. The shared protocol fixture also
+selects `hosted`. Only the suites a change reaches run; a path no rule names,
 and a manual run, run them all. Each pull request uses its full diff from
 the merge base. A documentation-only push to a PR that already changes
 `server/Cargo.toml` still selects the server suite. Dependabot follows the
 same rules. The root package manifest, pnpm lockfile, workspace configuration
-and Node version select all four suites because the server test rules also
+and Node version select all five suites because the server test rules also
 use the pinned Node toolchain. `third-party-licenses.ts` selects the two
 clients and `js`. `server/Cargo.lock` selects only `server`.
 
@@ -225,6 +234,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked  # CI splits this into nextest and doctests (docs/testing.md)
 SQLX_OFFLINE=true cargo check --locked --lib --bins
 cargo audit                                  # cargo install cargo-audit --locked
+
+# hosted/
+pnpm run typecheck && pnpm test
 
 # extension/ and web/, each
 pnpm run typecheck && pnpm test && pnpm run build
