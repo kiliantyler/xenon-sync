@@ -688,7 +688,7 @@ async fn affected_devices_are_pinged_over_the_websocket(pool: PgPool) {
     let mut rxs = Vec::new();
     for d in [d1, d2, d3] {
         let (tx, rx) = tokio::sync::mpsc::channel::<String>(8);
-        state.ws_registry.register(user, d, tx);
+        state.ws_registry.register(user, d, i64::MAX, tx);
         rxs.push(rx);
     }
     let ping = r#"{"type":"ruleset_changed"}"#;

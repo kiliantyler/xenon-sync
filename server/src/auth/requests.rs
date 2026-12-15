@@ -175,7 +175,7 @@ pub(crate) async fn create_auth_request(
     .fetch_one(&state.db)
     .await?;
 
-    state.ws_registry.notify_auth_request(user_id);
+    state.notifications().notify_auth_request(user_id);
     crate::audit::log(&state, Some(user_id), None, "auth_request_created").await;
 
     Ok(Json(CreateAuthRequestResponse {
@@ -559,7 +559,7 @@ pub(crate) async fn respond_auth_request(
     }
 
     // The account's other extensions drop the request from their lists.
-    state.ws_registry.notify_auth_request(device.user_id);
+    state.notifications().notify_auth_request(device.user_id);
     crate::audit::log(
         &state,
         Some(device.user_id),
@@ -653,7 +653,7 @@ async fn approve_reset(
         tx.commit().await?;
 
         // The approver's other extensions now show "1 of 2" instead.
-        state.ws_registry.notify_auth_request(device.user_id);
+        state.notifications().notify_auth_request(device.user_id);
         crate::audit::log(
             state,
             Some(device.user_id),
@@ -690,7 +690,7 @@ async fn approve_reset(
     .await?;
     tx.commit().await?;
 
-    state.ws_registry.notify_auth_request(device.user_id);
+    state.notifications().notify_auth_request(device.user_id);
     crate::audit::log(
         state,
         Some(device.user_id),

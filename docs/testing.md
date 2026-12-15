@@ -117,10 +117,23 @@ state. Fixed keys and nonces are synthetic. Never use them for live data.
 | Trace action | Adapter contract |
 | --- | --- |
 | `append`, `usage` | Operation names are idempotency keys on one bookmark. Map sequence, Lamport value and kind to §3. The edit changes one field. Use the specified charge in bytes and account limit at the data boundary. `abort` rolls back before commit. Usage returns [committed, reserved]. |
-| `pull`, `apply`, `disconnect`, `reconnect`, `hint` | Pull returns ordered IDs after the applied cursor. Apply persists the fetched page and returns the acknowledgement. Disconnect loses uncommitted progress. Reconnect and injected hint both pull from the acknowledgement, regardless of hint cursor. |
+| `pull`, `apply`, `disconnect`, `reconnect`, `hint` | Pull returns ordered IDs after the applied cursor. Apply persists the fetched page and returns the acknowledgement. Disconnect loses uncommitted progress. Reconnect and injected hint both pull from the acknowledgement, regardless of hint cursor. A reconnect explicitly opts in with fresh authentication. |
+| `restart`, `switchAccount`, `expireSubscription` | Restart the opted-in client from durable state and reconnect. Before opt-in or after disconnect, restart stays idle. Switch toggles between the original account and a second empty, independently enrolled account, pulling on arrival. Writers and tab sends still target the original account. Expiry ends delivery and polling until reauthentication. |
+| `pullCount` | Count authenticated change reads since trace start, including catch-up. Exclude fixture setup. An ignored callback makes no request. |
+| `pair`, `requests`, `approve`, `expirePair`, `collect` | Open one device request for a fresh requester, list pending IDs as b, approve as b, advance past request expiry, or redeem as the requester. With `loseReply`, commit approval and disconnect b before the response. Normalize refusal of any other collector, even the approver, to `denied` without disclosing request state. |
 | `compact`, `snapshot` | Advance the fixture past retention with required acknowledgements satisfied and the stale reader outside the active set. Replace the log with a snapshot of the specified byte charge and return the floor. Snapshot reconciles and returns [cursor, winning edit ID or deleted]. |
 | `reserve`, `write`, `publish`, `readFile`, `expire`, `remove` | Use the file fixture's length and digest. Write the indicated prefix of the decoded bookmark ciphertext. Only a complete verified publication reads back as `file` (exact bytes). Expire abandons the stage. A new reservation after expiry gets a fresh upload ID. Remove deletes the publication. |
 | `signals`, `revoke`, `send`, `receive` | Drain committed cursor hints for b under reliable test delivery, revoke b (including completion of hosted key rotation before subsequent writes), send a live tab, or drain b's live inbox. Simulate loss and delay separately. No durable sent-tab record. |
+
+For Convex, extension and Swift adapters, start with listener 1 active
+unless `initiallyConnected` is false (no opt-in or listener yet). Number
+each new listener consecutively, independent of key generation. A callback
+step's optional `listener` selects the captured connection. Otherwise use
+the current one. Drive periodic reads with `pull` and supply hints explicitly
+instead of relying on network timing. Return `ignored` for stopped or stale
+callbacks. A revoked target yields `denied` on send, distinct from
+`unavailable` for an authorized peer with no live channel. These normalized
+results describe adapter observations and add no wire fields.
 
 The production compatibility suite must drive the same cases through each
 [provider combination](architecture.md#profile-capabilities) and exercise

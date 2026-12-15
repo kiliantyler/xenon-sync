@@ -269,7 +269,7 @@ async fn update(
 
     let devices = assigned_devices(&state.db, id).await?;
     state
-        .ws_registry
+        .notifications()
         .notify_ruleset_changed(user.user_id, &devices);
 
     crate::audit::log(&state, Some(user.user_id), None, "ruleset_updated").await;
@@ -311,7 +311,7 @@ async fn delete_ruleset(
     tx.commit().await?;
 
     state
-        .ws_registry
+        .notifications()
         .notify_ruleset_changed(user.user_id, &devices);
     crate::audit::log(&state, Some(user.user_id), None, "ruleset_deleted").await;
     Ok(StatusCode::NO_CONTENT)
@@ -388,7 +388,7 @@ async fn assign_devices(
     let changed: Vec<Uuid> = before.symmetric_difference(&after).copied().collect();
     if !changed.is_empty() {
         state
-            .ws_registry
+            .notifications()
             .notify_ruleset_changed(user.user_id, &changed);
         crate::audit::log(&state, Some(user.user_id), None, "ruleset_assigned").await;
     }

@@ -120,7 +120,7 @@ async fn upload(
     let outcome = process_batch(&state, &device, &mut req.operations).await?;
 
     if !outcome.accepted.is_empty() {
-        state.ws_registry.notify_changes(
+        state.notifications().notify_changes(
             device.user_id,
             outcome.server_cursor,
             Some(device.device_id),

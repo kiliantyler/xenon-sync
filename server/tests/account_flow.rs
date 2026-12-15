@@ -565,7 +565,9 @@ async fn self_revoke_disconnects_the_devices_websocket(pool: PgPool) {
     // A registered sender stands in for an open websocket: dropping it is
     // what closes the real connection's task.
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(4);
-    state.ws_registry.register(user_id, device.device_id, tx);
+    state
+        .ws_registry
+        .register(user_id, device.device_id, i64::MAX, tx);
 
     devices
         .post("/api/xenon/v1/devices/self/revoke")
@@ -700,7 +702,9 @@ async fn delete_account_removes_everything_and_kills_every_credential_at_once(po
     let mut sockets = Vec::new();
     for device in [&laptop, &phone] {
         let (tx, rx) = tokio::sync::mpsc::channel::<String>(4);
-        state.ws_registry.register(user_id, device.device_id, tx);
+        state
+            .ws_registry
+            .register(user_id, device.device_id, i64::MAX, tx);
         sockets.push(rx);
         state
             .upload_locks
