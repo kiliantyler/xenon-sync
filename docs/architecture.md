@@ -1,5 +1,9 @@
 # Xenon Sync Architecture
 
+The diagram and component inventory describe the current single-instance
+Rust service. [Profile capabilities](#profile-capabilities) separates it from
+planned combinations and defines where providers can be exchanged.
+
 ```text
                          Internet
                             |
@@ -144,3 +148,63 @@ the key hierarchy is in [`encryption.md`](encryption.md).
 A single Docker Compose stack: `server` + `web` + `postgres`, with TLS handled
 by a reverse proxy you run in front of `web`. The server and the dashboard can
 also be run without Docker. No third-party SaaS dependency of any kind.
+
+## Profile capabilities
+
+One Xenon Sync protocol has two deployment profiles. Clients select a service,
+then use its [negotiated transport](protocol.md#18-sync-profiles). These are
+operator choices behind that interface. “Current” means present in this tree.
+“Planned” requires a provider implementation and conformance tests before it
+can be advertised.
+
+| Profile | Transactional data | Encrypted files | Notifications | Availability |
+| --- | --- | --- | --- | --- |
+| Hosted, managed | Convex | Convex File Storage | Convex subscriptions | Planned |
+| Custom, single Rust instance | PostgreSQL | Same database | WebSocket | Current default |
+| Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Planned |
+| Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Planned |
+| Custom, single Rust instance | SQLite | Same database | WebSocket | Planned |
+| Custom, single Rust instance | SQLite | Filesystem | WebSocket | Planned |
+| Custom, single Rust instance | SQLite | S3-compatible | WebSocket | Planned |
+
+Custom database and file choices are independent. A configured store that
+cannot open fails startup. Never silently switch store, create an empty
+replacement for a missing installation, or contact hosted Sync. Keep SQL
+dialects, provider IDs, bucket paths, signing and deployment credentials out
+of the client contract. The managed service needs no Rust process or SQL
+adapter. The custom service needs no managed dependency.
+
+### Three server responsibilities
+
+| Owner | Input and observable result | Failure boundary |
+| --- | --- | --- |
+| Data | Authenticated principal and one complete operation, such as append, reserve, publish, acknowledge, revoke or erase. Returns a committed outcome or a refusal. Owns account isolation, ordering, quota and authoritative references. | Serialize competing changes to the same limits or grant. Rollback exposes no cursor, charge, reference or success hint. Resolve an unknown outcome by stable ID. |
+| Files | An internal immutable file ID and opaque bytes. Stage, verify length and digest, read complete bytes, remove idempotently. | An upload may outlive its request. Only data can publish its reference. Sweep abandoned bytes after rechecking references. A missing or corrupt referenced file fails closed. |
+| Notifications | A committed change hint for authorized subscribers, or an encrypted live frame for one online target. | Recheck access at delivery. Disconnect, loss and process restart lose no durable state. Live frames expire with the connection. |
+
+[Protocol §18](protocol.md#18-sync-profiles) defines the order of effects.
+These are semantic boundaries. SQLx transactions, inline snapshot bytes and
+process-local sockets can satisfy them in one process. Separate file storage
+needs staged publication. A native subscription can observe the committed
+head directly. No provider needs a transaction spanning a socket and a file
+store.
+
+### Upgrades and disaster recovery
+
+Preserve the clean Xenon Sync schema and v1 wire baseline across supported
+upgrades. Maintain existing account credentials, KDF parameters, wraps,
+device grants, logical IDs, sequence ceilings, cursors, tombstones, assignments,
+usage and encrypted bytes including inline snapshots and points. Apply
+published migrations in order. A provider move requires explicit operator
+selection, a consistent source cut, verification of counts, references,
+digests and cursor continuity, and a rollback copy before switching writers.
+Never point two independent writers at the same installation.
+
+A user restore point is encrypted bookmark content. An operator backup is a
+restricted disaster-recovery copy of the database **and** every referenced
+file at one consistent cut. Preserve referenced versions through the copy.
+Restore in isolation, verify integrity, reconcile later erasures and
+revocations from a separately retained deletion record, invalidate obsolete
+sessions and reconcile cursor ceilings before serving traffic. Refuse to
+serve if that reconciliation cannot be established. An operator backup is
+never a Sync export, client recovery key or migration to another profile.
