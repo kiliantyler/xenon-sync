@@ -63,6 +63,22 @@ async fn admit(
     req: &UploadRequest,
     config: &Config,
 ) -> AppResult<Option<RestorePointMeta>> {
+    // The grant is checked again where the point commits (docs/protocol.md
+    // §18.4): staging may have taken a while. The share lock makes a
+    // revocation wait for this transaction or be seen by it.
+    let active = sqlx::query_scalar!(
+        "SELECT revoked_at IS NULL FROM devices WHERE id = $1 AND user_id = $2 FOR SHARE",
+        device.device_id,
+        device.user_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten()
+    .unwrap_or(false);
+    if !active {
+        return Err(AppError::Unauthorized);
+    }
+
     if let Some(existing) = fetch_meta(&mut *conn, device.user_id, req.id).await? {
         return Ok(Some(existing));
     }

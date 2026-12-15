@@ -67,9 +67,10 @@ impl Database {
             )
             .fetch_one(&mut *tx)
             .await?;
-            // Restore points are the only budgeted files.
+            // Not `restore_point_limit`: that verdict is final for a client,
+            // and this one passes when the other uploads publish or expire.
             if pending + reserved > budget {
-                return Err(AppError::Conflict("restore_point_limit".into()));
+                return Err(AppError::Conflict("upload_pending".into()));
             }
         }
         sqlx::query!(
@@ -170,8 +171,11 @@ pub(super) async fn publish_file(
     let Some(file_id) = staged.file_id else {
         return Ok(());
     };
+    // The caller's transaction may have begun before the reservation did,
+    // so compare with the clock and not with its start time.
     let live = sqlx::query_scalar!(
-        "DELETE FROM unreferenced_files WHERE file_id = $1 AND expires_at > now() RETURNING file_id",
+        "DELETE FROM unreferenced_files WHERE file_id = $1 AND expires_at > clock_timestamp() \
+         RETURNING file_id",
         file_id
     )
     .fetch_optional(&mut **tx)

@@ -225,10 +225,13 @@ account cascade included, passes through one delete trigger per referencing
 table, which queues the file in `unreferenced_files` in the transaction that
 hides the reference. An upload to a separate store commits a reservation
 there before any byte is staged, and the transaction that inserts the
-reference deletes it. A failure on either side of that commit leaves a record
+reference deletes it, after checking the device's grant again. A failure on
+either side of that commit leaves a record
 behind, never a readable file. Housekeeping removes the bytes once their
 reference has been gone for an hour, so a read already in flight finishes,
-and only after checking that no row references them.
+and only after checking that no row references them. Compaction reads a
+snapshot kept in a separate store back before it deletes the operations that
+snapshot covers, and keeps them when the file cannot be opened.
 
 ### Upgrades and disaster recovery
 

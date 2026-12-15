@@ -45,12 +45,14 @@ CREATE TABLE unreferenced_files (
 -- a replaced snapshot, the cascade from deleting the account) queues its
 -- file for cleanup in the transaction that hides it. The bytes stay for an
 -- hour, far longer than a request may run, so a read that found the
--- reference just before it went still gets its file.
+-- reference just before it went still gets its file. The hour counts from
+-- the delete itself: now() would count from the start of a transaction that
+-- may have been open for a long time.
 CREATE OR REPLACE FUNCTION record_unreferenced_file() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO unreferenced_files (file_id, expires_at)
-    VALUES (OLD.file_id, now() + interval '1 hour')
+    VALUES (OLD.file_id, clock_timestamp() + interval '1 hour')
     ON CONFLICT (file_id) DO NOTHING;
     RETURN NULL;
 END;

@@ -41,7 +41,7 @@ result to that field.
 
 | Step | Adapter contract |
 | --- | --- |
-| `upload` | Store the file through the public write. `published`, `quota` when the budget refuses it, `interrupted` when the store failed. Repeating a published upload returns `published` and charges nothing |
+| `upload` | Store the file through the public write. `published`, `pending` when unfinished uploads hold the rest of the budget and the same upload is worth retrying, `interrupted` when the store failed. Repeating a published upload returns `published` and charges nothing |
 | `read` | `file` only for the exact bytes that principal stored, `missing`, `denied` for a revoked device or another account, `unavailable` when the bytes are gone or fail their check |
 | `remove` | Delete the file. `removed`, also when it is already gone |
 | `usage` | `[committed, reserved]` bytes of the principal's account |

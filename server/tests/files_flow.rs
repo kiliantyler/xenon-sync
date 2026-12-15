@@ -65,9 +65,9 @@ struct MemoryStore {
     files: Mutex<HashMap<Uuid, Vec<u8>>>,
     fail_stage: AtomicBool,
     fail_remove: AtomicBool,
-    /// Set to make every transfer outlast its reservation: cleanup clears
-    /// the record before the bytes arrive.
-    slow: Mutex<Option<PgPool>>,
+    /// What happens in the database while a transfer is under way: this
+    /// statement runs before the bytes arrive.
+    meanwhile: Mutex<Option<(PgPool, &'static str)>>,
 }
 
 /// Moves every reservation and pending cleanup past its deadline.
@@ -81,11 +81,9 @@ async fn expire_records(pool: &PgPool) {
 impl FileStore for MemoryStore {
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            let slow = self.slow.lock().unwrap().clone();
-            if let Some(pool) = slow {
-                sqlx::query!("DELETE FROM unreferenced_files WHERE file_id = $1", id)
-                    .execute(&pool)
-                    .await?;
+            let meanwhile = self.meanwhile.lock().unwrap().clone();
+            if let Some((pool, statement)) = meanwhile {
+                sqlx::query(statement).execute(&pool).await?;
             }
             {
                 let mut files = self.files.lock().unwrap();
@@ -303,7 +301,12 @@ impl Adapter {
                 self.keep(&res);
                 match res.status_code() {
                     StatusCode::OK => json!("published"),
-                    StatusCode::CONFLICT => json!("quota"),
+                    StatusCode::CONFLICT => match res.json::<Value>()["error"].as_str() {
+                        // Refused for now, and worth the same upload later.
+                        Some("upload_pending") => json!("pending"),
+                        code => json!(code),
+                    },
+                    StatusCode::UNAUTHORIZED => json!("denied"),
                     StatusCode::INTERNAL_SERVER_ERROR => json!("interrupted"),
                     other => json!(other.as_u16()),
                 }
@@ -574,23 +577,37 @@ async fn an_upload_that_outlives_its_reservation_is_not_published(pool: PgPool) 
     let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
     let step = |action: &str| json!({ "action": action, "file": "a" });
 
-    *store.slow.lock().unwrap() = Some(pool);
-    adapter.run(&step("upload")).await;
-    assert!(
-        adapter.responses.last().unwrap().contains("upload_expired"),
-        "{:?}",
-        adapter.responses.last()
-    );
+    *store.meanwhile.lock().unwrap() = Some((pool, "DELETE FROM unreferenced_files"));
+    assert_eq!(adapter.run(&step("upload")).await, "upload_expired");
     assert_eq!(adapter.run(&step("read")).await, "missing");
     assert_eq!(adapter.run(&step("usage")).await, json!([0, 0]));
     assert_eq!(adapter.run(&step("stored")).await, 1);
 
     // The orphan goes with the next pass, and the retry starts over.
-    *store.slow.lock().unwrap() = None;
+    *store.meanwhile.lock().unwrap() = None;
     adapter.run(&step("sweep")).await;
     assert_eq!(adapter.run(&step("stored")).await, 0);
     assert_eq!(adapter.run(&step("upload")).await, "published");
     assert_eq!(adapter.run(&step("read")).await, "file");
+}
+
+/// The grant is checked again where the point commits, so a device revoked
+/// while its bytes were in transit publishes nothing.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_device_revoked_during_its_transfer_publishes_nothing(pool: PgPool) {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
+
+    let revoke = "UPDATE devices SET revoked_at = now() WHERE name = 'a'";
+    *store.meanwhile.lock().unwrap() = Some((pool.clone(), revoke));
+    let upload = json!({ "action": "upload", "file": "a" });
+    assert_eq!(adapter.run(&upload).await, "denied");
+
+    let read = json!({ "action": "read", "file": "a", "as": "b" });
+    assert_eq!(adapter.run(&read).await, "missing");
+    let usage = json!({ "action": "usage" });
+    assert_eq!(adapter.run(&usage).await, json!([0, 94]));
 }
 
 // --- upgrade from the 0001 baseline ---
@@ -802,6 +819,35 @@ async fn a_replaced_snapshot_is_refused_instead_of_read_as_empty(pool: PgPool) {
     let res = snapshot(&devices, &token).await;
     res.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(res.json::<Value>()["objects"], Value::Null);
+}
+
+/// A snapshot row committed by a pass that stopped before pruning, whose
+/// file the store has since lost: the log is the only copy left, and the
+/// next pass must keep it.
+#[sqlx::test(migrations = "./migrations")]
+async fn the_log_is_kept_while_its_snapshot_cannot_be_opened(pool: PgPool) {
+    let store = Arc::new(MemoryStore::default());
+    let state = state_for(pool.clone(), test_config(), Some(store));
+    let (devices, web) = (
+        server_for(state.clone(), false),
+        server_for(state.clone(), true),
+    );
+    account_ready_to_compact(&devices, &web, "snap@example.com").await;
+    sqlx::query!(
+        "INSERT INTO sync_snapshots (user_id, snapshot_cursor, file_id, data_sha256)
+         SELECT id, 1, gen_random_uuid(), '\\x00' FROM users"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    compaction::run_once(&state).await.unwrap();
+
+    let operations = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "n!" FROM sync_operations"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(operations, 1);
 }
 
 #[sqlx::test(migrations = "./migrations")]

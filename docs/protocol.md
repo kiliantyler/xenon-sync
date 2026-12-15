@@ -1278,8 +1278,12 @@ Metadata: `id`, `kind`, `bookmarkCount`, `encryptionVersion`, `codec`,
   `RESTORE_POINT_MAX_ACCOUNT_BYTES` for up to one hour, until the point is
   published or the reservation expires, and it never evicts a stored point.
   An upload that does not fit beside the pending reservations fails with
-  `409 restore_point_limit`. One whose reservation expired before it could
-  publish fails with `409 upload_expired`. Retry either with the same `id`.
+  `409 upload_pending`. One whose reservation expired before it could
+  publish fails with `409 upload_expired`. Neither is a verdict on the
+  point, unlike `restore_point_limit`: keep it and retry with the same `id`.
+- The device's grant is checked again in the transaction that stores the
+  point. A device revoked while its upload was in transit gets `401` and
+  stores nothing.
 
 Restore points have their own byte budget: they never count against
 `MAX_ACCOUNT_STORAGE_BYTES`, so a full budget cannot block sync.

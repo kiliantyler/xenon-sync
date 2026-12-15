@@ -506,8 +506,17 @@ or the backup fails, use a [host database backup](#host-database-backup).
 Do not recreate services to enable backups before securing a current copy.
 
 A backup restores only on a server whose newest migration is the one the
-backup names. After an upgrade that adds a migration, restore an older
-backup with the release that wrote it, then upgrade again.
+backup names, and only into a database with that same migration history or
+none. After an upgrade that adds a migration, restore an older backup this
+way:
+
+1. Create a new, empty PostgreSQL database. Leave the migrated one as it is
+   until the restore has succeeded.
+2. Point `DATABASE_URL` at the new database and run `restore-backup` with the
+   release that wrote the backup.
+3. Start that release against it and check the data.
+4. Upgrade again. The newer release migrates the restored database at
+   startup.
 
 ### Host database backup
 
@@ -723,6 +732,10 @@ database copy (`unreferenced_files`) and run again. Removing a file that is
 already gone succeeds. A file in the store that no row of `sync_snapshots`,
 `bookmark_restore_points` or `unreferenced_files` names is unreachable by
 any client and takes space until you delete it.
+
+`restore-backup` writes its safety backup of the data it replaces from the
+database only. Copy the file store yourself before you restore over a live
+installation, or the replaced state cannot be brought back.
 
 The file copy is ciphertext, like the database's payload columns. Protect it
 the same way, and never hand a client a path, a public link or a credential
