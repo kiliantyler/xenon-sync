@@ -1,8 +1,10 @@
+use super::files::publish_file;
 use super::stats::lock_user_stats;
 use super::Database;
 use crate::auth::model::AuthenticatedDevice;
 use crate::config::Config;
 use crate::error::{AppError, AppResult};
+use crate::files::{Files, Stored};
 use crate::restore_points::model::{RestorePointMeta, UploadRequest};
 use uuid::Uuid;
 
@@ -52,6 +54,52 @@ async fn adjust_restore_point_bytes(
     Ok(())
 }
 
+/// Answers a retried upload with its existing point (the same id again is the
+/// same point), or refuses one the account's settings and limits rule out.
+/// `None` admits a new point.
+async fn admit(
+    conn: &mut sqlx::PgConnection,
+    device: &AuthenticatedDevice,
+    req: &UploadRequest,
+    config: &Config,
+) -> AppResult<Option<RestorePointMeta>> {
+    if let Some(existing) = fetch_meta(&mut *conn, device.user_id, req.id).await? {
+        return Ok(Some(existing));
+    }
+
+    let settings = sqlx::query!(
+        "SELECT require_encryption, restore_points_automatic FROM user_settings WHERE user_id = $1",
+        device.user_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(AppError::NotFound)?;
+
+    if req.encryption_version == 0 && (config.require_encryption || settings.require_encryption) {
+        return Err(AppError::Validation("encryption required".into()));
+    }
+    if req.kind != "manual" && !settings.restore_points_automatic {
+        return Err(AppError::Conflict("restore_points_disabled".into()));
+    }
+    if req.kind == "scheduled" {
+        let recent = sqlx::query_scalar!(
+            r#"SELECT EXISTS(
+                SELECT 1 FROM bookmark_restore_points
+                WHERE user_id = $1 AND kind = 'scheduled'
+                  AND created_at > now() - make_interval(secs => $2::double precision)
+            ) AS "exists!""#,
+            device.user_id,
+            config.restore_points.scheduled_min_interval_secs as f64
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if recent {
+            return Err(AppError::Conflict("restore_point_recent".into()));
+        }
+    }
+    Ok(None)
+}
+
 impl Database {
     pub(crate) async fn save_restore_point(
         &self,
@@ -62,50 +110,34 @@ impl Database {
         let limits = &config.restore_points;
         let envelope_text = req.envelope.get();
         let size = envelope_text.len() as i64;
+
+        // A separate store receives the bytes before the reference commits,
+        // so answer a retry or a refusal first and stage nothing for it.
+        if matches!(self.files, Files::Store(_)) {
+            let mut conn = self.pool.acquire().await?;
+            if let Some(existing) = admit(&mut conn, device, req, config).await? {
+                return Ok(existing);
+            }
+        }
+        let staged = self
+            .stage_file(
+                device.user_id,
+                envelope_text.as_bytes(),
+                Some(limits.max_account_bytes),
+            )
+            .await?;
+
         let mut tx = self.pool.begin().await?;
         lock_user_stats(&mut tx, device.user_id).await?;
-
-        // The same id again is the same point (a retried upload).
-        if let Some(existing) = fetch_meta(&mut *tx, device.user_id, req.id).await? {
+        if let Some(existing) = admit(&mut tx, device, req, config).await? {
             return Ok(existing);
-        }
-
-        let settings = sqlx::query!(
-            "SELECT require_encryption, restore_points_automatic FROM user_settings WHERE user_id = $1",
-            device.user_id
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound)?;
-
-        if req.encryption_version == 0 && (config.require_encryption || settings.require_encryption)
-        {
-            return Err(AppError::Validation("encryption required".into()));
-        }
-        if req.kind != "manual" && !settings.restore_points_automatic {
-            return Err(AppError::Conflict("restore_points_disabled".into()));
-        }
-        if req.kind == "scheduled" {
-            let recent = sqlx::query_scalar!(
-                r#"SELECT EXISTS(
-                SELECT 1 FROM bookmark_restore_points
-                WHERE user_id = $1 AND kind = 'scheduled'
-                  AND created_at > now() - make_interval(secs => $2::double precision)
-            ) AS "exists!""#,
-                device.user_id,
-                limits.scheduled_min_interval_secs as f64
-            )
-            .fetch_one(&mut *tx)
-            .await?;
-            if recent {
-                return Err(AppError::Conflict("restore_point_recent".into()));
-            }
         }
 
         sqlx::query!(
             r#"INSERT INTO bookmark_restore_points
-            (id, user_id, device_id, kind, bookmark_count, encryption_version, codec, envelope, size_bytes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
+            (id, user_id, device_id, kind, bookmark_count, encryption_version, codec, envelope, size_bytes,
+             file_id, envelope_sha256)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"#,
             req.id,
             device.user_id,
             device.device_id,
@@ -113,8 +145,10 @@ impl Database {
             req.bookmark_count as i32,
             req.encryption_version,
             req.codec,
-            envelope_text.as_bytes(),
-            size as i32
+            staged.inline(envelope_text.as_bytes()),
+            size as i32,
+            staged.file_id(),
+            staged.sha256
         )
         .execute(&mut *tx)
         .await?;
@@ -162,6 +196,7 @@ impl Database {
         }
 
         adjust_restore_point_bytes(&mut tx, device.user_id, delta).await?;
+        publish_file(&mut tx, &staged).await?;
         let meta = fetch_meta(&mut *tx, device.user_id, req.id)
             .await?
             .ok_or(AppError::NotFound)?;
@@ -186,14 +221,24 @@ impl Database {
         let meta = fetch_meta(&self.pool, user_id, id)
             .await?
             .ok_or(AppError::NotFound)?;
-        let bytes = sqlx::query_scalar!(
-            "SELECT envelope FROM bookmark_restore_points WHERE user_id = $1 AND id = $2",
+        let row = sqlx::query!(
+            "SELECT envelope, file_id, size_bytes, envelope_sha256 FROM bookmark_restore_points \
+             WHERE user_id = $1 AND id = $2",
             user_id,
             id
         )
         .fetch_optional(&self.pool)
         .await?
         .ok_or(AppError::NotFound)?;
+        let bytes = self
+            .files
+            .open(Stored {
+                inline: row.envelope,
+                file_id: row.file_id,
+                len: Some(i64::from(row.size_bytes)),
+                sha256: row.envelope_sha256,
+            })
+            .await?;
 
         Ok((meta, bytes))
     }

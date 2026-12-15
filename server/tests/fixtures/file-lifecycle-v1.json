@@ -1,0 +1,140 @@
+{
+  "_comment": "Synthetic only. Portable file lifecycle traces for any Xenon Sync file provider. See docs/testing.md for the step format.",
+  "schema": 1,
+  "files": { "a": 94, "b": 60, "c": 94 },
+  "traces": [
+    {
+      "name": "opaque bytes round trip",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "read", "file": "a", "expect": "file" },
+        { "action": "read", "file": "a", "as": "b", "expect": "file" },
+        { "action": "usage", "expect": [94, 0] },
+        { "action": "stored", "expect": 1 },
+        { "action": "inspect", "expect": "opaque" }
+      ]
+    },
+    {
+      "name": "account isolation and revoked access",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "read", "file": "a", "as": "foreign", "expect": "denied" },
+        { "action": "upload", "file": "a", "as": "foreign", "expect": "published" },
+        { "action": "read", "file": "a", "expect": "file" },
+        { "action": "usage", "expect": [94, 0] },
+        { "action": "revoke", "device": "b", "expect": "revoked" },
+        { "action": "read", "file": "a", "as": "b", "expect": "denied" },
+        { "action": "read", "file": "a", "expect": "file" }
+      ]
+    },
+    {
+      "name": "a repeated upload and a repeated removal change nothing",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "usage", "expect": [94, 0] },
+        { "action": "stored", "expect": 1 },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "read", "file": "a", "expect": "missing" },
+        { "action": "usage", "expect": [0, 0] },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "usage", "expect": [0, 0] }
+      ]
+    },
+    {
+      "name": "an interrupted upload stays private until its reservation expires",
+      "stores": ["separate"],
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "b", "expect": "published" },
+        { "action": "fault", "on": "stage", "expect": "armed" },
+        { "action": "upload", "file": "a", "expect": "interrupted" },
+        { "action": "heal", "expect": "healed" },
+        { "action": "read", "file": "a", "expect": "missing" },
+        { "action": "usage", "expect": [60, 94] },
+        { "action": "stored", "expect": 2 },
+        { "action": "upload", "file": "c", "expect": "quota" },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 2 },
+        { "action": "expire", "expect": "expired" },
+        { "action": "usage", "expect": [60, 0] },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 1 },
+        { "action": "read", "file": "b", "expect": "file" },
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "usage", "expect": [154, 0] },
+        { "action": "read", "file": "a", "expect": "file" }
+      ]
+    },
+    {
+      "name": "cleanup after a removal retries until the bytes are gone",
+      "stores": ["separate"],
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "upload", "file": "b", "expect": "published" },
+        { "action": "stored", "expect": 2 },
+        { "action": "fault", "on": "remove", "expect": "armed" },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "read", "file": "a", "expect": "missing" },
+        { "action": "usage", "expect": [60, 0] },
+        { "action": "expire", "expect": "expired" },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 2 },
+        { "action": "heal", "expect": "healed" },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 1 },
+        { "action": "read", "file": "b", "expect": "file" }
+      ]
+    },
+    {
+      "name": "damaged bytes are never served",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "upload", "file": "b", "expect": "published" },
+        { "action": "damage", "file": "a", "expect": "damaged" },
+        { "action": "read", "file": "a", "expect": "unavailable" },
+        { "action": "read", "file": "b", "expect": "file" },
+        { "action": "usage", "expect": [154, 0] },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "usage", "expect": [60, 0] }
+      ]
+    },
+    {
+      "name": "missing bytes are never served",
+      "stores": ["separate"],
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "lose", "file": "a", "expect": "lost" },
+        { "action": "read", "file": "a", "expect": "unavailable" },
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "read", "file": "a", "expect": "unavailable" },
+        { "action": "usage", "expect": [94, 0] },
+        { "action": "inspect", "expect": "opaque" },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "read", "file": "a", "expect": "missing" },
+        { "action": "usage", "expect": [0, 0] }
+      ]
+    },
+    {
+      "name": "erasing an account removes only its own files",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "upload", "file": "b", "as": "foreign", "expect": "published" },
+        { "action": "stored", "expect": 2 },
+        { "action": "erase", "expect": "erased" },
+        { "action": "read", "file": "a", "expect": "denied" },
+        { "action": "expire", "expect": "expired" },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 1 },
+        { "action": "read", "file": "b", "as": "foreign", "expect": "file" }
+      ]
+    }
+  ]
+}

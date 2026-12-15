@@ -7,6 +7,7 @@ pub mod crypto;
 pub mod database;
 pub mod devices;
 pub mod error;
+pub mod files;
 pub mod housekeeping;
 pub mod middleware;
 pub mod notifications;

@@ -4,6 +4,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
 use crate::config::Config;
+use crate::files::Files;
 
 /// How long a request waits for a free connection. Long enough to ride out
 /// bursts, short enough to fail before the reverse proxy times out.
@@ -34,7 +35,7 @@ async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
 }
 
 /// Backups identify the exact SQLx schema, even when two builds used the same version.
-fn backup_schema() -> (i64, String) {
+pub fn backup_schema() -> (i64, String) {
     use base64::prelude::*;
     let current = MIGRATOR
         .iter()
@@ -51,6 +52,7 @@ mod cleanup;
 mod compaction;
 mod devices;
 pub mod dump;
+mod files;
 mod requests;
 pub mod restore;
 mod restore_points;
@@ -66,15 +68,26 @@ pub(crate) use backups::AuditRow;
 #[derive(Clone)]
 pub struct Database {
     pool: PgPool,
+    files: Files,
 }
 
 impl From<PgPool> for Database {
     fn from(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            files: Files::default(),
+        }
     }
 }
 
 impl Database {
+    /// Selects where new snapshots and restore points keep their bytes.
+    /// Bytes already stored inline stay readable under every provider.
+    pub fn with_files(mut self, files: Files) -> Self {
+        self.files = files;
+        self
+    }
+
     pub async fn migrate(&self) -> anyhow::Result<()> {
         run_migrations(&self.pool).await
     }

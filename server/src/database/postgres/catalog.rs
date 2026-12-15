@@ -169,16 +169,18 @@ pub async fn migration_version(conn: &mut PgConnection) -> anyhow::Result<Option
         return Ok(None);
     }
     let expected = super::MIGRATOR.iter();
-    if applied.len() != expected.len() {
-        bail!("database migration history does not match this server");
-    }
-    for ((version, success, checksum), migration) in applied.iter().zip(expected) {
+    // Compare the shared versions first: a different schema is named by its
+    // checksum, whatever the number of migrations on either side.
+    for ((version, success, checksum), migration) in applied.iter().zip(expected.clone()) {
         if !success || *version != migration.version {
             bail!("unexpected or unsuccessful database migration {version}");
         }
         if checksum.as_slice() != migration.checksum.as_ref() {
             bail!("database migration checksum mismatch at version {version}");
         }
+    }
+    if applied.len() != expected.len() {
+        bail!("database migration history does not match this server");
     }
     Ok(applied.last().map(|row| row.0))
 }
