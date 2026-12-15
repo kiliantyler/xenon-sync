@@ -64,8 +64,14 @@ a signed application or live DNS.
 The account suite consumes the hosted offer and the authorization and
 charge steps of the portable rollback, grant generation and account
 isolation traces. It checks the transaction boundary, including abort
-and retry. The full payload, subscription and file traces belong to the
-replication and storage adapters.
+and retry. [Replication tests](../hosted/tests/sync.test.ts) exercise the
+public Convex functions with the portable ordering, replay, compaction
+and live-delivery traces. They read the subscription query at commit
+boundaries. The deployment's physical charge is measured from its retained
+envelopes, replacing the model's illustrative snapshot byte count.
+`portable_offline_delete_survives_move_and_compaction` in the Rust sync
+suite drives the same offline trace through the HTTP API. The custom quota
+is provider-specific. The separate file traces belong to the storage adapter.
 
 For an additional bundle check in a fresh local checkout with no deployment
 configured, run `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`
@@ -182,7 +188,7 @@ state. Fixed keys and nonces are synthetic. Never use them for live data.
 | `pair`, `requests`, `approve`, `expirePair`, `collect` | Open one device request for a fresh requester, list pending IDs as b, approve as b, advance past request expiry, or redeem as the requester. With `loseReply`, commit approval and disconnect b before the response. Normalize refusal of any other collector, even the approver, to `denied` without disclosing request state. |
 | `compact`, `snapshot` | Advance the fixture past retention with required acknowledgements satisfied and the stale reader outside the active set. Replace the log with a snapshot of the specified byte charge and return the floor. Snapshot reconciles and returns [cursor, winning edit ID or deleted]. |
 | `reserve`, `write`, `publish`, `readFile`, `expire`, `remove` | Use the file fixture's length and digest. Write the indicated prefix of the decoded bookmark ciphertext. Only a complete verified publication reads back as `file` (exact bytes). Expire abandons the stage. A new reservation after expiry gets a fresh upload ID. Remove deletes the publication. |
-| `signals`, `revoke`, `send`, `receive` | Drain committed cursor hints for b under reliable test delivery, revoke b (including completion of hosted key rotation before subsequent writes), send a live tab, or drain b's live inbox. Simulate loss and delay separately. No durable sent-tab record. |
+| `signals`, `revoke`, `send`, `receive` | Drain committed cursor hints for b under reliable test delivery, revoke b (including completion of hosted key rotation before subsequent writes), send a live tab, or drain b's live inbox. Simulate loss and delay separately. No sent-tab history or replay. Hosted permits the single expiring encrypted slot in §18.5. |
 
 For Convex, extension and Swift adapters, start with listener 1 active
 unless `initiallyConnected` is false (no opt-in or listener yet). Number

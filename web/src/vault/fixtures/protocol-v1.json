@@ -13,7 +13,7 @@
     "hosted": {
       "apiVersion": "v1", "protocolVersion": 1, "minimumSupportedProtocolVersion": 1,
       "protocol": "xenon-sync", "capabilitiesVersion": 1, "profile": "hosted", "transport": "subscription", "envelopeVersion": 2,
-      "history": false, "registrationEnabled": false
+      "history": false, "registrationEnabled": false, "sendTab": true, "rulesets": true
     }
   },
   "negotiation": [

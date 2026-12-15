@@ -171,6 +171,16 @@ struct Link {
     key: OrderingKey,
 }
 
+impl SnapshotLayer {
+    fn ordering_key(&self) -> OrderingKey {
+        OrderingKey {
+            lamport_timestamp: self.lamport_timestamp,
+            device_id: self.device_id,
+            operation_id: self.operation_id,
+        }
+    }
+}
+
 impl Link {
     fn from_row(row: SnapshotSourceRow) -> Self {
         Link {
@@ -199,11 +209,7 @@ fn combine_layered(
     if let Some(base) = base {
         for layer in base.layers {
             links.push(Link {
-                key: OrderingKey {
-                    lamport_timestamp: layer.lamport_timestamp,
-                    device_id: layer.device_id,
-                    operation_id: layer.operation_id,
-                },
+                key: layer.ordering_key(),
                 operation_type: layer.operation_type,
                 encryption_version: base.encryption_version,
                 payload: layer.payload,
@@ -297,6 +303,16 @@ pub(crate) fn flush_object_group(
     // Rows arrive grouped by object, not sorted by `OrderingKey`; sort here.
     ops.sort_by_key(SnapshotSourceRow::ordering_key);
     let base_entry = objects.remove(&(object_type.clone(), object_id));
+    // A stored legacy move may predate layers. A fresh move without a
+    // saved base, however, cannot originate a deleted bookmark.
+    if base_entry.is_none()
+        && FIELD_MERGE_OBJECT_TYPES.contains(&object_type.as_str())
+        && ops
+            .iter()
+            .all(|row| matches!(row.operation_type.as_str(), "move" | "delete"))
+    {
+        return;
+    }
     if let Some(combined) = combine_object(object_type.clone(), object_id, base_entry, ops) {
         objects.insert((object_type, object_id), combined);
     }
@@ -389,6 +405,19 @@ pub(crate) fn filter_tombstoned(
             return false;
         }
         match tombstones.get(key) {
+            // An encrypted move only changes position. Compare the delete
+            // with the last content edit, even after folding a snapshot.
+            Some(deleted) if obj.operation_type == "move" => obj
+                .layers
+                .iter()
+                .rev()
+                .find(|layer| layer.operation_type != "move")
+                // Snapshots predating layers have no separate content key.
+                // Preserve the comparison used when those snapshots were saved.
+                .map_or_else(
+                    || *deleted < obj.ordering_key(),
+                    |layer| *deleted < layer.ordering_key(),
+                ),
             Some(tombstone_key) => *tombstone_key < obj.ordering_key(),
             None => true,
         }
@@ -508,6 +537,34 @@ mod combine_layered_tests {
             .iter()
             .map(|l| (l.operation_type.as_str(), l.lamport_timestamp))
             .collect()
+    }
+
+    #[test]
+    fn legacy_move_without_layers_keeps_its_order_against_an_older_tombstone() {
+        let legacy = combine("bookmark", vec![row("bookmark", "move", 3, true)]);
+        let key = (legacy.object_type.clone(), legacy.object_id);
+        let tombstone = row("bookmark", "delete", 2, true).ordering_key();
+        let saved = HashMap::from([(key.clone(), legacy.clone())]);
+        let deleted = HashMap::from([(key, tombstone)]);
+        let live = filter_tombstoned(saved, &deleted);
+        assert_eq!(
+            live.first().map(|o| o.operation_id),
+            Some(legacy.operation_id)
+        );
+    }
+
+    #[test]
+    fn a_new_move_without_a_base_cannot_recreate_a_compacted_bookmark() {
+        let mut objects = HashMap::new();
+        flush_object_group(
+            "bookmark".into(),
+            Uuid::nil(),
+            vec![row("bookmark", "move", 3, true)],
+            &mut objects,
+        );
+        let tombstone = row("bookmark", "delete", 2, true).ordering_key();
+        let deleted = HashMap::from([(("bookmark".into(), Uuid::nil()), tombstone)]);
+        assert!(filter_tombstoned(objects, &deleted).is_empty());
     }
 
     #[test]

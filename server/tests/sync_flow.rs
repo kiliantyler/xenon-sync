@@ -3694,3 +3694,102 @@ async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
 }
+
+/// Exercise the shared encrypted trace through the custom API without
+/// inspecting storage. Device order decides the tie, never upload order.
+#[sqlx::test(migrations = "./migrations")]
+async fn portable_offline_delete_survives_move_and_compaction(pool: PgPool) {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../web/src/vault/fixtures/protocol-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(vectors["schema"], 1);
+    let trace = vectors["traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "offline delete survives tie, move and stale replay")
+        .unwrap();
+    let state = AppState::new(pool, test_config());
+    let server = server_for_state(state.clone());
+    let email = "trace@example.com";
+    register_and_login(&server, email).await;
+    let mut devices = [
+        register_device(&server, email, "First").await,
+        register_device(&server, email, "Second").await,
+    ];
+    devices.sort();
+    let object_id = Uuid::now_v7();
+    let mut ids = std::collections::HashMap::new();
+    let reader = &devices[1].1;
+    let mut cursor = 0;
+    for step in trace["steps"].as_array().unwrap() {
+        let expected = &step["expect"];
+        match step["action"].as_str().unwrap() {
+            "append" => {
+                let name = step["op"].as_str().unwrap();
+                let spec = &vectors["operations"][name];
+                let token = &devices[usize::from(spec["device"] == "b")].1;
+                let id = *ids.entry(name).or_insert_with(Uuid::now_v7);
+                let op = json!({
+                    "operationId": id, "objectId": object_id, "objectType":"bookmark",
+                    "deviceSequence":spec["sequence"], "lamportTimestamp":spec["lamport"],
+                    "operationType":spec["kind"], "encryptionVersion":1,
+                    "payload":{"v":2,"keyVersion":1,"alg":"xchacha20poly1305","nonce":"A".repeat(32),"ciphertext":"A".repeat(32)}
+                });
+                let res = server
+                    .post("/api/xenon/v1/sync/operations")
+                    .add_header("x-protocol-version", "1")
+                    .authorization_bearer(token)
+                    .json(&json!({"operations":[op]}))
+                    .await;
+                res.assert_status_ok();
+                assert_eq!(
+                    res.json::<serde_json::Value>()[expected.as_str().unwrap()],
+                    json!([id])
+                );
+            }
+            "compact" => {
+                for (_, token) in &devices {
+                    sync_device(&server, token).await;
+                }
+                compaction::run_once(&state).await.unwrap();
+            }
+            // The custom profile charges encoded JSON and tracks files separately.
+            "usage" => {}
+            "reconnect" => {
+                let res = server
+                    .get("/api/xenon/v1/sync/changes?cursor=0")
+                    .authorization_bearer(reader)
+                    .await;
+                res.assert_status(axum::http::StatusCode::CONFLICT);
+                assert_eq!(res.json::<serde_json::Value>()["error"], *expected);
+            }
+            "snapshot" => {
+                let res = server
+                    .get("/api/xenon/v1/sync/snapshot")
+                    .authorization_bearer(reader)
+                    .await;
+                res.assert_status_ok();
+                let snapshot = res.json::<serde_json::Value>();
+                assert_eq!(snapshot["snapshotCursor"], expected[0]);
+                cursor = snapshot["snapshotCursor"].as_i64().unwrap();
+                assert_eq!(snapshot["tombstones"][0]["objectId"], json!(object_id));
+                assert_eq!(
+                    snapshot["objects"],
+                    json!([]),
+                    "move resurrected a deleted bookmark"
+                );
+            }
+            "pull" => {
+                let res = server
+                    .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
+                    .authorization_bearer(reader)
+                    .await;
+                res.assert_status_ok();
+                assert_eq!(res.json::<serde_json::Value>()["operations"], *expected);
+            }
+            action => panic!("unknown deletion trace step {action}"),
+        }
+    }
+}

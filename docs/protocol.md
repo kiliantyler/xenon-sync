@@ -943,7 +943,10 @@ reader that needs the whole state decrypts each layer (its AAD uses the layer's
 own `operationType`) and applies them in order, then the object's own payload,
 each field coming from the last operation that set it. `layers` is absent when
 empty, and from objects folded into a stored snapshot before it existed (their
-earlier operations are gone). Readers that don't know it ignore it. After downloading and applying a
+earlier operations are gone). When an encrypted move is latest, compare
+the tombstone against the last content layer. With no such layer in a
+legacy snapshot, retain the stored ordering key. A new move alone cannot
+recreate a bookmark without a base. Readers that don't know it ignore it. After downloading and applying a
 snapshot, the client resumes incremental sync via §10.1 from
 `cursor=snapshotCursor`.
 
@@ -970,6 +973,11 @@ Operations may be compacted only when:
 1. All required active (non-revoked) devices have acknowledged a cursor at
    or beyond the operation, AND
 2. A snapshot exists that incorporates the operation's effect.
+
+Custom compaction only applies tombstones through the acknowledgement
+boundary. When an accepted bookmark edit still follows that boundary,
+keep the encrypted base for the remaining merge. Live snapshot reads
+and statistics resolve the entire log with current tombstones.
 
 Tombstones additionally require the configured safety retention period to
 have elapsed. Revoked devices never block compaction.
@@ -1589,11 +1597,11 @@ approval, recovery and its dashboard's read-only snapshot.
 
 #### Hosted account API
 
-The hosted workspace implements the account part of the profile. Its
-public Convex query `version:version` returns the §18.1 descriptor. The
-transport identifies the target profile. Replication, file publication,
-pairing, email and lifecycle flows are separate work. Do not enable a
-hosted sync client against this account service alone.
+The hosted workspace implements accounts and replication. The public
+Convex query `version:version` returns the §18.1 descriptor with `rulesets`
+and `sendTab`. Enrollment, file publication, pairing, email and lifecycle
+flows are separate work. Keep installed clients disabled until enrollment
+and key custody are available.
 
 Use the deployment's HTTP actions endpoint with HTTPS, no redirects
 and JSON POST bodies of at most 16 KiB under `/api/xenon/v1/accounts/`.
@@ -1662,6 +1670,91 @@ can enforce visible types and shape. Only the client can check plaintext.
   Expose the applicable limits and remaining capacity to authorized clients.
   At quota preserve pending edits and allow reads and cleanup.
 
+#### Hosted replication API
+
+Use the selected Convex deployment for the entire connection. Each call
+takes `accountId`, `deviceId`, `generation` and a secret device `token`
+([encryption §10](encryption.md#10-hosted-key-custody)). A management token
+cannot authorize these calls. Denial returns null, false for a boolean
+mutation, or `denied` for live send. Stop the connection on lost access.
+The public functions never issue grants.
+
+- `sync:select` replaces the device's `collections` with any subset of
+  `bookmarks`, `tabs`, `settings` and `rules`. Initially empty. Stop the
+  old listener and discard in-flight pages when selection changes.
+  On expansion rebuild from the snapshot and replay the retained log,
+  since old acknowledgements include deliberately skipped records.
+- `sync:append` takes 1–16 `operations` in §10.2 order and returns that
+  section's receipt. Use canonical lowercase UUIDs, UUIDv7 object IDs,
+  positive safe integer sequence and Lamport values, `encryptionVersion: 1`
+  and the exact v2 envelope. The ciphertext is at most 24,576 unpadded
+  base64url characters. No diagnostic clock or extra fields. A malformed
+  request shape fails validation before the batch runs. A quota or
+  revision conflict blocks the remaining new writes in that batch so
+  a retry cannot be mistaken for an old sequence. Reconcile the refused
+  prefix before sending later work. An authenticated identical replay
+  returns `duplicate` even after deselection or compaction. A conflicting
+  reuse of the ID returns `operation_conflict`. An old sequence without a
+  matching receipt returns `sequence_retired`. Retain the pending edit
+  and reconcile it against current state before issuing a new write. Retain the device ID and sequence
+  ceiling across key rotation. Never assign a retired ID to a new device.
+- Use §6 verbs for bookmarks, folders, tabs, windows and groups. Only the
+  originating device writes a tab, window or group. Settings and rules
+  use `settings` and `ruleset` with `set` (full state) or `delete`. Only
+  rulesets carry `revision`, starting at 1 and advancing by exactly one
+  per write. A conflict requires reading and reconciling the latest
+  revision first. Installed devices perform matching after decryption.
+- `sync:changes` takes `cursor`. It scans up to eight entries strictly
+  after it, in cursor order. `operations` contains only selected entries.
+  `nextCursor` covers the scanned prefix, even on an empty filtered page.
+  Continue while `hasMore`. A non-null `error` uses §10.1's snapshot
+  recovery. Only `sync:acknowledge` with the durable `cursor` advances
+  the device acknowledgement. It cannot lower it or exceed the head.
+- `sync:compact` folds at most eight entries through the minimum current
+  grant acknowledgement into the snapshot. It returns the new retained
+  floor. Repeat while the floor advances. The transaction retires the
+  corresponding log entries, keeps the ownership and sequence ledgers
+  and charges each surviving encrypted layer once. A winning delete
+  retires superseded ciphertext only when compaction reaches the last
+  accepted operation for that object. Keep the base for any pending
+  partial edit across page and acknowledgement boundaries. Preserve
+  unresolved bookmark edits on a Lamport tie with the deletion candidate.
+  After a decisive bookmark deletion retires its base, a late partial
+  write returns `restore_required`. Keep the local candidate and require
+  an explicit, higher-order full restore before editing again.
+- `sync:usage` returns `used` (compact JSON envelope bytes), `reserved`,
+  account `limit`, `remaining` under both caps, `pageSize` and `batchSize`.
+  Each live object reserves 256 bytes under both limits for its next
+  winning `delete` or `close`. Keep the entire encrypted cleanup envelope
+  within 256 encoded bytes to guarantee admission at quota. Only the
+  winning transition spends that reservation. A restore reserves again.
+  Retained tombstones still count against usage. The separate receipt
+  budget returns account `receiptLimit`, occupied `receiptSlots` and
+  `remainingReceipts` under both limits. Count each committed operation
+  and reserve one additional receipt per live object for cleanup.
+  Compaction does not release receipts. At either limit reject new
+  work with `storage_quota_exceeded` and keep identical retries available.
+- Start `sync:readSnapshot` without a page key. Each page scans four
+  objects. Each non-null `nextId` is an opaque page key independent of
+  the object UUID. Continue with that key as `afterId` and
+  the original `snapshotCursor` as `floor`. If the floor changes, discard
+  the partial result and restart. Stage all pages before replacing local
+  state, then pull after the snapshot cursor. Each object carries
+  `objectType`, `objectId`, `deleted` and ordered encrypted `layers`.
+  The latest full state and the content winner stay inline. If
+  `hasEarlier` is true, call `sync:earlier` with the same `floor` and
+  `objectId`. Read eight layers at a time, passing each non-null `next`
+  as `after`. Restart the snapshot on a floor change. Combine all layers
+  by §8.1 before application. An encrypted update may own a field even
+  after many subsequent updates. A full replacement fences superseded
+  pages immediately. Retiring a deletion starts a new layer epoch, so
+  even a move with a larger Lamport value cannot survive the deletion.
+  Charge obsolete layers until the bounded sweep removes them. Each
+  sweep schedules another pass while work remains.
+  Preserve the latest deletion candidate, including after compaction.
+  Moves cannot defeat deletes. Closed device objects stay closed. A
+  ruleset's authenticated revision orders its writes.
+
 ### 18.4 File publication
 
 Use an account-scoped logical file ID, unique upload ID, purpose, generation,
@@ -1722,8 +1815,32 @@ a client and an operator can observe, for every provider.
 5. Only committed changes may cause a success hint. Live Send Tab (§12.5)
    targets one authorized online peer. Return `delivered` for acceptance by
    its live channel and `unavailable` when offline or full (custom maps
-   `delivered: true/false`). Never promise the tab opened. Store no frame,
-   retry queue or later replay. Disable this feature without live delivery.
+   `delivered: true/false`). Never promise the tab opened. Custom keeps
+   frames in memory. Hosted permits only the temporary encrypted slot
+   below. Neither profile retries or replays tabs on reconnect.
+
+#### Hosted live delivery
+
+Call `live:open` for a fresh `listener` on every connection. Subscribe to
+`live:watch` with that listener before catch-up. The query returns only
+`{head, tab}`, where `tab` is a pending frame ID or null. Use §18.5's
+same pull loop for every head change. Call `live:renew` before the
+30-second listener lease ends. The grant can shorten it. End the local
+listener at expiry even without a subscription update. On disconnect,
+unsubscribe and call `live:close`. Replacement discards the old slot.
+An unclean disconnect can appear online until lease expiry. Always
+open anew before accepting any further callbacks after transport loss.
+
+`live:send` takes the target device ID as `target`, a fresh UUID `id`
+and the §12.5 `envelope` with at most 8,192 ciphertext characters. Send
+only on a live connection. Never enqueue a send for later transmission
+or retry it on an ambiguous outcome. A foreign, revoked or invalid target
+returns `denied`. An absent, expired or full listener returns
+`unavailable`. A successful write returns `delivered`. The encrypted
+frame expires after 30 seconds at most, even if the listener renews.
+`live:take` with the current listener checks both grants and consumes the
+frame atomically, returning `{id, fromDeviceId, envelope}` or null. Apply
+§12.5's receiver checks. No frame joins the replication log or snapshot.
 
 #### Subscription lifetime and outcomes
 

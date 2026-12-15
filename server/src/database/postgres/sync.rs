@@ -819,7 +819,7 @@ impl Database {
         let mut tx = self.pool.begin_with(SNAPSHOT_TX_ISOLATION).await?;
         let (snapshot_cursor, objects_map) =
             compute_objects(&mut tx, &self.files, user_id, None, history_cutoff).await?;
-        let tombstones = load_active_tombstones(&mut *tx, user_id).await?;
+        let tombstones = load_active_tombstones(&mut *tx, user_id, None).await?;
         tx.commit().await?;
         let objects = filter_tombstoned(objects_map, &tombstones);
 

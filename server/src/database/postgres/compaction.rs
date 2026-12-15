@@ -137,7 +137,7 @@ impl Database {
             )
             .await?;
 
-            let tombstones = load_active_tombstones(&mut *tx, user_id).await?;
+            let tombstones = load_active_tombstones(&mut *tx, user_id, Some(ack_boundary)).await?;
 
             let objects = filter_tombstoned(objects_map, &tombstones);
 
@@ -210,7 +210,7 @@ impl Database {
                 compute_objects(&mut tx, &self.files, user_id, None, history_cutoff).await?;
 
             // Read tombstones again now that we hold the lock.
-            let now_tombstones = load_active_tombstones(&mut *tx, user_id).await?;
+            let now_tombstones = load_active_tombstones(&mut *tx, user_id, None).await?;
 
             let stats_objects = filter_tombstoned(stats_objects_map, &now_tombstones);
 

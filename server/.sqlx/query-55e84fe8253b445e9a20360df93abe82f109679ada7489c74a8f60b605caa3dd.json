@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT object_type, object_id, operation_type, encryption_version, payload,\n                       lamport_timestamp, device_id, operation_id, created_at, visit_count\n                FROM sync_operations\n                WHERE user_id = $1 AND server_cursor > $2 AND server_cursor <= $3\n                  AND (object_type <> 'historyVisit' OR $4::timestamptz IS NULL OR created_at >= $4::timestamptz)\n                ORDER BY object_type ASC, object_id ASC\n                ",
+  "query": "\n                SELECT object_type, object_id, operation_type, encryption_version, payload,\n                       lamport_timestamp, device_id, operation_id, created_at, visit_count\n                FROM sync_operations\n                WHERE user_id = $1 AND server_cursor > $2 AND server_cursor <= $3\n                  AND NOT (object_type IN ('bookmark','bookmarkFolder')\n                           AND operation_type = 'delete' AND encryption_version > 0)\n                  AND (object_type <> 'historyVisit' OR $4::timestamptz IS NULL OR created_at >= $4::timestamptz)\n                ORDER BY object_type ASC, object_id ASC\n                ",
   "describe": {
     "columns": [
       {
@@ -135,5 +135,5 @@
       true
     ]
   },
-  "hash": "da122636871eb73129957318a8bc9df46c50c05a7cf430b9ac2e8be9dfd9c096"
+  "hash": "55e84fe8253b445e9a20360df93abe82f109679ada7489c74a8f60b605caa3dd"
 }
