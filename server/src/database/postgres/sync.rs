@@ -63,6 +63,17 @@ impl Database {
 
         let mut tx = self.pool.begin().await?;
 
+        // Account deletion locks the user before cascading to devices.
+        // Take the cursor insert's foreign-key lock now, before locking
+        // the device, so neither writer can wait on the other in reverse.
+        sqlx::query_scalar!(
+            "SELECT id FROM users WHERE id = $1 FOR KEY SHARE",
+            device.user_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
         // Serialize admission before reading usage, duplicate IDs or ownership.
         // Different devices can otherwise spend the same remaining capacity.
         lock_user_stats(&mut tx, device.user_id).await?;

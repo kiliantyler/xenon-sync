@@ -3512,6 +3512,69 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
     );
 }
 
+// Each SQLx test owns its database. Wait for the actual lock contention
+// before allowing the transaction holding the gate to proceed.
+async fn wait_for_blocked_writers(gate: &mut sqlx::PgConnection, count: i64) {
+    loop {
+        sqlx::query("SELECT pg_stat_clear_snapshot()")
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let waiting = sqlx::query_scalar::<_, i64>(
+            "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid IN
+             (SELECT pid FROM pg_stat_activity WHERE datname = current_database())",
+        )
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+        if waiting >= count {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn account_deletion_can_finish_while_upload_waits(pool: PgPool) {
+    let server = server_for(pool.clone());
+    let email = "deleting@example.com";
+    register_and_login(&server, email).await;
+    let (_, token) = register_device(&server, email, "Laptop").await;
+    let user_id = user_id_for_email(&pool, email).await;
+
+    // Pause deletion after locking the parent, before the cascade to devices.
+    let mut deletion = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *deletion)
+        .await
+        .unwrap();
+    let finish_delete = async {
+        wait_for_blocked_writers(&mut deletion, 1).await;
+        let result = sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user_id)
+            .execute(&mut *deletion)
+            .await;
+        deletion.commit().await.unwrap();
+        result
+    };
+    let upload = server
+        .post("/api/xenon/v1/sync/operations")
+        .add_header("x-protocol-version", "1")
+        .authorization_bearer(&token)
+        .json(&json!({ "operations": [sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1)] }));
+    let (response, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(upload, finish_delete)
+    })
+    .await
+    .expect("account deletion and upload must both finish");
+    assert_eq!(
+        deleted.expect("deletion must not deadlock").rows_affected(),
+        1
+    );
+    response.assert_status_unauthorized();
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
     let server = server_for_state(AppState::new(
@@ -3534,23 +3597,7 @@ async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
         .await
         .unwrap();
     let release = async {
-        loop {
-            sqlx::query("SELECT pg_stat_clear_snapshot()")
-                .execute(&mut *gate)
-                .await
-                .unwrap();
-            let waiting = sqlx::query_scalar::<_, i64>(
-                "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid IN
-                 (SELECT pid FROM pg_stat_activity WHERE datname = current_database())",
-            )
-            .fetch_one(&mut *gate)
-            .await
-            .unwrap();
-            if waiting >= 2 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        wait_for_blocked_writers(&mut gate, 2).await;
         gate.commit().await.unwrap();
     };
     let upload = |token: String| {
