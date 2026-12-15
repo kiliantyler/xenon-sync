@@ -216,7 +216,7 @@ impl Database {
             .await?;
         let (snapshot_cursor, objects_map) =
             compute_objects(&mut tx, &self.files, user_id, None, history_cutoff).await?;
-        let tombstones = load_active_tombstones(&mut *tx, user_id).await?;
+        let tombstones = load_active_tombstones(&mut *tx, user_id, None).await?;
         let cursor_generation = dialect!(
             None,
             sqlx::query_scalar::<_, Option<String>>(

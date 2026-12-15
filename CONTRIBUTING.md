@@ -210,7 +210,7 @@ Every pull request, every push to `main` and every manual run runs
 suites. The Rust `server` and Convex `hosted` jobs are independent. Changes
 to `hosted/`, `extension/` or `web/` select their own suite and `js` for
 lint, formatting and the npm audit. The shared protocol fixture also
-selects `hosted`. Only the suites a change reaches run; a path no rule names,
+selects `hosted` and `server`. Only the suites a change reaches run; a path no rule names,
 and a manual run, run them all. Each pull request uses its full diff from
 the merge base. A documentation-only push to a PR that already changes
 `server/Cargo.toml` still selects the server suite. Dependabot follows the

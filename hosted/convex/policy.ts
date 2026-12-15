@@ -1,3 +1,5 @@
+import type { Infer } from "convex/values";
+import type { envelope } from "./schema";
 import type { DatabaseReader } from "./_generated/server";
 
 export const challengeMs = 120_000;
@@ -30,4 +32,34 @@ export function limit(name: string, fallback: number, maximum = Number.MAX_SAFE_
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n < 1 || n > maximum || String(n) !== value) throw new Error("Invalid limit");
   return n;
+}
+
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
+const encoded = /^[A-Za-z0-9_-]+$/;
+export function validEnvelope(payload: Infer<typeof envelope>, maximum = 24 * 1024) {
+  const { ciphertext, nonce, keyVersion, v, alg } = payload;
+  if (
+    v !== 2 ||
+    alg !== "xchacha20poly1305" ||
+    !positive(keyVersion) ||
+    keyVersion > 0xffffffff ||
+    nonce.length !== 32 ||
+    !encoded.test(nonce) ||
+    ciphertext.length < 22 ||
+    ciphertext.length > maximum ||
+    !encoded.test(ciphertext)
+  )
+    return false;
+  // Unpadded base64url must have zero unused bits.
+  switch (ciphertext.length % 4) {
+    case 0:
+      return true;
+    case 2:
+      return /[AQgw]$/.test(ciphertext);
+    case 3:
+      return /[AEIMQUYcgkosw048]$/.test(ciphertext);
+    default:
+      return false;
+  }
 }

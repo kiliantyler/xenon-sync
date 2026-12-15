@@ -5,6 +5,14 @@ protects against, and where its limits are. The encryption design is in
 [`encryption.md`](encryption.md); to report a vulnerability, see
 [`SECURITY.md`](../SECURITY.md).
 
+The sections below describe custom installations. For managed Sync use
+the [hosted data inventory](encryption.md#104-hosted-data-inventory)
+and [live delivery contract](protocol.md#hosted-live-delivery). A hosted
+account session cannot read replicated content. The service verifies
+device grants and envelope structure. Only a client with the appropriate
+key can authenticate the contents. Expiry fences access to a live frame,
+but physical cleanup and provider backup retention are separate.
+
 ## Overview and threat model
 
 Xenon Sync assumes the network is hostile and that the **server may be curious

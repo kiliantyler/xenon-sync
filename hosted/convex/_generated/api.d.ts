@@ -12,7 +12,9 @@ import type * as access from "../access.js";
 import type * as accounts from "../accounts.js";
 import type * as crons from "../crons.js";
 import type * as http from "../http.js";
+import type * as live from "../live.js";
 import type * as policy from "../policy.js";
+import type * as sync from "../sync.js";
 import type * as version from "../version.js";
 
 import type {
@@ -26,7 +28,9 @@ declare const fullApi: ApiFromModules<{
   accounts: typeof accounts;
   crons: typeof crons;
   http: typeof http;
+  live: typeof live;
   policy: typeof policy;
+  sync: typeof sync;
   version: typeof version;
 }>;
 

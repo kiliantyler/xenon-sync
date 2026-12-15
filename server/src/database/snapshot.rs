@@ -161,6 +161,9 @@ pub(super) async fn compute_objects(
         true,
     )
     .await?;
+    // During compaction a delete is resolved separately at the prefix
+    // boundary. Folding it here could erase the base for a later edit.
+    let compacting = ceiling.is_some();
     let ceiling = ceiling.unwrap_or(i64::MAX);
     let max_op_cursor: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(server_cursor),0) FROM sync_operations WHERE user_id=$1 AND
@@ -171,18 +174,21 @@ pub(super) async fn compute_objects(
     .fetch_one(&mut **tx)
     .await?;
     let resolved_cursor = base_cursor.max(max_op_cursor);
-    let rows = sqlx::query_as::<_,SnapshotSourceRow>(
-        "SELECT
-         object_type,object_id,operation_type,encryption_version,payload,lamport_timestamp,device_id,operation_id,created_at,visit_count
+    let rows = sqlx::query_as::<_, SnapshotSourceRow>(
+        "SELECT object_type, object_id, operation_type, encryption_version, payload,
+                lamport_timestamp, device_id, operation_id, created_at, visit_count
          FROM sync_operations
-         WHERE user_id=$1 AND server_cursor>$2 AND server_cursor<=$3 AND (object_type <>
-         'historyVisit' OR created_at >= $4 OR $4 IS NULL)
-         ORDER BY object_type,object_id",
+         WHERE user_id = $1 AND server_cursor > $2 AND server_cursor <= $3
+           AND (object_type <> 'historyVisit' OR created_at >= $4 OR $4 IS NULL)
+           AND NOT ($5 AND object_type IN ('bookmark','bookmarkFolder')
+                    AND operation_type = 'delete' AND encryption_version > 0)
+         ORDER BY object_type, object_id",
     )
     .bind(user_id)
     .bind(base_cursor)
     .bind(ceiling)
     .bind(history_cutoff)
+    .bind(compacting)
     .fetch(&mut **tx);
     fold_new_rows_into_objects(rows, &mut objects).await?;
     if let Some(cutoff) = history_cutoff {
@@ -197,15 +203,28 @@ pub(super) async fn compute_objects(
 pub(super) async fn load_active_tombstones<'e, E>(
     executor: E,
     user_id: Uuid,
+    ceiling: Option<i64>,
 ) -> AppResult<HashMap<(String, Uuid), OrderingKey>>
 where
     E: sqlx::Executor<'e, Database = super::Engine>,
 {
+    // Live reads use all current tombstones. A stored prefix must keep
+    // the base of a bookmark with any committed operations in the suffix.
     let tombstones = sqlx::query_as::<_, (String, Uuid, i64, Uuid, Uuid)>(
-        "SELECT object_type, object_id, lamport_timestamp, device_id, operation_id \
-         FROM tombstones WHERE user_id = $1 AND active = true",
+        "SELECT object_type, object_id, lamport_timestamp, device_id, operation_id
+         FROM tombstones t
+         WHERE user_id = $1 AND active
+           AND (CAST($2 AS BIGINT) IS NULL OR (
+             deleted_at_cursor <= $2 AND
+             (object_type NOT IN ('bookmark','bookmarkFolder') OR NOT EXISTS (
+               SELECT 1 FROM sync_operations o
+               WHERE o.user_id = t.user_id AND o.object_type = t.object_type
+                 AND o.object_id = t.object_id AND o.server_cursor > $2
+             ))
+           ))",
     )
     .bind(user_id)
+    .bind(ceiling)
     .fetch_all(executor)
     .await?
     .into_iter()

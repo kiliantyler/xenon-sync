@@ -20,7 +20,7 @@ mod storage;
 #[path = "common/uploads.rs"]
 mod uploads;
 use storage::{register_device, test_config};
-use uploads::{assert_quota_decision, sample_bookmark_op};
+use uploads::{assert_quota_decision, sample_bookmark_op, sync_device};
 
 fn server_for_state(state: AppState) -> TestServer {
     storage::server_for(state, false)
@@ -1765,23 +1765,6 @@ fn make_op(
         op["visitHours"] = json!({ hour_key(Utc::now()): 1 });
     }
     op
-}
-
-/// Downloads twice so the server records the ack (docs/protocol.md §4.4),
-/// like `sync_device` in `compaction_flow.rs`.
-async fn sync_device(server: &TestServer, token: &str) {
-    let res = server
-        .get("/api/xenon/v1/sync/changes?cursor=0")
-        .authorization_bearer(token)
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    let next_cursor = body["nextCursor"].as_i64().unwrap();
-    server
-        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
-        .authorization_bearer(token)
-        .await
-        .assert_status_ok();
 }
 
 /// Bookmarks, a history visit, and a tab from two batches all show in `/stats`.
@@ -3610,4 +3593,9 @@ async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn last_accepted_transition_wins(pool: PgPool) {
     uploads::ordered_tombstones(&server_for(pool)).await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn portable_offline_delete_survives_move_and_compaction(pool: PgPool) {
+    uploads::portable_offline_delete(AppState::new(pool, test_config())).await;
 }

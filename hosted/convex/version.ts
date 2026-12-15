@@ -14,6 +14,8 @@ export const version = query({
     transport: v.string(),
     envelopeVersion: v.number(),
     history: v.boolean(),
+    sendTab: v.boolean(),
+    rulesets: v.boolean(),
     registrationEnabled: v.boolean(),
   }),
   handler: async ({ db }) => ({
@@ -26,6 +28,8 @@ export const version = query({
     transport: "subscription",
     envelopeVersion: 2,
     history: false,
+    sendTab: true,
+    rulesets: true,
     registrationEnabled: typeof (await signupCapacity(db)) === "object",
   }),
 });

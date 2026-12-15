@@ -12,10 +12,95 @@ const account = { accountId: v.string() };
 
 export const grant = { ...account, deviceId: v.string(), verifier: v.string(), generation: v.number() };
 
+export const proof = { ...account, deviceId: v.string(), generation: v.number(), token: v.string() };
+export const envelope = v.object({
+  v: v.number(),
+  keyVersion: v.number(),
+  alg: v.string(),
+  nonce: v.string(),
+  ciphertext: v.string(),
+});
+const orderFields = {
+  operationId: v.string(),
+  operationType: v.string(),
+  lamportTimestamp: v.number(),
+  revision: v.optional(v.number()),
+};
+export const ordering = { ...orderFields, deviceId: v.string() };
+export const operation = {
+  ...orderFields,
+  deviceSequence: v.number(),
+  objectType: v.string(),
+  objectId: v.string(),
+  encryptionVersion: v.number(),
+  payload: envelope,
+};
+export const record = v.object({
+  ...operation,
+  deviceId: v.string(),
+  generation: v.number(),
+  serverCursor: v.number(),
+});
+export const frame = v.object({ id: v.string(), fromDeviceId: v.string(), envelope });
+export const collection = v.union(v.literal("bookmarks"), v.literal("tabs"), v.literal("settings"), v.literal("rules"));
+export const snapshot = {
+  objectId: v.string(),
+  objectType: v.string(),
+  deleted: v.boolean(),
+  hasEarlier: v.boolean(),
+  layers: v.array(record),
+};
+const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()), receiptSlots: v.optional(v.number()) };
 export default defineSchema({
-  accounts: defineTable({ ...account, generation: v.number(), usedBytes: v.number() }).index("by_account", [
+  operations: defineTable({ ...account, entry: record }).index("by_cursor", ["accountId", "entry.serverCursor"]),
+  receipts: defineTable({ ...account, identity: v.string(), fingerprint: v.string() }).index("by_operation", [
     "accountId",
+    "identity",
   ]),
+  objects: defineTable({
+    ...account,
+    objectId: v.string(),
+    objectType: v.string(),
+    owner: v.string(),
+    winner: v.object(ordering),
+    lastCursor: v.number(),
+    retired: v.boolean(),
+  }).index("by_object", ["accountId", "objectId"]),
+  snapshots: defineTable({
+    ...account,
+    ...snapshot,
+    pageKey: v.string(),
+    layerEpoch: v.number(),
+    cutoff: v.string(),
+    sweeping: v.boolean(),
+  })
+    .index("by_object", ["accountId", "objectId"])
+    .index("by_page", ["accountId", "pageKey"])
+    .index("by_sweep", ["sweeping"]),
+  earlierLayers: defineTable({ ...account, objectId: v.string(), position: v.string(), entry: record }).index(
+    "by_position",
+    ["accountId", "objectId", "position"],
+  ),
+  listeners: defineTable({
+    ...account,
+    deviceId: v.string(),
+    enrollment: v.id("devices"),
+    generation: v.number(),
+    ...expiry,
+    frame: v.optional(frame),
+    sender: v.optional(v.id("devices")),
+    frameExpiry: v.optional(v.number()),
+  })
+    .index("by_device", ["accountId", "deviceId"])
+    .index("by_expiry", ["expiresAt"])
+    .index("by_frame", ["frameExpiry"]),
+  accounts: defineTable({
+    ...account,
+    generation: v.number(),
+    ...usage,
+    head: v.optional(v.number()),
+    floor: v.optional(v.number()),
+  }).index("by_account", ["accountId"]),
   passkeys: defineTable({ ...account, ...credential }).index("by_hash", ["credentialHash"]),
   challenges: defineTable({
     digest: v.string(),
@@ -31,10 +116,16 @@ export default defineSchema({
     .index("by_expiry", ["expiresAt"])
     .index("by_account_expiry", ["accountId", "expiresAt"]),
   windows: defineTable({ count: v.number(), ...expiry }),
-  capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), usedBytes: v.number() }),
+  capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), ...usage }),
   charges: defineTable({ ...account, resourceId: v.string(), bytes: v.number(), deviceId: v.string() }).index(
     "by_account_resource",
     ["accountId", "resourceId"],
   ),
-  devices: defineTable({ ...grant, ...expiry }).index("by_account_device", ["accountId", "deviceId"]),
+  devices: defineTable({
+    ...grant,
+    ...expiry,
+    sequence: v.optional(v.number()),
+    ack: v.optional(v.number()),
+    collections: v.optional(v.array(collection)),
+  }).index("by_account_device", ["accountId", "deviceId"]),
 });

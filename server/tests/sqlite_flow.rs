@@ -718,3 +718,10 @@ async fn interrupted_directory_claim_is_retryable() {
     assert!(!partial.exists(), "unpublished owner survived retry");
     dir.start().await.db.close().await;
 }
+
+#[tokio::test]
+async fn portable_offline_delete_survives_move_and_compaction() {
+    let dir = Installation::new();
+    dir.init();
+    uploads::portable_offline_delete(dir.start().await).await;
+}

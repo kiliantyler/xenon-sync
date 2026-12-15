@@ -483,7 +483,7 @@ it; the receiver builds the AAD from the frame's `id` and `fromDeviceId` and its
 own device id. The `id` is client generated, and `sentAt` inside the ciphertext
 lets a receiver reject a stale replay. The envelope format is unchanged (`v: 2`).
 An envelope of any other version is dropped, not retried: a sent tab is
-ephemeral. The server discards frames still in its queue on listener
+ephemeral. The custom server discards frames still in its queue on listener
 replacement, expiry or revocation. It cannot recall a write in progress
 or a frame already received. The AAD binds devices, so it cannot distinguish
 two connections from the same device. Clients implementing the
@@ -884,6 +884,13 @@ supply that authorization. Resource transactions check the device
 verifier, account binding, generation and expiry before reading receipts
 or charging account and global capacity.
 
+A hosted grant uses a separate 32-byte random secret, encoded as unpadded
+base64url. Store only the lowercase hexadecimal SHA-256 of the encoded
+secret as its verifier. Each replication transaction checks the supplied
+secret against that device's enrollment and the active account generation.
+Do not log function arguments. Never use the management token as a device
+secret or send the stored verifier as proof.
+
 ### 10.2 Changes of trust
 
 A passkey or address change does not rotate content keys. Removing a device
@@ -924,7 +931,10 @@ SDEK and compact UTF-8 JSON AAD
 preferences, rules and file manifests encrypted. Bind a file's purpose,
 logical ID, generation, length and ordered chunk identities in the
 authenticated manifest. Reuse §6.3–6.5 for their defined purposes.
-Never relabel an existing envelope.
+Never relabel an existing envelope. Hosted settings use the §6 operation
+context. Hosted rulesets use §6.5 with the object ID and revision. Bind
+the verb inside the encrypted ruleset plaintext and check it before
+application, including deletion. Only installed devices write hosted rules.
 
 An unknown durable envelope version halts without acknowledgement in both profiles. For
 hosted Sync, a missing grant or failed authentication also stops before the
@@ -948,13 +958,19 @@ before enabling the service.
 | Account and sign-in | Random account ID, passkey credential ID, public key and verification state for authentication. Hashed session handles, scopes and expiry for management. | Delete credentials on removal. Invalidate sessions on sign-out, revocation or expiry. Consume challenges once or expire them. |
 | Optional email | In-request delivery address only. Versioned keyed fingerprint of conservatively normalized address for lookup, verification flag, challenge verifier and bounded attempt count. Keep the lookup key outside the database. Treat fingerprints as personal data. | Discard address on return. Consume or expire challenge and attempt window. Purge prior fingerprint on replacement, removal or key retirement. Never queue the address. |
 | Pairing and recovery | Request ID, ephemeral public keys, purpose, proof verifier, recipient, generation, status, expiry and opaque grant for pairing. Kit ID, confirmation, verifier and wrapped AK for recovery. | Purge requests on consumption, denial or expiry. Invalidate kits on use, replacement, reset or generation change. |
-| Devices | Random device ID, account binding, grant verifier, scope, generation, acknowledgement and encrypted label with revision. Online state is connection-local. Show generic aliases outside installed clients. | Drop presence on disconnect and credentials on revocation. Keep only replay and deletion fences while stale state could return. |
-| Operations and snapshots | Routing IDs, allowed collection and verb, sequence, Lamport value, cursor, envelope parameters, ciphertext, byte lengths, ownership and tombstone markers for ordering, reconciliation and validation. | Compact covered records under protocol §§9–11. Replace snapshots after a verified successor. Keep necessary ownership and high-water marks for the namespace lifetime. |
+| Devices | Random device ID, account binding, grant verifier, scope, generation, acknowledgement and encrypted label with revision. An expiring listener ID binds one connection. Collection opt-ins control reads and writes. Show generic aliases outside installed clients. | Drop presence on disconnect and credentials on revocation. Keep only replay and deletion fences while stale state could return. |
+| Live Send Tab | One §6.4 encrypted frame, ID, sender, recipient, listener binding and expiry. No history, retry or analytics. | Consume once. Discard on close or replacement. Unreadable after loss of access or 30 seconds at most. A bounded sweep clears expired slots. Provider backups can outlive deletion. |
+| Operations and snapshots | Routing IDs, allowed collection and verb, sequence, Lamport value, ruleset revision, cursor, envelope parameters, ciphertext, byte lengths, ownership and tombstone markers for ordering, reconciliation and validation. | Compact covered records under protocol §§9–11. Replace snapshots after a verified successor. Keep necessary ownership, high-water marks and opaque replay receipts for the namespace lifetime. |
 | Files and quotas | Logical IDs, owner, purpose, version, ciphertext digest, size, reservation, publication state, retention class and expiry. Current byte, device and request limits and usage enforce capacity. | Expire abandoned stages and rate windows. Release on retirement or deletion. Keep user points only to expiry or explicit removal under pin policy. |
 | Diagnostics | Bounded error category, coarse latency and short-lived keyed abuse counters. Process network addresses only as needed to deliver and limit requests. | Drop raw request context on return. Expire counters at window end. Retain only suppressed aggregate results. |
 | Aggregates | Coarse service-wide period, allowlisted category, count or histogram for capacity and reliability. Count committed effects once. Suppress low-volume groups before export. | Discard intermediate counts after bounded aggregation. Expire totals under the published reporting policy. No individual event stream. |
 | User export | Freshly authorized account inventory, encrypted records and files scoped to the requester. Only installed clients decrypt. No authentication verifiers or reusable grants. | Stream on demand. Invalidate temporary handles on completion, expiry or revocation. User-held copies remain outside service control. |
 | Operator backups and erasure | Restricted recovery copies of retained state. Minimal retired namespace ID and cleanup progress prevent restoration and permit retries. | Expire backups on a bounded rotation. Keep deletion fences until cleanup succeeds and the last restorable copy expires, then purge them. |
+
+A hosted replay receipt retains the account binding and SHA-256 digests
+of the operation ID and of the canonical writer, sequence, operation
+metadata and encrypted envelope. It carries no payload or cursor. Only
+an exact match proves acceptance after the original log row is retired.
 
 No readable URLs, names, device models, content keys, activity timeline,
 visit counters, identity-linked analytics, payment identifiers or persistent

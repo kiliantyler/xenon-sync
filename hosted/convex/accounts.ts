@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, type DatabaseReader } from "./_generated/server";
 import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
-import { findAccount, deviceLimit, accountBytes, deviceCount } from "./access";
+import { available, findAccount, deviceLimit, accountBytes, deviceCount } from "./access";
 
 // One bounded deployment-wide budget, independent of client-supplied forwarding headers.
 export const admit = internalMutation({
@@ -137,7 +137,7 @@ export const manage = internalMutation({
       accountId,
       devices,
       deviceLimit: deviceLimit(),
-      remainingBytes: Math.max(0, accountBytes() - account.usedBytes),
+      remainingBytes: available(account, accountBytes()),
     };
   },
 });

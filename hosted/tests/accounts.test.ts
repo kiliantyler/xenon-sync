@@ -1,8 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { convexTest } from "convex-test";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import schema from "../convex/schema";
+import { backend, stored, trace, type Backend } from "./backend";
+import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import * as mutations from "../convex/accounts";
 import { authorizeDevice, charge } from "../convex/access";
@@ -11,22 +10,12 @@ import fixture from "./relying-party.json";
 
 const origin = fixture.webOrigin;
 const rp = new URL(origin).hostname;
-const backend = () => convexTest(schema, import.meta.glob("../convex/**/*.ts", { exhaustive: true }));
-type Backend = ReturnType<typeof backend>;
 const hash = (data: string | Buffer) => createHash("sha256").update(data).digest();
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 
 beforeEach(() => {
-  for (const name of Object.keys(process.env)) {
-    if (name.startsWith("XENON_")) vi.stubEnv(name, undefined);
-  }
   vi.stubEnv("XENON_RP_ID", rp);
   vi.stubEnv("XENON_REGISTRATION", "true");
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 function post(t: Backend, path: string, body: unknown, token?: string, headers: Record<string, string> = {}) {
@@ -281,12 +270,7 @@ test("request markers and bearer tokens stay out of mutation inputs, state, jobs
   await ok(post(t, "inventory", { accountId }, token, headers));
   const error = await post(t, "finish", { email: marker, model: marker, id: marker }, token, headers);
   expect(error.status).toBe(401);
-  const rows = await t.run(async ({ db }) =>
-    Promise.all([
-      db.system.query("_scheduled_functions").take(10),
-      ...Object.keys(schema.tables).map((table) => db.query(table as keyof typeof schema.tables).take(10)),
-    ]),
-  );
+  const rows = await stored(t);
   const args = calls.flatMap((spy) => spy.mock.calls.map(([, args]) => args));
   expect(args.length).toBeGreaterThan(0);
   const retained = JSON.stringify([args, rows, await error.text(), logs.map((spy) => spy.mock.calls)]);
@@ -312,22 +296,6 @@ test("the last device slot is atomic and management sessions cannot assign it", 
   expect(results.sort()).toEqual(["accepted", "quota"]);
   expect(await ok(post(t, "inventory", { accountId }, token))).toMatchObject({ devices: 1, deviceLimit: 1 });
 });
-
-function trace(name: string): {
-  limit: number;
-  steps: Array<{
-    action: string;
-    expect: unknown;
-    as?: string;
-    op?: string;
-    abort?: boolean;
-    generation?: number;
-  }>;
-} {
-  const row = vectors.traces.find((t) => t.name === name);
-  if (vectors.schema !== 1 || !row) throw Error("Missing protocol trace");
-  return row;
-}
 
 test("shared rollback and retry charges commit once through the last byte", async () => {
   const { limit, steps } = trace("rollback and lost append response");
