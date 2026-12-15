@@ -396,3 +396,45 @@ async fn expired_web_session_is_refused_and_pruned() {
         0
     );
 }
+
+#[tokio::test]
+async fn failed_publication_reclaims_only_sqlite_partials() {
+    use xenon_sync_server::backup::files::Format;
+
+    let dir = Installation::new();
+    dir.init();
+    let state = dir.start().await;
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let name = |format: Format, kind| dir.0.join(format.file_name(now, kind));
+    let stale = name(Format::Sqlite, Kind::Scheduled).with_added_extension("partial");
+    let other = name(Format::Postgres, Kind::Scheduled).with_added_extension("partial");
+    let unrelated = dir
+        .0
+        .join("xenonsync-sqlite-v1-not-a-backup.sqlite.zst.age.partial");
+    let target = name(Format::Sqlite, Kind::Manual);
+    for path in [&stale, &other, &unrelated, &target] {
+        std::fs::write(path, b"kept").unwrap();
+    }
+
+    // An existing final file forces the last publication step to fail.
+    let err = state
+        .db
+        .run_backup(&state.config.backup, Kind::Manual, now)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert!(
+        !target.with_added_extension("partial").exists(),
+        "failed write leaked its partial"
+    );
+    assert!(
+        !stale.exists(),
+        "a prior interrupted backup was left behind"
+    );
+    for path in [&other, &unrelated, &target] {
+        assert_eq!(std::fs::read(path).unwrap(), b"kept");
+    }
+}

@@ -533,6 +533,9 @@ a consistent database including committed WAL changes, then compress and
 encrypt it. Allow space beside the database for a private temporary image
 and in the backup directory for the encrypted copy. Treat any leftover
 `.xenon-*` scratch directories after a crash as sensitive database files.
+Keep the backup directory lock file in place. The writer removes a failed
+output immediately. The next backup clears interrupted SQLite partials
+under that lock, leaving completed files and PostgreSQL backups alone.
 Copy finished `xenonsync-sqlite-v1-*.sqlite.zst.age` files off the host.
 Copying a running database file alone can lose committed writes.
 

@@ -8,7 +8,7 @@ use crate::{
     },
     config::BackupConfig,
     database::postgres::{
-        dump::Outcome,
+        dump::{AlreadyRunning, Outcome},
         restore::{self, Preview, Report},
         script::{Header, Summary},
     },
@@ -112,6 +112,20 @@ pub(super) async fn run(
 ) -> anyhow::Result<Outcome> {
     let key = config.key()?.to_owned();
     let path = config.dir.join(files::Format::Sqlite.file_name(now, kind));
+    // The pool serializes VACUUM but the blocking writer outlives that
+    // connection. Hold the directory lock through publication, including
+    // when cancellation drops the caller while spawn_blocking continues.
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config.dir.join(".xenonsync-sqlite-backup.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+    }
+    files::Format::Sqlite.remove_partials(&config.dir)?;
     let scratch = Scratch::new(pool)?;
     let image = scratch.image();
     sqlx::query("VACUUM INTO $1")
@@ -120,20 +134,24 @@ pub(super) async fn run(
         .await?;
     let counts = inspect(&image).await?;
     tokio::task::spawn_blocking(move || -> anyhow::Result<Outcome> {
+        let _lock = lock;
         let _scratch = scratch;
         let partial = path.with_added_extension("partial");
-        let mut stream = pipeline::seal(File::create_new(&partial)?, &key)?;
-        stream.write_all(MAGIC)?;
-        let version = env!("CARGO_PKG_VERSION").as_bytes();
-        stream.write_all(&[u8::try_from(version.len())?])?;
-        stream.write_all(version)?;
-        stream.write_all(&now.timestamp().to_be_bytes())?;
-        std::io::copy(&mut File::open(image)?, &mut stream)?;
-        let out = pipeline::finish_seal(stream)?;
-        out.sync_all()?;
-        let size = out.metadata()?.len();
-        std::fs::hard_link(&partial, &path)?;
-        std::fs::remove_file(partial)?;
+        let size = files::write_partial(&partial, |file| {
+            let mut stream = pipeline::seal(file, &key)?;
+            stream.write_all(MAGIC)?;
+            let version = env!("CARGO_PKG_VERSION").as_bytes();
+            stream.write_all(&[u8::try_from(version.len())?])?;
+            stream.write_all(version)?;
+            stream.write_all(&now.timestamp().to_be_bytes())?;
+            std::io::copy(&mut File::open(image)?, &mut stream)?;
+            let out = pipeline::finish_seal(stream)?;
+            out.sync_all()?;
+            let size = out.metadata()?.len();
+            std::fs::hard_link(&partial, &path)?;
+            std::fs::remove_file(&partial)?;
+            Ok(size)
+        })?;
         Ok(Outcome {
             path,
             size,

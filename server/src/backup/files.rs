@@ -144,6 +144,24 @@ impl Format {
         Ok(files)
     }
 
+    /// Call only under the format's backup lock. Leave other engines,
+    /// unrelated files, symlinks and completed backups alone.
+    pub(crate) fn remove_partials(self, dir: &Path) -> io::Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(base) = name.to_str().and_then(|n| n.strip_suffix(PARTIAL_SUFFIX)) else {
+                continue;
+            };
+            if self.parse(base).is_some() && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     pub fn prune(self, dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
         let files = self.list(dir)?;
         let mut removed = Vec::new();
@@ -194,24 +212,36 @@ pub fn prune(dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
     Format::Postgres.prune(dir, keep_last)
 }
 
-/// Deletes `xenonsync-backup-v2-*.partial` files: what a run that crashed left
-/// behind. Callers hold the backup lock, so no live run is writing one.
-pub fn remove_partials(dir: &Path) -> io::Result<usize> {
-    let mut removed = 0;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if name.starts_with(PREFIX.as_str())
-            && name.ends_with(PARTIAL_SUFFIX)
-            && entry.metadata()?.is_file()
-        {
-            fs::remove_file(entry.path())?;
-            removed += 1;
-        }
+/// Create exclusively so a failed open never removes another writer's file.
+/// Both dump formats keep the final name invisible until publication.
+pub(crate) fn write_partial<T>(
+    path: &Path,
+    publish: impl FnOnce(fs::File) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    use anyhow::Context;
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    Ok(removed)
+    let file = options
+        .open(path)
+        .with_context(|| format!("could not create {}", path.display()))?;
+    let result = publish(file);
+    if result.is_ok() {
+        // Persist the new directory entry where the platform supports it.
+        if let Some(parent) = path.parent() {
+            if let Ok(dir) = fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+        }
+    } else if let Err(error) = fs::remove_file(path) {
+        tracing::warn!(%error, "backup: could not remove partial file");
+    }
+    result
 }
 
 /// Resolves the `<file>` argument of `restore-backup`: a bare name is looked
