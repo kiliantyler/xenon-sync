@@ -202,8 +202,10 @@ impl Database {
             });
         };
 
-        let devices = assigned_devices(&mut *tx, id).await?;
+        // Read targets after commit: a device that registered during the edit
+        // either appears here or reads the new revision itself.
         tx.commit().await?;
+        let devices = assigned_devices(&self.pool, id).await?;
         Ok((updated, devices))
     }
 

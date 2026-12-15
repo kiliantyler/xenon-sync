@@ -310,7 +310,7 @@ async fn refresh_credentials(
         if cred.device_revoked_at.is_none()
             && Utc::now() - cred_revoked_at > Duration::seconds(REFRESH_TOKEN_REUSE_GRACE_SECS)
         {
-            if let Err(e) = revoke(
+            match revoke(
                 &state,
                 cred.user_id,
                 cred.device_id,
@@ -318,7 +318,22 @@ async fn refresh_credentials(
             )
             .await
             {
-                tracing::error!(error=%e,device_id=%cred.device_id,"failed to revoke device on refresh token reuse");
+                // Another revocation committed after the lookup above. Its
+                // handler may not have reached the cache and socket, so finish
+                // both here and still record the reuse.
+                Ok(None) => {
+                    after_revocation(
+                        &state,
+                        cred.user_id,
+                        cred.device_id,
+                        "refresh_token_reuse_detected",
+                    )
+                    .await
+                }
+                Ok(Some(_)) => {}
+                Err(e) => {
+                    tracing::error!(error=%e,device_id=%cred.device_id,"failed to revoke device on refresh token reuse");
+                }
             }
         }
         return Err(AppError::Unauthorized);
@@ -491,6 +506,11 @@ async fn revoke(
     let Some(device) = state.db.revoke_device(user_id, device_id).await? else {
         return Ok(None);
     };
+    after_revocation(state, user_id, device_id, event).await;
+    Ok(Some(device))
+}
+
+async fn after_revocation(state: &AppState, user_id: Uuid, device_id: Uuid, event: &str) {
     write_device_revocation_cache_entry(
         &state.device_revocation_cache,
         device_id,
@@ -500,7 +520,6 @@ async fn revoke(
 
     state.notifications().disconnect_device(user_id, device_id);
     crate::audit::log(state, Some(user_id), Some(device_id), event).await;
-    Ok(Some(device))
 }
 
 /// Must match the `INTERVAL '1 minute'` in `touch_last_seen`.

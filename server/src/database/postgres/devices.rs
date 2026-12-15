@@ -71,8 +71,7 @@ async fn save_credentials<'e, E>(
 where
     E: sqlx::PgExecutor<'e>,
 {
-    let (issued, refresh_hash) =
-        crate::auth::tokens::issue_credentials(config, device_id, user_id)?;
+    let (refresh_token, refresh_hash) = crate::crypto::generate_opaque_token();
     let credential_expires_at = Utc::now() + Duration::seconds(config.refresh_token_ttl_secs);
 
     sqlx::query!(
@@ -87,7 +86,8 @@ where
     .execute(executor)
     .await?;
 
-    Ok(issued)
+    // Signed last so a slow write does not consume the access token's lifetime.
+    crate::auth::tokens::issue_credentials(config, device_id, user_id, refresh_token)
 }
 
 impl Database {

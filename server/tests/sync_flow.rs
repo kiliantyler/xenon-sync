@@ -3513,17 +3513,21 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
 }
 
 // Each SQLx test owns its database. Wait for the actual lock contention
-// before allowing the transaction holding the gate to proceed.
-async fn wait_for_blocked_writers(gate: &mut sqlx::PgConnection, count: i64) {
+// before allowing the transaction holding the gate to proceed. `kinds` names
+// the `pg_locks.locktype` values the writers under test wait on, so a
+// background `last_seen_at` update queued behind a device row is not counted.
+async fn wait_for_blocked_writers(gate: &mut sqlx::PgConnection, kinds: &[&str], count: i64) {
     loop {
         sqlx::query("SELECT pg_stat_clear_snapshot()")
             .execute(&mut *gate)
             .await
             .unwrap();
         let waiting = sqlx::query_scalar::<_, i64>(
-            "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid IN
+            "SELECT count(DISTINCT pid) FROM pg_locks
+             WHERE NOT granted AND locktype = ANY($1) AND pid IN
              (SELECT pid FROM pg_stat_activity WHERE datname = current_database())",
         )
+        .bind(kinds)
         .fetch_one(&mut *gate)
         .await
         .unwrap();
@@ -3550,7 +3554,7 @@ async fn account_deletion_can_finish_while_upload_waits(pool: PgPool) {
         .await
         .unwrap();
     let finish_delete = async {
-        wait_for_blocked_writers(&mut deletion, 1).await;
+        wait_for_blocked_writers(&mut deletion, &["transactionid"], 1).await;
         let result = sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(user_id)
             .execute(&mut *deletion)
@@ -3590,14 +3594,14 @@ async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
     let (_, b) = register_device(&server, email, "Phone").await;
 
     // Hold cursor allocation until both writers reach the database. The
-    // second writer may be waiting for the first, or for the table itself.
+    // second writer may be waiting for the account lock, or for the table itself.
     let mut gate = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE sync_cursors IN SHARE MODE")
         .execute(&mut *gate)
         .await
         .unwrap();
     let release = async {
-        wait_for_blocked_writers(&mut gate, 2).await;
+        wait_for_blocked_writers(&mut gate, &["relation", "advisory"], 2).await;
         gate.commit().await.unwrap();
     };
     let upload = |token: String| {

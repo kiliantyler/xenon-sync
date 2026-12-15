@@ -52,8 +52,8 @@ pub(crate) fn issue_credentials(
     config: &crate::config::Config,
     device_id: Uuid,
     user_id: Uuid,
-) -> crate::error::AppResult<(crate::devices::model::IssuedDevice, String)> {
-    let (refresh_token, refresh_hash) = crate::crypto::generate_opaque_token();
+    refresh_token: String,
+) -> crate::error::AppResult<crate::devices::model::IssuedDevice> {
     let access_token = issue_device_access_token(
         &config.jwt_signing_key,
         device_id,
@@ -64,15 +64,12 @@ pub(crate) fn issue_credentials(
 
     let access_expires_at = Utc::now() + chrono::Duration::seconds(config.access_token_ttl_secs);
 
-    Ok((
-        crate::devices::model::IssuedDevice {
-            device_id,
-            access_token,
-            refresh_token,
-            access_token_expires_at: access_expires_at,
-        },
-        refresh_hash,
-    ))
+    Ok(crate::devices::model::IssuedDevice {
+        device_id,
+        access_token,
+        refresh_token,
+        access_token_expires_at: access_expires_at,
+    })
 }
 
 #[cfg(test)]

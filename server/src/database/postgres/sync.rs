@@ -61,7 +61,12 @@ impl Database {
             });
         }
 
-        let mut tx = self.pool.begin().await?;
+        // The usage read after the account lock must see the batch that held
+        // it, whatever isolation level the database role defaults to.
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
 
         // Account deletion locks the user before cascading to devices.
         // Take the cursor insert's foreign-key lock now, before locking

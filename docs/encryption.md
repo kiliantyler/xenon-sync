@@ -552,7 +552,7 @@ page shows.
 
 For a nonempty upload the PostgreSQL adapter checks the active device and
 reads the account encryption requirement inside the append transaction.
-The shared upload policy checks the envelope version. Payloads, restore
+The shared upload policy checks each operation's `encryptionVersion`, never the envelope's `v`. Payloads, restore
 points and wrapped keys remain opaque during storage, backup and restore.
 
 ---
