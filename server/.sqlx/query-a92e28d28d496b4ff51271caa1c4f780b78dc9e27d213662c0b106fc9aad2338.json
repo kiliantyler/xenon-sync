@@ -6,7 +6,13 @@
       {
         "ordinal": 0,
         "name": "storage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_stats",
+            "name": "storage_bytes"
+          }
+        }
       }
     ],
     "parameters": {

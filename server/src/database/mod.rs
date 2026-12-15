@@ -26,46 +26,19 @@ pub async fn connect(config: &Config) -> anyhow::Result<PgPool> {
     Ok(pool)
 }
 
+pub(crate) static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
-    sqlx::migrate!("./migrations").run(pool).await?;
+    MIGRATOR.run(pool).await?;
     Ok(())
 }
 
-/// Versions of every migration this binary ships, oldest first.
-pub fn known_migration_versions() -> Vec<i64> {
-    sqlx::migrate!("./migrations")
+/// Backups identify the exact SQLx schema, even when two builds used the same version.
+pub(crate) fn backup_schema() -> (i64, String) {
+    use base64::prelude::*;
+    let current = MIGRATOR
         .iter()
-        .map(|m| m.version)
-        .collect()
-}
-
-/// A fixed list of migrations, so a database can be brought to an older
-/// schema than this binary's latest.
-#[derive(Debug)]
-struct MigrationList(Vec<sqlx::migrate::Migration>);
-
-impl<'s> sqlx::migrate::MigrationSource<'s> for MigrationList {
-    fn resolve(
-        self,
-    ) -> futures::future::BoxFuture<
-        's,
-        Result<Vec<sqlx::migrate::Migration>, sqlx::error::BoxDynError>,
-    > {
-        Box::pin(async move { Ok(self.0) })
-    }
-}
-
-/// Applies the migrations up to and including `version`, and no later one.
-/// Used by `restore-backup` to rebuild the schema a backup was taken with.
-pub async fn run_migrations_up_to(pool: &PgPool, version: i64) -> anyhow::Result<()> {
-    let upto: Vec<_> = sqlx::migrate!("./migrations")
-        .iter()
-        .filter(|m| m.version <= version)
-        .cloned()
-        .collect();
-    sqlx::migrate::Migrator::new(MigrationList(upto))
-        .await?
-        .run(pool)
-        .await?;
-    Ok(())
+        .next_back()
+        .expect("missing baseline migration");
+    (current.version, BASE64_STANDARD.encode(&current.checksum))
 }

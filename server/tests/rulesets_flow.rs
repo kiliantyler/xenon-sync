@@ -796,92 +796,27 @@ async fn the_version_endpoint_advertises_rulesets(pool: PgPool) {
     assert_eq!(res.json::<Value>()["rulesets"], true);
 }
 
-/// The migration, run on a database that already has accounts and devices:
-/// every account gets an empty Default, every active device joins it, a
-/// revoked one doesn't.
-#[sqlx::test(migrations = false)]
-async fn migration_backfills_existing_accounts_and_devices(pool: PgPool) {
-    for sql in [
-        include_str!("../migrations/0001_init.sql"),
-        include_str!("../migrations/0002_restore_points.sql"),
-        include_str!("../migrations/0003_recovery_safeguards.sql"),
-    ] {
-        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
-    }
+#[sqlx::test(migrations = "./migrations")]
+async fn rulesets_require_a_unique_default_and_an_envelope_for_custom_rules(pool: PgPool) {
+    let server = browser(&state_for(pool.clone()));
+    register(&server, "a@example.com").await;
+    let user = user_id(&pool, "a@example.com").await;
 
-    let mut users = Vec::new();
-    for email in ["old1@example.com", "old2@example.com"] {
-        users.push(
-            sqlx::query_scalar::<_, Uuid>(
-                "INSERT INTO users (email, password_hash, kdf_salt, kdf_params, wrapped_account_key,
-                    recovery_auth_hash, recovery_wrapped_account_key)
-                 VALUES ($1, 'h', 's', '{}'::jsonb, 'w', 'rh', 'rw') RETURNING id",
-            )
-            .bind(email)
-            .fetch_one(&pool)
+    let duplicate =
+        sqlx::query("INSERT INTO sync_rulesets (user_id, is_default) VALUES ($1, true)")
+            .bind(user)
+            .execute(&pool)
             .await
-            .unwrap(),
-        );
-    }
-    let active1: Uuid =
-        sqlx::query_scalar("INSERT INTO devices (user_id, name) VALUES ($1, 'a') RETURNING id")
-            .bind(users[0])
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let active2: Uuid =
-        sqlx::query_scalar("INSERT INTO devices (user_id, name) VALUES ($1, 'b') RETURNING id")
-            .bind(users[1])
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let revoked: Uuid = sqlx::query_scalar(
-        "INSERT INTO devices (user_id, name, revoked_at) VALUES ($1, 'gone', now()) RETURNING id",
-    )
-    .bind(users[0])
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+            .unwrap_err();
+    assert_eq!(
+        duplicate.as_database_error().unwrap().constraint(),
+        Some("uq_sync_rulesets_default")
+    );
 
-    sqlx::raw_sql(include_str!("../migrations/0004_rulesets.sql"))
+    let empty = sqlx::query("INSERT INTO sync_rulesets (user_id) VALUES ($1)")
+        .bind(user)
         .execute(&pool)
         .await
-        .unwrap();
-
-    let defaults: Vec<(Uuid, Uuid, i64, bool)> = sqlx::query_as(
-        "SELECT id, user_id, revision, envelope IS NULL FROM sync_rulesets WHERE is_default ORDER BY user_id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(defaults.len(), 2);
-    for (_, _, revision, empty) in &defaults {
-        assert_eq!(*revision, 1);
-        assert!(*empty);
-    }
-
-    let assigned: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT ruleset_id, device_id FROM sync_ruleset_assignments ORDER BY device_id",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(assigned.len(), 2);
-    let default_of = |user: Uuid| defaults.iter().find(|d| d.1 == user).unwrap().0;
-    assert!(assigned.contains(&(default_of(users[0]), active1)));
-    assert!(assigned.contains(&(default_of(users[1]), active2)));
-    assert!(!assigned.iter().any(|(_, d)| *d == revoked));
-
-    // One Default per account.
-    let dup = sqlx::query("INSERT INTO sync_rulesets (user_id, is_default) VALUES ($1, true)")
-        .bind(users[0])
-        .execute(&pool)
-        .await;
-    assert!(dup.is_err());
-    // A non-Default ruleset needs an envelope.
-    let empty = sqlx::query("INSERT INTO sync_rulesets (user_id) VALUES ($1)")
-        .bind(users[0])
-        .execute(&pool)
-        .await;
-    assert!(empty.is_err());
+        .unwrap_err();
+    assert!(empty.as_database_error().unwrap().is_check_violation());
 }

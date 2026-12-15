@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "ruleset_id",
-        "type_info": "Uuid"
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sync_ruleset_assignments",
+            "name": "ruleset_id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "device_id",
-        "type_info": "Uuid"
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sync_ruleset_assignments",
+            "name": "device_id"
+          }
+        }
       }
     ],
     "parameters": {

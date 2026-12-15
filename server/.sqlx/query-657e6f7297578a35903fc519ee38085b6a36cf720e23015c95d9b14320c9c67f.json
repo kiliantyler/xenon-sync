@@ -6,22 +6,46 @@
       {
         "ordinal": 0,
         "name": "bookmark_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_stats",
+            "name": "bookmark_count"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "tab_count",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_stats",
+            "name": "tab_count"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "storage_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_stats",
+            "name": "storage_bytes"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "restore_point_bytes",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_stats",
+            "name": "restore_point_bytes"
+          }
+        }
       }
     ],
     "parameters": {

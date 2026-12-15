@@ -108,7 +108,11 @@ reaches the server.
 
 ## Data model
 
-One PostgreSQL database; the schema is `server/migrations/`.
+The server uses one PostgreSQL database. [Version 1](../server/migrations/0001_init.sql)
+defines the baseline for future storage adapters. Preserve account ownership,
+uniqueness, deletion behavior and transactional updates. Account registration
+creates the empty Default ruleset, device registration assigns it, and
+revocation removes the device’s assignments.
 
 | Table | Holds |
 |-------|-------|

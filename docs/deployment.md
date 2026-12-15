@@ -539,18 +539,17 @@ commands. They require operator access to the service. Portainer operators can
    run while another connection of the same database user is open, which is
    what the running server is.
 2. `docker compose run --rm server restore-backup [<file>]`.
-3. The whole file is checked first (decryption, checksum, row counts); a wrong
-   key, a damaged or truncated file, a file with anything in it the server did
-   not write, or a backup taken by a newer Xenon Sync version is refused
-   before anything changes.
+3. The server checks decryption, compression integrity, row counts and
+   the backup format. The backup must name this server's schema version
+   and SQLx migration checksum. An existing database must have matching
+   migration history. A mismatch stops the restore before confirmation.
 4. If the database holds data, you see what will be replaced and must type
    `restore`. A safety backup of the current data
    (`...-prerestore.sql.zst.age`) is written first; if that fails, nothing is
    changed. It is skipped when the database is empty (a fresh install).
-5. A backup of the same schema version is loaded in one transaction: any
-   failure rolls back and the current data is untouched. A backup of an older
-   version rebuilds the schema first, which is not atomic; the safety backup
-   is what protects you there.
+5. The server initializes the schema on an empty database. It loads
+   the data in one transaction and rolls back the rows on failure.
+   Restore never drops existing tables to accommodate another schema.
 6. `docker compose up -d server`. Devices resync on their own (a device that
    was ahead of the restored data gets `cursor_invalid` and falls back to a
    snapshot, `docs/protocol.md` §10.1); sessions and passwords are those of
@@ -613,13 +612,24 @@ retention applies to the copies you keep elsewhere.
 
 ## Database migrations
 
-At startup, `sqlx::migrate!` applies the numbered SQL files in
-`server/migrations/`. Once deployed, migrations are append-only. To apply
-them by hand instead, run the following from the repository root.
+Start with an empty PostgreSQL 16 database owned by the server role.
+Startup applies the embedded [Xenon Sync baseline](../server/migrations/0001_init.sql)
+and records version 1 and its checksum in `_sqlx_migrations`. Subsequent
+starts validate that history and apply only new migrations. Published
+migrations are append-only.
+
+For pre-release development fixtures, create a new database explicitly
+and regenerate the fixtures. The server cannot import those databases or
+backups and never resets them automatically. Preserve any data you need
+separately. Never change the recorded checksums.
+
+For manual setup with the matching SQLx CLI, run these commands from the
+repository root using the same server role and database as startup.
 
 ```bash
 cd server
 sqlx migrate run --database-url "$DATABASE_URL"
+sqlx migrate info --database-url "$DATABASE_URL"
 ```
 
 ## Disaster recovery checklist

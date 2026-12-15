@@ -164,6 +164,7 @@ async fn produce(
             format: FORMAT_VERSION,
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             migration_version,
+            migration_checksum: crate::database::backup_schema().1,
             created_at,
         }),
     )

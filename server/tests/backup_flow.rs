@@ -274,6 +274,20 @@ fn write_script(dir: &Path, script: &str, now: DateTime<Utc>) -> String {
     name
 }
 
+fn baseline_script() -> String {
+    use base64::prelude::*;
+    use sha2::{Digest, Sha384};
+    let checksum = BASE64_STANDARD.encode(Sha384::digest(include_bytes!(
+        "../migrations/0001_init.sql"
+    )));
+    format!(
+        "-- Xenon Sync backup\n-- format: 1\n-- server_version: 1.0.0\n-- migration_version: 1\n\
+         -- migration_checksum: {checksum}\n-- created_at: 2026-11-13T00:00:00Z\n\n\
+         COPY public.\"users\" (\"id\", \"email\") FROM stdin;\n\
+         00000000-0000-0000-0000-000000000001\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n"
+    )
+}
+
 // --- dump ---
 
 #[sqlx::test(migrations = "./migrations")]
@@ -295,7 +309,7 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
 
     let script = read_script(&path);
     assert!(script.starts_with("-- Xenon Sync backup\n-- format: 1\n"));
-    assert!(script.contains("-- migration_version: 4\n"));
+    assert!(script.contains("-- migration_version: 1\n"));
     assert!(script.contains("COPY public.\"users\" ("));
     assert!(script.contains("FROM stdin;\n"));
     assert!(script.contains("SELECT pg_catalog.setval('public.\"sync_operations_id_seq\"'"));
@@ -499,7 +513,7 @@ async fn round_trip_into_a_database_without_a_schema(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     assert_eq!(
         catalog::migration_version(&mut conn).await.unwrap(),
-        Some(4)
+        Some(1)
     );
 }
 
@@ -527,7 +541,7 @@ async fn restore_over_existing_data_replaces_it_and_saves_a_safety_backup(pool: 
             .current
             .iter()
             .any(|(table, rows)| table == "users" && *rows == 3));
-        assert_eq!(preview.summary.header.migration_version, 4);
+        assert_eq!(preview.summary.header.migration_version, 1);
         Ok(true)
     })
     .await
@@ -612,8 +626,8 @@ async fn a_load_that_fails_midway_leaves_the_data_untouched(pool: PgPool) {
 
     // Well-formed as a file, but the row is not a valid UUID, so Postgres
     // rejects it after the tables were emptied inside the transaction.
-    let script = "-- Xenon Sync backup\n-- format: 1\n-- server_version: 1.0.0\n-- migration_version: 4\n-- created_at: 2026-11-13T00:00:00Z\n\nCOPY public.\"users\" (\"id\", \"email\") FROM stdin;\nnot-a-uuid\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n";
-    let name = write_script(dir.path(), script, t(0));
+    let script = baseline_script().replace("00000000-0000-0000-0000-000000000001", "not-a-uuid");
+    let name = write_script(dir.path(), &script, t(0));
 
     let err = restore::run(&pool, &config, Some(&name), t(5), |_| Ok(true))
         .await
@@ -656,14 +670,14 @@ async fn files_that_cannot_be_trusted_are_refused_before_any_change(pool: PgPool
     refused.push(("not a backup", junk));
 
     // Taken by a newer server.
-    let newer = script.replace("-- migration_version: 4", "-- migration_version: 999");
+    let newer = script.replace("-- migration_version: 1", "-- migration_version: 999");
     refused.push((
         "newer than the binary",
         write_script(dir.path(), &newer, t(4)),
     ));
 
     // Not a schema version this server ever had.
-    let unknown = script.replace("-- migration_version: 4", "-- migration_version: 0");
+    let unknown = script.replace("-- migration_version: 1", "-- migration_version: 0");
     refused.push(("unknown version", write_script(dir.path(), &unknown, t(5))));
 
     // Row counts that disagree with the data.
@@ -698,78 +712,112 @@ async fn files_that_cannot_be_trusted_are_refused_before_any_change(pool: PgPool
     assert_eq!(fingerprint(&pool).await, before);
 }
 
+#[sqlx::test(migrations = false)]
+async fn startup_records_the_baseline_once(pool: PgPool) {
+    database::run_migrations(&pool).await.unwrap();
+    let history = || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT row_to_json(m)::text FROM _sqlx_migrations m ORDER BY version",
+        )
+        .fetch_all(&pool)
+    };
+    let first = history().await.unwrap();
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(versions, [1]);
+    let id = insert_user(&pool, "kept@example.com").await;
+    database::run_migrations(&pool).await.unwrap();
+    assert_eq!(history().await.unwrap(), first);
+    let kept: Uuid = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, id);
+}
+
+#[sqlx::test(migrations = false)]
+async fn restore_rejects_a_different_database_checksum_before_confirmation(pool: PgPool) {
+    // Let SQLx record a real but incompatible version with data to protect.
+    let dir = TempDir::new();
+    std::fs::write(
+        dir.path().join("0001_other.sql"),
+        "CREATE TABLE retained (id INT PRIMARY KEY); INSERT INTO retained VALUES (42);",
+    )
+    .unwrap();
+    sqlx::migrate::Migrator::new(dir.path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let before = fingerprint(&pool).await;
+    let name = write_script(dir.path(), &baseline_script(), t(0));
+    let err = restore::run(
+        &pool,
+        &backup_config(dir.path(), 7),
+        Some(&name),
+        t(5),
+        never_asked,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("database migration checksum"),
+        "{err:#}"
+    );
+    assert_eq!(fingerprint(&pool).await, before);
+    assert_eq!(file_count(dir.path(), Kind::PreRestore), 0);
+}
+
 #[sqlx::test(migrations = "./migrations")]
-async fn a_backup_of_an_older_schema_is_restored_by_a_newer_server(pool: PgPool) {
-    seed(&pool, 3).await;
+async fn restore_rejects_a_different_backup_checksum_before_confirmation(pool: PgPool) {
+    let dir = TempDir::new();
+    insert_user(&pool, "kept@example.com").await;
+    let before = fingerprint(&pool).await;
+    let script =
+        baseline_script().replace("-- migration_checksum: ", "-- migration_checksum: wrong");
+    let name = write_script(dir.path(), &script, t(0));
+    let err = restore::run(
+        &pool,
+        &backup_config(dir.path(), 7),
+        Some(&name),
+        t(5),
+        never_asked,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("backup migration checksum"),
+        "{err:#}"
+    );
+    assert_eq!(fingerprint(&pool).await, before);
+    assert_eq!(file_count(dir.path(), Kind::PreRestore), 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn restore_rechecks_the_schema_after_confirmation(pool: PgPool) {
     let dir = TempDir::new();
     let config = backup_config(dir.path(), 7);
-
-    // Take the database back to schema version 2 (before the recovery
-    // safeguards and the rulesets), as a server that old would have it.
-    for statement in [
-        "DROP TABLE sync_ruleset_assignments, sync_rulesets",
-        "DROP TABLE auth_request_approvals",
-        "ALTER TABLE users DROP COLUMN recovery_code_confirmed_at",
-        "ALTER TABLE auth_requests DROP CONSTRAINT auth_requests_kind_check",
-        "ALTER TABLE auth_requests ADD CONSTRAINT auth_requests_kind_check CHECK (kind IN ('web', 'device'))",
-        "DELETE FROM _sqlx_migrations WHERE version IN (3, 4)",
-    ] {
-        sqlx::query(statement).execute(&pool).await.unwrap();
-    }
-    let version_two = fingerprint(&pool).await;
     let path = manual_backup(&pool, dir.path(), t(0)).await;
-    assert!(read_script(&path).contains("-- migration_version: 2\n"));
-
-    // The newer server upgrades the database, and the data moves on.
-    database::run_migrations(&pool).await.unwrap();
-    insert_user(&pool, "later@example.com").await;
-
-    let report = restore::run(&pool, &config, None, t(60), |_| Ok(true))
-        .await
+    let script = read_script(&path);
+    let version = script
+        .lines()
+        .find(|line| line.starts_with("-- migration_version: "))
         .unwrap();
-    assert!(report.rebuilt_schema);
-    assert!(report.safety_backup.is_some());
-
-    // The schema is the current one again, holding the old data.
-    let mut conn = pool.acquire().await.unwrap();
-    assert_eq!(
-        catalog::migration_version(&mut conn).await.unwrap(),
-        Some(4)
-    );
-    drop(conn);
-    let after = fingerprint(&pool).await;
-    for (table, rows) in &version_two {
-        if table == "users" {
-            // The version 3 column exists again, empty.
-            assert_eq!(rows.len(), after[table].len());
-            assert!(after[table]
-                .iter()
-                .all(|r| r.contains("\"recovery_code_confirmed_at\":null")));
-            continue;
-        }
-        assert_eq!(&after[table], rows, "{table}");
-    }
-    assert!(after.contains_key("auth_request_approvals"));
-
-    // The rulesets migration ran over the restored data: every account has
-    // its empty Default and every device is in it.
-    let defaults: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_rulesets WHERE is_default")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(defaults, users);
-    let unassigned: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM devices d WHERE revoked_at IS NULL AND NOT EXISTS (
-             SELECT 1 FROM sync_ruleset_assignments a WHERE a.device_id = d.id)",
-    )
-    .fetch_one(&pool)
+    let changed = script.replacen(version, "-- migration_version: 0", 1);
+    insert_user(&pool, "kept@example.com").await;
+    let before = fingerprint(&pool).await;
+    let err = restore::run(&pool, &config, None, t(5), |_| {
+        std::fs::write(&path, pipeline::seal_bytes(changed.as_bytes(), KEY)?)?;
+        Ok(true)
+    })
     .await
-    .unwrap();
-    assert_eq!(unassigned, 0);
+    .unwrap_err();
+    assert!(err.to_string().contains("schema version 0"), "{err:#}");
+    assert_eq!(fingerprint(&pool).await, before);
 }
 
 #[sqlx::test(migrations = "./migrations")]
