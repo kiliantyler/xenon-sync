@@ -281,7 +281,7 @@ fn baseline_script() -> String {
         "../migrations/0001_init.sql"
     )));
     format!(
-        "-- Xenon Sync backup\n-- format: 1\n-- server_version: 1.0.0\n-- migration_version: 1\n\
+        "-- Xenon Sync backup\n-- format: 2\n-- server_version: 1.0.0\n-- migration_version: 1\n\
          -- migration_checksum: {checksum}\n-- created_at: 2026-11-13T00:00:00Z\n\n\
          COPY public.\"users\" (\"id\", \"email\") FROM stdin;\n\
          00000000-0000-0000-0000-000000000001\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n"
@@ -296,9 +296,11 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
     let dir = TempDir::new();
     let path = manual_backup(&pool, dir.path(), t(30)).await;
 
+    let script = read_script(&path);
+    assert!(script.starts_with("-- Xenon Sync backup\n-- format: 2\n"));
     assert_eq!(
         path.file_name().unwrap().to_str().unwrap(),
-        "xenonsync-backup-20261113T003000Z-manual.sql.zst.age"
+        "xenonsync-backup-v2-20261113T003000Z-manual.sql.zst.age"
     );
     let raw = std::fs::read(&path).unwrap();
     assert!(raw.starts_with(b"age-encryption.org/v1"));
@@ -307,8 +309,6 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
         "the file must be encrypted"
     );
 
-    let script = read_script(&path);
-    assert!(script.starts_with("-- Xenon Sync backup\n-- format: 1\n"));
     assert!(script.contains("-- migration_version: 1\n"));
     assert!(script.contains("COPY public.\"users\" ("));
     assert!(script.contains("FROM stdin;\n"));
@@ -363,17 +363,14 @@ async fn leftover_partial_files_are_removed_at_the_next_run(pool: PgPool) {
     let dir = TempDir::new();
     let stale = dir
         .path()
-        .join("xenonsync-backup-20261112T030000Z.sql.zst.age.partial");
+        .join("xenonsync-backup-v2-20261112T030000Z.sql.zst.age.partial");
     let foreign = dir.path().join("notes.partial");
     std::fs::write(&stale, b"half").unwrap();
     std::fs::write(&foreign, b"mine").unwrap();
 
     manual_backup(&pool, dir.path(), t(0)).await;
     assert!(!stale.exists());
-    assert!(
-        foreign.exists(),
-        "only xenonsync-backup-* files are touched"
-    );
+    assert!(foreign.exists(), "only current-format partials are touched");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -475,6 +472,15 @@ async fn round_trip_into_an_empty_database_and_sequences_continue(pool: PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn round_trip_into_a_database_without_a_schema(pool: PgPool) {
+    restore_into_fresh_database(pool, false).await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn restore_initializes_an_empty_sqlx_history(pool: PgPool) {
+    restore_into_fresh_database(pool, true).await;
+}
+
+async fn restore_into_fresh_database(pool: PgPool, inspected: bool) {
     seed(&pool, 3).await;
     let dir = TempDir::new();
     let before = fingerprint(&pool).await;
@@ -496,6 +502,13 @@ async fn round_trip_into_a_database_without_a_schema(pool: PgPool) {
     .execute(&mut *conn)
     .await
     .unwrap();
+    if inspected {
+        // sqlx migrate info creates the history table without applying the schema.
+        use sqlx::migrate::Migrate;
+        conn.ensure_migrations_table(catalog::MIGRATIONS_TABLE)
+            .await
+            .unwrap();
+    }
     drop(conn);
 
     let report = restore::run(
@@ -992,8 +1005,18 @@ async fn the_first_start_takes_a_first_backup(pool: PgPool) {
     let dir = TempDir::new();
     let state = state_for(pool.clone(), backup_config(dir.path(), 7));
     let cron = scheduler::parse_cron("0 3 * * *").unwrap();
-    assert!(scheduler::catch_up(&state, &cron, t(10 * 60)).await);
-    assert_eq!(file_count(dir.path(), Kind::Scheduled), 1);
+    // A scheduled backup from the previous format covers today's slot by
+    // timestamp alone, but cannot restore this database.
+    let previous = dir
+        .path()
+        .join("xenonsync-backup-20261113T030000Z.sql.zst.age");
+    std::fs::write(&previous, b"prior format").unwrap();
+    let now = t(10 * 60);
+    assert!(scheduler::catch_up(&state, &cron, now).await);
+    let files = files::list(dir.path()).unwrap();
+    assert_eq!(files::newest_scheduled(&files).unwrap().created_at, now);
+    assert_eq!(files.len(), 1);
+    assert_eq!(std::fs::read(previous).unwrap(), b"prior format");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1032,8 +1055,9 @@ async fn pruning_keeps_exactly_the_configured_number_and_leaves_foreign_files(po
     let config = backup_config(dir.path(), 3);
     let foreign = [
         "notes.txt",
-        "xenonsync-backup-notes.txt",
-        "xenonsync-backup-20200101T000000Z.sql",
+        "xenonsync-backup-v2-notes.txt",
+        "xenonsync-backup-20261113T030000Z.sql.zst.age",
+        "xenonsync-backup-v2-20200101T000000Z.sql",
     ];
     for name in foreign {
         std::fs::write(dir.path().join(name), b"mine").unwrap();

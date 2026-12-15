@@ -164,6 +164,10 @@ pub async fn migration_version(conn: &mut PgConnection) -> anyhow::Result<Option
     )
     .fetch_all(conn)
     .await?;
+    // Running sqlx migrate info on an empty database creates this table.
+    if applied.is_empty() {
+        return Ok(None);
+    }
     let expected = crate::database::MIGRATOR.iter();
     if applied.len() != expected.len() {
         bail!("database migration history does not match this server");

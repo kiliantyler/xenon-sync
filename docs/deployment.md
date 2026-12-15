@@ -475,10 +475,15 @@ that leave the host, not a compromised host.
 ### What gets written
 
 ```
-/backups/xenonsync-backup-20261113T030000Z.sql.zst.age            scheduled
-/backups/xenonsync-backup-20261113T030000Z-manual.sql.zst.age     backup-now
-/backups/xenonsync-backup-20261113T030000Z-prerestore.sql.zst.age before a restore
+/backups/xenonsync-backup-v2-20261113T030000Z.sql.zst.age            scheduled
+/backups/xenonsync-backup-v2-20261113T030000Z-manual.sql.zst.age     backup-now
+/backups/xenonsync-backup-v2-20261113T030000Z-prerestore.sql.zst.age before a restore
 ```
+
+The `v2` marker identifies the backup format. The database schema is version 1.
+Startup catch-up, automatic restore selection and retention only consider
+files in the current format. Keep pre-release copies separate. Renaming
+an old file cannot make it compatible.
 
 Each file is one consistent snapshot of every table (taken while sync keeps
 running), compressed with zstd and encrypted with
@@ -566,7 +571,7 @@ are not locked in. Into a database that already has the schema (start the
 server once, then stop it):
 
 ```bash
-age -d xenonsync-backup-20261113T030000Z.sql.zst.age | zstd -dc | psql -U xenonsync xenonsync
+age -d xenonsync-backup-v2-20261113T030000Z.sql.zst.age | zstd -dc | psql -U xenonsync xenonsync
 ```
 
 `age` asks for `BACKUP_ENCRYPTION_KEY` as the passphrase.

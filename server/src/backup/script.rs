@@ -1,7 +1,7 @@
 // The text inside a backup file: a `psql`-loadable data script.
 //
 //   -- Xenon Sync backup
-//   -- format: 1
+//   -- format: 2
 //   -- server_version: 1.0.0
 //   -- migration_version: 1
 //   -- migration_checksum: <base64 SQLx checksum>
@@ -26,7 +26,9 @@ use anyhow::{anyhow, bail, Context};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 /// Bumped when the layout changes in a way an older reader cannot handle.
-pub const FORMAT_VERSION: u32 = 1;
+/// Format 2 requires the SQLx checksum. Older readers must reject the file
+/// before interpreting the new baseline as a different version 1 schema.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// COPY rows are forwarded in chunks of about this size.
 const DATA_CHUNK_BYTES: usize = 64 * 1024;
@@ -552,12 +554,12 @@ mod tests {
     #[test]
     fn rejects_a_bad_or_newer_header() {
         let body = good_body().replacen("stdin;\n\n", "stdin;\n", 1);
-        let newer = good_script().replace("-- format: 1", "-- format: 2");
+        let newer = good_script().replace("-- format: 2", "-- format: 999");
         assert!(parse_str(&newer)
             .unwrap_err()
             .to_string()
             .contains("newer than this server"));
-        let unknown = good_script().replace("-- format: 1", "-- format: 0");
+        let unknown = good_script().replace("-- format: 2", "-- format: 0");
         assert!(parse_str(&unknown).is_err(), "unknown backup format");
         let no_version = good_script().replace("-- migration_version: 1\n", "");
         assert!(parse_str(&no_version).is_err());
