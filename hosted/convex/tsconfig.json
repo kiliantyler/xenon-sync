@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "allowJs": true, "noEmit": true, "target": "ESNext" },
+  "include": ["./**/*"],
+  "exclude": ["./_generated"]
+}

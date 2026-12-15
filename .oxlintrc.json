@@ -19,6 +19,7 @@
     }
   },
   "ignorePatterns": [
+    "hosted/convex/_generated/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/dist-firefox/**"

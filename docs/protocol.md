@@ -1583,6 +1583,41 @@ may manage credentials and request its account inventory, but cannot grant
 itself content access. Custom keeps §7, including password prelogin, device
 approval, recovery and its dashboard's read-only snapshot.
 
+#### Hosted account API
+
+The hosted workspace implements the account part of the profile. Its
+public Convex query `version:version` returns the §18.1 descriptor. The
+transport identifies the target profile. Replication, file publication,
+pairing, email and lifecycle flows are separate work. Do not enable a
+hosted sync client against this account service alone.
+
+Use the deployment's HTTP actions endpoint with HTTPS, no redirects
+and JSON POST bodies of at most 16 KiB under `/api/xenon/v1/accounts/`.
+Only the configured web origin is allowed. Native clients may omit the
+HTTP Origin header. Both must supply the exact expected origin in WebAuthn
+client data. Values use unpadded base64url and expiry uses Unix milliseconds.
+
+| Path | Request | Success (200) |
+| --- | --- | --- |
+| `begin` | Only `purpose`, either `register` or `login` | WebAuthn creation or request options. Registration uses a random user handle. Login has no account hint. |
+| `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. |
+| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `deviceLimit`, `remainingBytes` under the account limit. No grant, key or credential data. |
+| `logout` | Same as inventory | Empty object. This session is invalid immediately. |
+
+An invalid proof, origin, session or request returns 401. Closed signup
+returns 403 at `begin`. The descriptor reports registration disabled when
+the account cap or public allowance is full. Both `begin` and `finish`
+check capacity and return 409 if full. Issued options reserve no slot.
+
+An explicit 429 from `finish` means the request window was exhausted
+**before** challenge consumption. Wait for the next window and retry the
+identical `finish` request if its challenge is still valid. For an expired
+challenge or a rejected proof, restart the ceremony. If a registration
+response was lost, try discoverable sign-in first. Never replay an
+enrollment with an unknown outcome or assume it created a vault.
+
+#### Hosted collection scope
+
 Hosted admits encrypted bookmarks and folders, opt-in device-scoped tabs,
 windows and groups, encrypted settings and rules, and encrypted snapshots
 and restore points. Live Send Tab is separate. Only installed clients may

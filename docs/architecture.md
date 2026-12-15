@@ -170,7 +170,7 @@ the key hierarchy is in [`encryption.md`](encryption.md).
 
 ## Deployment Topology
 
-A single Docker Compose stack: `server` + `web` + `postgres`, with TLS handled
+The custom profile runs a single Docker Compose stack: `server` + `web` + `postgres`, with TLS handled
 by a reverse proxy you run in front of `web`. The server and the dashboard can
 also be run without Docker. No third-party SaaS dependency of any kind.
 
@@ -184,7 +184,7 @@ can be advertised.
 
 | Profile | Transactional data | Encrypted files | Notifications | Availability |
 | --- | --- | --- | --- | --- |
-| Hosted, managed | Convex | Convex File Storage | Convex subscriptions | Planned |
+| Hosted, managed | Convex | Convex File Storage | Convex subscriptions | [Accounts only](deployment.md#managed-accounts), replication planned |
 | Custom, single Rust instance | PostgreSQL | Same database | WebSocket | Current default |
 | Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Planned |
 | Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Planned |

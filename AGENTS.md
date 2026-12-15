@@ -5,7 +5,7 @@ Before editing anything, read and apply the
 only what is local to this repository. A change to a shared rule goes to that page, not here.
 
 **Tracker.** Kanvil project `XSYNC`. Scopes:
-- `server`: the Rust sync API and WebSocket server, its migrations and SQLx cache (`server/`)
+- `server`: the Rust sync API and WebSocket server, its migrations and SQLx cache (`server/`), and the managed Convex account backend (`hosted/`)
 - `extension`: the Manifest V3 browser extension, the sync client (`extension/`)
 - `web`: the React dashboard (`web/`)
 - `tooling`: CI, release, scripts, Compose files and agent documentation (`.github/`, `docker-compose*.yml`, root files)

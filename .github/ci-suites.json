@@ -19,11 +19,17 @@
         "pnpm --dir web run typecheck"
       ]
     },
+    "hosted": {
+      "prePush": [
+        "pnpm exec maudecode-ci rules --config .github/test-rules/hosted.json",
+        "pnpm --dir hosted run typecheck"
+      ]
+    },
     "js": { "prePush": ["pnpm lint", "pnpm fmt:check"] }
   },
   "rules": [
     { "paths": [".github/workflows/ci.yml", ".github/ci-suites.json"], "suites": "*" },
-    { "paths": [".github/test-durations.json"], "suites": ["extension", "web"] },
+    { "paths": [".github/test-durations.json"], "suites": ["extension", "web", "hosted"] },
     { "paths": [".github/test-rules/server.json", ".github/test-rules/server-baseline.json"], "suites": ["server"] },
     { "paths": [".github/test-rules/extension.json", ".github/test-rules/extension-baseline.json"], "suites": ["extension"] },
     { "paths": [".github/test-rules/web.json", ".github/test-rules/web-baseline.json"], "suites": ["web"] },
@@ -47,6 +53,9 @@
       ],
       "suites": []
     },
+    { "paths": [".github/test-rules/hosted.json", ".github/test-rules/hosted-baseline.json"], "suites": ["hosted"] },
+    { "paths": ["hosted/**", "hosted/**/.*"], "suites": ["hosted", "js"] },
+    { "paths": ["web/src/vault/fixtures/protocol-v1.json"], "suites": ["hosted", "web", "js"] },
     { "paths": ["server/**", "server/.*", "server/.*/**"], "suites": ["server"] },
     { "paths": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".node-version"], "suites": "*" },
     { "paths": ["third-party-licenses.ts"], "suites": ["extension", "web", "js"] },

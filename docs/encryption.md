@@ -851,6 +851,31 @@ mail processor receives an unwrapped content key.
    replace the kit on success. Regeneration invalidates prior proofs and
    wraps. Neither support nor an email link can recover old content.
 
+#### Hosted account implementation
+
+The service uses 32 independent random bytes for each account handle,
+challenge and management token. It requests a discoverable ES256 passkey,
+user verification and no attestation. The account website and the associated
+Apple app share one relying party and its exact HTTPS origin. The
+[account API](protocol.md#hosted-account-api) consumes the challenge once
+in a transaction before verification and rechecks expiry at commit. A
+challenge expires after two minutes. The service stores SHA-256 digests
+of the encoded challenge and credential ID, the validated public key and
+signature counter. It checks the signed assertion, handle, origin, relying
+party, user presence, verification and counter on repeat login.
+
+Up to eight active management sessions per account expire independently
+after 15 minutes. Store only SHA-256 of the UTF-8 string
+`accountId:token` with scope, account binding and expiry. Recheck access
+on every use. A bounded sweep removes expired sessions, challenges and
+the service-wide minute counter. The service retains the aggregate number
+of public enrollments to enforce the deployment allowance. No source address or per-person request
+history is needed. No HTTP action creates a device grant. The internal
+grant store is for already approved enrollments. Account access cannot
+supply that authorization. Resource transactions check the device
+verifier, account binding, generation and expiry before reading receipts
+or charging account and global capacity.
+
 ### 10.2 Changes of trust
 
 A passkey or address change does not rotate content keys. Removing a device
