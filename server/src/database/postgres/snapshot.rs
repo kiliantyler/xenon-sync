@@ -159,6 +159,9 @@ pub(super) async fn compute_objects(
     // `OrderingKey` order is restored in `flush_object_group`.
     match ceiling {
         Some(c) => {
+            // Keep encrypted bookmark content separate from its deletion
+            // marker until load_active_tombstones checks the suffix. Folding
+            // the delete as a terminal winner here would erase the layers.
             let rows = sqlx::query_as!(
                 SnapshotSourceRow,
                 r#"
@@ -166,6 +169,8 @@ pub(super) async fn compute_objects(
                        lamport_timestamp, device_id, operation_id, created_at, visit_count
                 FROM sync_operations
                 WHERE user_id = $1 AND server_cursor > $2 AND server_cursor <= $3
+                  AND NOT (object_type IN ('bookmark','bookmarkFolder')
+                           AND operation_type = 'delete' AND encryption_version > 0)
                   AND (object_type <> 'historyVisit' OR $4::timestamptz IS NULL OR created_at >= $4::timestamptz)
                 ORDER BY object_type ASC, object_id ASC
                 "#,
@@ -212,14 +217,29 @@ pub(super) async fn compute_objects(
 pub(super) async fn load_active_tombstones<'e, E>(
     executor: E,
     user_id: Uuid,
+    ceiling: Option<i64>,
 ) -> AppResult<HashMap<(String, Uuid), OrderingKey>>
 where
     E: sqlx::PgExecutor<'e>,
 {
+    // A stored prefix must not discard the base of a later committed
+    // partial edit. Live reads and stats resolve the entire log.
     let tombstones = sqlx::query!(
-        "SELECT object_type, object_id, lamport_timestamp, device_id, operation_id \
-         FROM tombstones WHERE user_id = $1 AND active = true",
-        user_id
+        r#"
+        SELECT object_type, object_id, lamport_timestamp, device_id, operation_id
+        FROM tombstones t
+        WHERE user_id = $1 AND active
+          AND ($2::bigint IS NULL OR (
+            deleted_at_cursor <= $2 AND
+            (object_type NOT IN ('bookmark','bookmarkFolder') OR NOT EXISTS (
+              SELECT 1 FROM sync_operations o
+              WHERE o.user_id = t.user_id AND o.object_type = t.object_type
+                AND o.object_id = t.object_id AND o.server_cursor > $2
+            ))
+          ))
+        "#,
+        user_id,
+        ceiling
     )
     .fetch_all(executor)
     .await?

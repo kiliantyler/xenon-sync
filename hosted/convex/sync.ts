@@ -9,6 +9,7 @@ import {
   maxDevices,
   accountBytes,
   adjustUsage,
+  receiptBudget,
   authenticate,
   globalBytes,
 } from "./access";
@@ -190,8 +191,9 @@ export const append = mutation({
         reject("restore_required");
         continue;
       }
-      const reserve = (terminal(winner) ? 0 : cleanupBytes) - (prior && !terminal(prior) ? cleanupBytes : 0);
-      if (!(await adjustUsage(db, accountId, bytes(op), reserve))) {
+      // Reserve a receipt as well as bytes for each live object's cleanup.
+      const liveDelta = (terminal(winner) ? 0 : 1) - (prior && !terminal(prior) ? 1 : 0);
+      if (!(await adjustUsage(db, accountId, bytes(op), liveDelta * cleanupBytes, 1 + liveDelta))) {
         blocked = true;
         reject("storage_quota_exceeded");
         continue;
@@ -272,6 +274,9 @@ export const usage = query({
       used: v.number(),
       reserved: v.number(),
       remaining: v.number(),
+      receiptLimit: v.number(),
+      receiptSlots: v.number(),
+      remainingReceipts: v.number(),
       batchSize: v.number(),
       pageSize: v.number(),
     }),
@@ -282,8 +287,17 @@ export const usage = query({
     const capacity = await db.query("capacity").unique();
     const limit = accountBytes(),
       used = auth.account.usedBytes;
-    const remaining = capacity ? Math.min(available(auth.account, limit), available(capacity, globalBytes())) : 0;
-    return { limit, used, reserved: auth.account.reservedBytes ?? 0, remaining, batchSize, pageSize };
+    if (!capacity) return null;
+    const remaining = Math.min(available(auth.account, limit), available(capacity, globalBytes()));
+    return {
+      ...receiptBudget(auth.account, capacity),
+      limit,
+      used,
+      reserved: auth.account.reservedBytes ?? 0,
+      remaining,
+      batchSize,
+      pageSize,
+    };
   },
 });
 
@@ -391,7 +405,8 @@ export const compact = mutation({
         sweeping: !!old?.sweeping || (!!old?.hasEarlier && cutoff > prior),
       };
       if (old) await db.patch(old._id, state);
-      else await db.insert("snapshots", { accountId, objectId, objectType, ...state });
+      else
+        await db.insert("snapshots", { accountId, objectId, objectType, pageKey: await digest(owner._id), ...state });
       await db.delete(row._id);
       floor = entry.serverCursor;
     }
@@ -416,13 +431,13 @@ export const readSnapshot = query({
     if (!auth) return null;
     const snapshotCursor = auth.account.floor ?? 0;
     if (
-      (afterId !== undefined && (!uuid.test(afterId) || floor === undefined)) ||
+      (afterId !== undefined && (!/^[a-f0-9]{64}$/.test(afterId) || floor === undefined)) ||
       (floor !== undefined && floor !== snapshotCursor)
     )
       return null;
     const rows = await db
       .query("snapshots")
-      .withIndex("by_object", (q) => q.eq("accountId", args.accountId).gt("objectId", afterId ?? ""))
+      .withIndex("by_page", (q) => q.eq("accountId", args.accountId).gt("pageKey", afterId ?? ""))
       .take(4);
     const objects = rows
       .filter((row) => selected(auth.device, row.objectType))
@@ -433,7 +448,7 @@ export const readSnapshot = query({
         layers,
         hasEarlier,
       }));
-    return { snapshotCursor, objects, nextId: rows.length === 4 ? rows[3].objectId : null };
+    return { snapshotCursor, objects, nextId: rows.length === 4 ? rows[3].pageKey : null };
   },
 });
 

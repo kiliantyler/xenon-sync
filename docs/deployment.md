@@ -35,6 +35,12 @@ of the web build, tests and repository.
 | `XENON_MAX_DEVICES` | 8 enrolled devices per account, maximum 100. Grant expiry stops access. Removing the enrollment releases the slot. |
 | `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
 | `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These include the 256-byte cleanup reservation per live replicated object and exclude provider overhead. |
+| `XENON_ACCOUNT_RECEIPTS`, `XENON_GLOBAL_RECEIPTS` | 100,000 receipt slots per account and 10,000,000 across the deployment, including one cleanup slot per live object. |
+
+Each accepted operation consumes a receipt for the namespace lifetime.
+Monitor receipt headroom independently of payload bytes. A full budget
+still permits exact retries and reserved cleanup. Check provider capacity
+before increasing the limits. Deleting receipts invalidates replay proof.
 
 Use positive decimal integers for limits. Lowering capacity prevents new
 admissions above it and preserves existing records. Monitor the shared

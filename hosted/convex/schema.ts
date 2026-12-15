@@ -50,7 +50,7 @@ export const snapshot = {
   hasEarlier: v.boolean(),
   layers: v.array(record),
 };
-const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()) };
+const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()), receiptSlots: v.optional(v.number()) };
 export default defineSchema({
   operations: defineTable({ ...account, entry: record }).index("by_cursor", ["accountId", "entry.serverCursor"]),
   receipts: defineTable({ ...account, identity: v.string(), fingerprint: v.string() }).index("by_operation", [
@@ -66,8 +66,16 @@ export default defineSchema({
     lastCursor: v.number(),
     retired: v.boolean(),
   }).index("by_object", ["accountId", "objectId"]),
-  snapshots: defineTable({ ...account, ...snapshot, layerEpoch: v.number(), cutoff: v.string(), sweeping: v.boolean() })
+  snapshots: defineTable({
+    ...account,
+    ...snapshot,
+    pageKey: v.string(),
+    layerEpoch: v.number(),
+    cutoff: v.string(),
+    sweeping: v.boolean(),
+  })
     .index("by_object", ["accountId", "objectId"])
+    .index("by_page", ["accountId", "pageKey"])
     .index("by_sweep", ["sweeping"]),
   earlierLayers: defineTable({ ...account, objectId: v.string(), position: v.string(), entry: record }).index(
     "by_position",

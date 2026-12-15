@@ -974,6 +974,11 @@ Operations may be compacted only when:
    or beyond the operation, AND
 2. A snapshot exists that incorporates the operation's effect.
 
+Custom compaction only applies tombstones through the acknowledgement
+boundary. When an accepted bookmark edit still follows that boundary,
+keep the encrypted base for the remaining merge. Live snapshot reads
+and statistics resolve the entire log with current tombstones.
+
 Tombstones additionally require the configured safety retention period to
 have elapsed. Revoked devices never block compaction.
 
@@ -1723,9 +1728,15 @@ The public functions never issue grants.
   winning `delete` or `close`. Keep the entire encrypted cleanup envelope
   within 256 encoded bytes to guarantee admission at quota. Only the
   winning transition spends that reservation. A restore reserves again.
-  Retained tombstones still count against usage.
+  Retained tombstones still count against usage. The separate receipt
+  budget returns account `receiptLimit`, occupied `receiptSlots` and
+  `remainingReceipts` under both limits. Count each committed operation
+  and reserve one additional receipt per live object for cleanup.
+  Compaction does not release receipts. At either limit reject new
+  work with `storage_quota_exceeded` and keep identical retries available.
 - Start `sync:readSnapshot` without a page key. Each page scans four
-  objects. For each non-null `nextId`, continue with that `afterId` and
+  objects. Each non-null `nextId` is an opaque page key independent of
+  the object UUID. Continue with that key as `afterId` and
   the original `snapshotCursor` as `floor`. If the floor changes, discard
   the partial result and restart. Stage all pages before replacing local
   state, then pull after the snapshot cursor. Each object carries

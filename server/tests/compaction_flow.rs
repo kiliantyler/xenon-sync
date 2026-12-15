@@ -2027,3 +2027,46 @@ async fn snapshot_hands_over_the_chain_of_an_encrypted_object_and_compaction_kee
         ]
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn partial_compaction_keeps_the_base_for_a_winning_suffix_edit(pool: PgPool) {
+    let state = state_for(pool);
+    let server = server_for_state(state.clone());
+    let email = "partial-compaction@example.com";
+    register_and_login(&server, email).await;
+    let (_, token) = register_device(&server, email, "Writer").await;
+    let id = Uuid::now_v7();
+    let op = |seq, lamport, verb: &str| {
+        let mut row = encrypted_op("bookmark", id, verb, seq, verb);
+        row["lamportTimestamp"] = json!(lamport);
+        row
+    };
+    let create = op(1, 1, "create");
+    let base_id = create["operationId"].clone();
+    upload(&server, &token, create).await;
+    upload(&server, &token, op(2, 10, "move")).await;
+    sync_device(&server, &token).await;
+    upload(&server, &token, op(3, 5, "delete")).await;
+    let update = op(4, 6, "update");
+    let edit_id = update["operationId"].clone();
+    upload(&server, &token, update).await;
+
+    compaction::run_once(&state).await.unwrap();
+    download(&server, &token, 0)
+        .await
+        .assert_status(axum::http::StatusCode::CONFLICT);
+    let res = server
+        .get("/api/xenon/v1/sync/snapshot")
+        .authorization_bearer(&token)
+        .await;
+    res.assert_status_ok();
+    let snapshot: serde_json::Value = res.json();
+    assert_eq!(snapshot["snapshotCursor"], 4);
+    let object = &snapshot["objects"][0];
+    assert_eq!(
+        object["layers"][0]["operationId"], base_id,
+        "pruned the only complete bookmark"
+    );
+    assert_eq!(object["layers"][1]["operationId"], edit_id);
+    assert_eq!(object["operationType"], "move");
+}

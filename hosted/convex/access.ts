@@ -84,7 +84,17 @@ export function available(row: Doc<"accounts"> | Doc<"capacity">, limit: number)
   return Math.max(0, limit - row.usedBytes - (row.reservedBytes ?? 0));
 }
 
-export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: number, reserve = 0) {
+export function receiptBudget(account: Doc<"accounts">, capacity: Doc<"capacity">) {
+  const receiptLimit = limit("ACCOUNT_RECEIPTS", 100_000);
+  const receiptSlots = account.receiptSlots ?? 0;
+  const remainingReceipts = Math.max(
+    0,
+    Math.min(receiptLimit - receiptSlots, limit("GLOBAL_RECEIPTS", 10_000_000) - (capacity.receiptSlots ?? 0)),
+  );
+  return { receiptLimit, receiptSlots, remainingReceipts };
+}
+
+export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: number, reserve = 0, slots = 0) {
   const account = await findAccount(db, accountId);
   const capacity = await db.query("capacity").unique();
   if (!account || !capacity) throw Error("Missing usage");
@@ -93,8 +103,9 @@ export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: 
       reservedBytes = (row.reservedBytes ?? 0) + reserve;
     if (!Number.isSafeInteger(usedBytes) || !Number.isSafeInteger(reservedBytes) || usedBytes < 0 || reservedBytes < 0)
       throw Error("Invalid usage");
-    return { usedBytes, reservedBytes };
+    return { usedBytes, reservedBytes, receiptSlots: (row.receiptSlots ?? 0) + slots };
   };
+  if (slots > 0 && slots > receiptBudget(account, capacity).remainingReceipts) return false;
   const required = delta + reserve;
   if (required > available(account, accountBytes()) || required > available(capacity, globalBytes())) return false;
   await db.patch(account._id, change(account));

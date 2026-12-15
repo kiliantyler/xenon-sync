@@ -645,3 +645,38 @@ test("a partial update cannot revive a retired base without an explicit restore"
     edit.operationId,
   ]);
 });
+
+test.each(["ACCOUNT_RECEIPTS", "GLOBAL_RECEIPTS"])("replacement cannot recycle the %s budget", async (key) => {
+  const { t, a, b } = await setup();
+  vi.stubEnv("XENON_" + key, "3");
+  await t.mutation(api.sync.select, { ...a, collections: ["settings"] });
+  const first = operation(1, "settings", "set");
+  const second = operation(2, "settings", "set", first.objectId);
+  const third = operation(3, "settings", "set", first.objectId);
+  const remove = operation(4, "settings", "delete", first.objectId);
+  const append = (...operations: ReturnType<typeof operation>[]) => t.mutation(api.sync.append, { ...a, operations });
+  expect((await append(first, second))?.accepted).toHaveLength(2);
+  expect(await compact({ t, a, b }, 2)).toBe(2);
+  expect((await append(third))?.rejected).toEqual([
+    { operationId: third.operationId, reason: "storage_quota_exceeded" },
+  ]);
+  expect((await append(first))?.duplicate).toEqual([first.operationId]);
+  expect((await append(remove))?.accepted).toEqual([remove.operationId]);
+  expect(await t.query(api.sync.usage, a)).toMatchObject({ receiptSlots: 3, remainingReceipts: 0 });
+});
+
+test("snapshot continuation never exposes a deselected object ID", async () => {
+  const { t, a, b } = await replicas();
+  const operations = Array.from({ length: 5 }, (_, i) => operation(i + 1));
+  await t.mutation(api.sync.append, { ...a, operations });
+  await compact({ t, a, b }, 5);
+  await t.mutation(api.sync.select, { ...b, collections: [] });
+  const first = (await t.query(api.sync.readSnapshot, b))!;
+  expect(first.objects).toEqual([]);
+  expect(first.nextId).toBeTruthy();
+  expect(operations.map((op) => op.objectId)).not.toContain(first.nextId);
+  expect(await t.query(api.sync.readSnapshot, { ...b, afterId: first.nextId!, floor: 5 })).toMatchObject({
+    objects: [],
+    nextId: null,
+  });
+});
