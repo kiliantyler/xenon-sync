@@ -10,6 +10,7 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, Barrier};
 use uuid::Uuid;
 use xenon_sync_server::config::Config;
+use xenon_sync_server::notifications::Notifications;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::websocket::ConnectionRegistry;
 
@@ -373,7 +374,7 @@ async fn racing_register_survives_stale_unregister_cleanup() {
         let new_device_id = Uuid::new_v4();
 
         let (old_tx, _old_rx) = mpsc::channel::<String>(32);
-        let old_id = registry.register(user_id, old_device_id, old_tx);
+        let old_id = registry.register(user_id, old_device_id, i64::MAX, old_tx);
 
         // Start both tasks at the same time so they race.
         let barrier = Arc::new(Barrier::new(2));
@@ -393,7 +394,7 @@ async fn racing_register_survives_stale_unregister_cleanup() {
             let barrier = barrier.clone();
             tokio::spawn(async move {
                 barrier.wait().await;
-                registry.register(user_id, new_device_id, new_tx);
+                registry.register(user_id, new_device_id, i64::MAX, new_tx);
             })
         };
 
@@ -421,7 +422,7 @@ async fn racing_register_survives_stale_disconnect_device_cleanup() {
         let new_device_id = Uuid::new_v4();
 
         let (old_tx, mut old_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, old_device_id, old_tx);
+        registry.register(user_id, old_device_id, i64::MAX, old_tx);
 
         let barrier = Arc::new(Barrier::new(2));
 
@@ -440,7 +441,7 @@ async fn racing_register_survives_stale_disconnect_device_cleanup() {
             let barrier = barrier.clone();
             tokio::spawn(async move {
                 barrier.wait().await;
-                registry.register(user_id, new_device_id, new_tx);
+                registry.register(user_id, new_device_id, i64::MAX, new_tx);
             })
         };
 

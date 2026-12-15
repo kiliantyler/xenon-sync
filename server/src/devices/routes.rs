@@ -23,6 +23,7 @@ use crate::middleware::rate_limit::{
     enforce, DEVICE_REGISTER_EMAIL_LIMIT, DEVICE_REGISTER_LIMIT, TAB_SEND_LIMIT,
     TOKEN_REFRESH_AUTHENTICATED_LIMIT, TOKEN_REFRESH_IP_LIMIT, TOKEN_REFRESH_LIMIT,
 };
+use crate::notifications::Delivery;
 use crate::state::AppState;
 
 use super::model::{DeviceListEntry, DevicePublic};
@@ -513,7 +514,7 @@ async fn list_devices(
     .fetch_all(&state.db)
     .await?;
 
-    let online = state.ws_registry.online_device_ids(user.user_id);
+    let online = state.notifications().online_device_ids(user.user_id);
     let devices = devices
         .into_iter()
         .map(|device| DeviceListEntry {
@@ -590,20 +591,12 @@ async fn send_tab(
         return Err(AppError::Validation("envelope is too large".into()));
     }
 
-    // `fromDeviceId` comes from the token, never from the body.
-    let frame = serde_json::json!({
-        "type": "tab_send",
-        "id": req.id,
-        "fromDeviceId": device.device_id,
-        "envelope": req.envelope,
-    })
-    .to_string();
-
-    let delivered = state
-        .ws_registry
-        .send_to_device(device.user_id, target_id, frame);
-
-    Ok(Json(SendTabResponse { delivered }))
+    let outcome = state
+        .notifications()
+        .send_tab(&device, target_id, req.id, req.envelope);
+    Ok(Json(SendTabResponse {
+        delivered: outcome == Delivery::Delivered,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -678,7 +671,7 @@ async fn revoke_device(
     );
 
     // Close any open websocket for this device too.
-    state.ws_registry.disconnect_device(user.user_id, id);
+    state.notifications().disconnect_device(user.user_id, id);
 
     crate::audit::log(&state, Some(user.user_id), Some(id), "device_revoked").await;
 
@@ -734,7 +727,7 @@ async fn revoke_self(
         false,
     );
     state
-        .ws_registry
+        .notifications()
         .disconnect_device(device.user_id, device.device_id);
 
     crate::audit::log(
@@ -780,7 +773,7 @@ async fn revoke_device_for_token_reuse(state: &AppState, user_id: Uuid, device_i
         false,
     );
 
-    state.ws_registry.disconnect_device(user_id, device_id);
+    state.notifications().disconnect_device(user_id, device_id);
 
     crate::audit::log(
         state,

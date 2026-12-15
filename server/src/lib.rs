@@ -9,6 +9,7 @@ pub mod devices;
 pub mod error;
 pub mod housekeeping;
 pub mod middleware;
+pub mod notifications;
 pub mod restore_points;
 pub mod rulesets;
 pub mod state;

@@ -9,22 +9,32 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use chrono::Utc;
 use dashmap::DashMap;
+use futures::{Sink, SinkExt};
 use serde::Serialize;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::auth::extractors::{cached_device_active, write_device_revocation_cache_entry};
+use crate::auth::model::AuthenticatedDevice;
 use crate::error::AppError;
 use crate::middleware::client_ip::{client_ip, rate_limit_ip_key};
 use crate::middleware::rate_limit::{
     enforce, enforce_with_retry_after, WEBSOCKET_CONNECT_LIMIT, WEBSOCKET_HANDSHAKE_LIMIT,
 };
+use crate::notifications::{Delivery, Notifications};
 use crate::state::AppState;
 
 struct Connection {
     id: u64,
     device_id: Uuid,
+    expires_at: i64,
     sender: mpsc::Sender<String>,
+}
+
+impl Connection {
+    fn active(&self) -> bool {
+        !self.sender.is_closed() && self.expires_at > Utc::now().timestamp()
+    }
 }
 
 /// Connected websocket senders per user, used to push "changes_available".
@@ -43,8 +53,15 @@ impl ConnectionRegistry {
         }
     }
 
+    /// `expires_at` is the device token expiry in Unix seconds.
     /// Returns a connection id. Pass it to `unregister` when the socket closes.
-    pub fn register(&self, user_id: Uuid, device_id: Uuid, sender: mpsc::Sender<String>) -> u64 {
+    pub fn register(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+        expires_at: i64,
+        sender: mpsc::Sender<String>,
+    ) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut entry = self.connections.entry(user_id).or_default();
         // Drop any old connection for this device first. Dropping its
@@ -54,6 +71,7 @@ impl ConnectionRegistry {
         entry.push(Connection {
             id,
             device_id,
+            expires_at,
             sender,
         });
         id
@@ -63,15 +81,6 @@ impl ConnectionRegistry {
     /// Called on every exit from `handle_socket`, including ping timeouts.
     pub fn unregister(&self, user_id: Uuid, id: u64) {
         self.remove_connections(user_id, |c| c.id == id);
-    }
-
-    /// Closes all connections for `device_id`. Called from `revoke_device`.
-    ///
-    /// Dropping the sender makes `rx.recv()` return `None` in
-    /// `handle_socket`, which then exits and unregisters. No other signal
-    /// is needed.
-    pub fn disconnect_device(&self, user_id: Uuid, device_id: Uuid) {
-        self.remove_connections(user_id, |c| c.device_id == device_id);
     }
 
     /// Removes the user's connections matching `matches`, and the user's
@@ -89,75 +98,90 @@ impl ConnectionRegistry {
         }
     }
 
-    /// `exclude_device_id` skips the device that uploaded; it already knows.
-    pub fn notify_changes(&self, user_id: Uuid, cursor: i64, exclude_device_id: Option<Uuid>) {
+    fn broadcast(&self, user_id: Uuid, matches: impl Fn(Uuid) -> bool, frame: impl Serialize) {
         if let Some(conns) = self.connections.get(&user_id) {
-            let msg = serde_json::to_string(&ChangesAvailable {
-                r#type: "changes_available",
-                cursor,
-            })
-            .unwrap_or_default();
-            for conn in conns.iter() {
-                if Some(conn.device_id) == exclude_device_id {
-                    continue;
-                }
-                // Send can fail if the connection is closing (its task will
-                // unregister it) or the channel is full (fine, it's only a
-                // "go poll" hint). `try_send` never blocks.
+            let msg = serde_json::to_string(&frame).expect("serializable notification");
+            for conn in conns.iter().filter(|c| matches(c.device_id) && c.active()) {
+                // A full channel may lose a hint. Never block another device.
                 let _ = conn.sender.try_send(msg.clone());
             }
         }
     }
 
-    /// Pushes `msg` to one connected device of the user (send-tab,
-    /// docs/protocol.md §12.5). Returns `false` if the device has no open
-    /// socket or its channel is full: nothing is held for later.
-    pub fn send_to_device(&self, user_id: Uuid, device_id: Uuid, msg: String) -> bool {
-        let Some(conns) = self.connections.get(&user_id) else {
-            return false;
-        };
-        conns
-            .iter()
-            .find(|c| c.device_id == device_id)
-            .is_some_and(|c| c.sender.try_send(msg).is_ok())
+    fn send_to_device(&self, user_id: Uuid, device_id: Uuid, msg: String) -> bool {
+        self.connections.get(&user_id).is_some_and(|conns| {
+            conns
+                .iter()
+                .find(|c| c.device_id == device_id)
+                .is_some_and(|c| c.active() && c.sender.try_send(msg).is_ok())
+        })
+    }
+}
+
+impl Notifications for ConnectionRegistry {
+    fn disconnect_device(&self, user_id: Uuid, device_id: Uuid) {
+        self.remove_connections(user_id, |c| c.device_id == device_id);
     }
 
-    /// Devices of the user that currently have an open socket.
-    pub fn online_device_ids(&self, user_id: Uuid) -> Vec<Uuid> {
+    fn notify_changes(&self, user_id: Uuid, cursor: i64, exclude_device_id: Option<Uuid>) {
+        self.broadcast(
+            user_id,
+            |id| Some(id) != exclude_device_id,
+            ChangesAvailable {
+                r#type: "changes_available",
+                cursor,
+            },
+        );
+    }
+
+    fn send_tab(
+        &self,
+        sender: &AuthenticatedDevice,
+        target: Uuid,
+        id: Uuid,
+        envelope: serde_json::Value,
+    ) -> Delivery {
+        let frame = serde_json::json!({
+            "type": "tab_send",
+            "id": id,
+            "fromDeviceId": sender.device_id,
+            "envelope": envelope,
+        });
+        if self.send_to_device(sender.user_id, target, frame.to_string()) {
+            Delivery::Delivered
+        } else {
+            Delivery::Unavailable
+        }
+    }
+
+    fn online_device_ids(&self, user_id: Uuid) -> Vec<Uuid> {
         self.connections
             .get(&user_id)
-            .map(|conns| conns.iter().map(|c| c.device_id).collect())
+            .map(|conns| {
+                conns
+                    .iter()
+                    .filter(|c| c.active())
+                    .map(|c| c.device_id)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
-    /// Tells the given devices of the user that a ruleset they depend on
-    /// changed (docs/protocol.md §17). Only a hint, like `changes_available`:
-    /// devices also compare their ruleset revisions each sync cycle.
-    pub fn notify_ruleset_changed(&self, user_id: Uuid, device_ids: &[Uuid]) {
-        if device_ids.is_empty() {
-            return;
-        }
-        let targets: std::collections::HashSet<&Uuid> = device_ids.iter().collect();
-        if let Some(conns) = self.connections.get(&user_id) {
-            let msg = serde_json::json!({ "type": "ruleset_changed" }).to_string();
-            for conn in conns.iter() {
-                if targets.contains(&conn.device_id) {
-                    let _ = conn.sender.try_send(msg.clone());
-                }
-            }
-        }
+    fn notify_ruleset_changed(&self, user_id: Uuid, device_ids: &[Uuid]) {
+        let targets: std::collections::HashSet<_> = device_ids.iter().collect();
+        self.broadcast(
+            user_id,
+            |id| targets.contains(&id),
+            serde_json::json!({"type": "ruleset_changed"}),
+        );
     }
 
-    /// Tells every connected device of the user that a login-with-device
-    /// request is waiting (docs/protocol.md §7.4). Only a hint, like
-    /// `changes_available`: extensions also check on their periodic sync.
-    pub fn notify_auth_request(&self, user_id: Uuid) {
-        if let Some(conns) = self.connections.get(&user_id) {
-            let msg = serde_json::json!({ "type": "auth_request" }).to_string();
-            for conn in conns.iter() {
-                let _ = conn.sender.try_send(msg.clone());
-            }
-        }
+    fn notify_auth_request(&self, user_id: Uuid) {
+        self.broadcast(
+            user_id,
+            |_| true,
+            serde_json::json!({"type": "auth_request"}),
+        );
     }
 }
 
@@ -260,10 +284,35 @@ async fn send_with_timeout(
     }
 }
 
-/// Sends a close frame. axum 0.8 has no `WebSocket::close`: a close message is
-/// sent like any other, and the connection ends when the socket is dropped.
-async fn close_socket(socket: &mut WebSocket) {
-    let _ = socket.send(Message::Close(None)).await;
+/// The final status and close share one deadline. If either write stalls,
+/// drop the socket so the task can unregister without another write.
+async fn close_socket(
+    socket: &mut (impl Sink<Message> + Unpin),
+    timeout: Duration,
+    status: Option<serde_json::Value>,
+) {
+    let _ = tokio::time::timeout(timeout, async {
+        if let Some(frame) = status {
+            socket.send(Message::Text(frame.to_string().into())).await?;
+        }
+        socket.send(Message::Close(None)).await
+    })
+    .await;
+}
+
+async fn send_session_expired(socket: &mut (impl Sink<Message> + Unpin), timeout: Duration) {
+    close_socket(
+        socket,
+        timeout,
+        Some(serde_json::json!({"type": "session_expired"})),
+    )
+    .await;
+}
+
+// Dropping the last sender closes a replaced or revoked subscription,
+// but recv alone would still drain its buffered frames to the old socket.
+async fn next_live_frame(rx: &mut mpsc::Receiver<String>) -> Option<String> {
+    rx.recv().await.filter(|_| !rx.is_closed())
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
@@ -273,7 +322,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     let auth_result = tokio::time::timeout(std::time::Duration::from_secs(10), socket.recv()).await;
 
     let Ok(Some(Ok(Message::Text(token)))) = auth_result else {
-        close_socket(&mut socket).await;
+        close_socket(&mut socket, send_timeout, None).await;
         return;
     };
 
@@ -283,13 +332,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     ) {
         Ok(c) => c,
         Err(_) => {
-            let _ = send_with_timeout(
+            close_socket(
                 &mut socket,
-                Message::Text(serde_json::json!({"type": "auth_error"}).to_string().into()),
                 send_timeout,
+                Some(serde_json::json!({"type": "auth_error"})),
             )
             .await;
-            close_socket(&mut socket).await;
             return;
         }
     };
@@ -302,33 +350,36 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         &claims.sub.to_string(),
     ) {
         // Tell the client when to retry, so it doesn't reconnect in a loop.
-        let _ = send_with_timeout(
+        close_socket(
             &mut socket,
-            Message::Text(
-                serde_json::json!({
-                    "type": "rate_limited",
-                    "retryAfterMs": retry_after.as_millis() as u64,
-                })
-                .to_string()
-                .into(),
-            ),
             send_timeout,
+            Some(serde_json::json!({
+                "type": "rate_limited",
+                "retryAfterMs": retry_after.as_millis() as u64,
+            })),
         )
         .await;
-        close_socket(&mut socket).await;
         return;
     }
 
     // Make sure the device isn't revoked (cache first, like HTTP auth).
     if !device_is_active(&state, claims.sub, claims.user_id).await {
-        close_socket(&mut socket).await;
+        close_socket(&mut socket, send_timeout, None).await;
         return;
     }
 
-    // Bounded: messages are just "go poll" hints, so drop them if the client
-    // is slow.
+    // A slow consumer loses hints and reports unavailable for live tabs.
     let (tx, mut rx) = mpsc::channel::<String>(32);
-    let conn_id = state.ws_registry.register(claims.user_id, claims.sub, tx);
+    let conn_id = state
+        .ws_registry
+        .register(claims.user_id, claims.sub, claims.exp, tx);
+
+    // A revocation may have completed between the initial lookup and registration.
+    if cached_device_active(&state.device_revocation_cache, claims.sub) == Some(false) {
+        state.ws_registry.unregister(claims.user_id, conn_id);
+        close_socket(&mut socket, send_timeout, None).await;
+        return;
+    }
 
     let _ = send_with_timeout(
         &mut socket,
@@ -350,8 +401,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 
     loop {
         tokio::select! {
-            outgoing = rx.recv() => {
+            outgoing = next_live_frame(&mut rx) => {
                 match outgoing {
+                    Some(_) if claims.exp <= Utc::now().timestamp() => {
+                        send_session_expired(&mut socket, send_timeout).await;
+                        break;
+                    }
                     Some(msg) => {
                         if send_with_timeout(&mut socket, Message::Text(msg.into()), send_timeout)
                             .await
@@ -371,7 +426,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                     Some(Ok(Message::Text(_))) | Some(Ok(Message::Binary(_))) => {
                         // Clients shouldn't send data after auth. Close the
                         // connection.
-                        close_socket(&mut socket).await;
+                        close_socket(&mut socket, send_timeout, None).await;
                         break;
                     }
                     Some(Ok(Message::Ping(_))) => {} // axum answers Pings automatically
@@ -381,10 +436,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 if last_pong.elapsed() > pong_timeout {
                     break;
                 }
-                // On every tick, re-check token expiry and revocation so an
-                // open socket stops getting pushes once the device loses
-                // access. `claims.exp` was verified at connect, so a
-                // timestamp compare is enough.
+                // Retire idle sockets too, even without outgoing traffic.
                 let token_expired = claims.exp <= Utc::now().timestamp();
                 // `None` means the DB query failed, not that the device is
                 // revoked. Keep the socket and try again next tick.
@@ -394,15 +446,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                     None => false,
                 };
                 if token_expired || revoked {
-                    let _ = send_with_timeout(
-                        &mut socket,
-                        Message::Text(
-                            serde_json::json!({"type": "session_expired"}).to_string().into(),
-                        ),
-                        send_timeout,
-                    )
-                    .await;
-                    close_socket(&mut socket).await;
+                    send_session_expired(&mut socket, send_timeout).await;
                     break;
                 }
                 if send_with_timeout(&mut socket, Message::Ping(Bytes::new()), send_timeout)
@@ -423,6 +467,46 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn stalled_expiry_does_not_attempt_another_write() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        // The peer stops reading during the first flush. Record any further
+        // frame before returning an error so a regression cannot hang the test.
+        struct Stalled(Vec<Message>);
+        impl Sink<Message> for Stalled {
+            type Error = ();
+
+            fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn start_send(mut self: Pin<&mut Self>, frame: Message) -> Result<(), ()> {
+                self.0.push(frame);
+                Ok(())
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                if self.0.len() == 1 {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Err(()))
+                }
+            }
+
+            fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                self.poll_flush(cx)
+            }
+        }
+        let mut socket = Stalled(Vec::new());
+        send_session_expired(&mut socket, Duration::ZERO).await;
+        assert_eq!(
+            socket.0,
+            [Message::Text(r#"{"type":"session_expired"}"#.into())]
+        );
+    }
+
     // Like `revoke_device`: the connection is removed and its channel
     // closes, which is what makes `handle_socket` exit.
     #[tokio::test]
@@ -433,10 +517,10 @@ mod tests {
         let other_device_id = Uuid::new_v4();
 
         let (tx, mut rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
 
         let (other_tx, mut other_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, other_device_id, other_tx);
+        registry.register(user_id, other_device_id, i64::MAX, other_tx);
 
         registry.disconnect_device(user_id, device_id);
 
@@ -464,21 +548,22 @@ mod tests {
         let other_device_id = Uuid::new_v4();
 
         let (tx, mut rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
 
         let (other_tx, mut other_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, other_device_id, other_tx);
+        registry.register(user_id, other_device_id, i64::MAX, other_tx);
 
+        assert!(registry.send_to_device(user_id, device_id, "queued tab".into()));
         let (new_tx, mut new_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, new_tx);
+        registry.register(user_id, device_id, i64::MAX, new_tx);
 
-        // The old channel closed, so its `handle_socket` would exit.
-        assert_eq!(rx.recv().await, None);
+        // Neither the old socket nor its replacement gets the buffered tab.
+        assert_eq!(next_live_frame(&mut rx).await, None);
 
         // Only the new connection gets notifications.
         registry.notify_changes(user_id, 1, None);
         assert_eq!(
-            new_rx.recv().await.as_deref(),
+            next_live_frame(&mut new_rx).await.as_deref(),
             Some(r#"{"type":"changes_available","cursor":1}"#)
         );
 
@@ -496,7 +581,7 @@ mod tests {
         let device_id = Uuid::new_v4();
 
         let (tx, mut rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
 
         // Different user entirely — must not touch anything.
         registry.disconnect_device(Uuid::new_v4(), device_id);
@@ -510,6 +595,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn expired_subscription_is_unavailable_before_heartbeat() {
+        let registry = ConnectionRegistry::new();
+        let user = Uuid::new_v4();
+        let device = Uuid::new_v4();
+        let (tx, mut rx) = mpsc::channel(4);
+        registry.register(user, device, 0, tx);
+        assert!(!registry.send_to_device(user, device, "tab".into()));
+        registry.notify_changes(user, 1, None);
+        registry.notify_auth_request(user);
+        registry.notify_ruleset_changed(user, &[device]);
+        assert!(rx.try_recv().is_err());
+        assert!(registry.online_device_ids(user).is_empty());
+    }
+
     // Goes to the target only; absent devices and full channels return false.
     #[tokio::test]
     async fn send_to_device_reaches_only_the_target() {
@@ -519,9 +619,9 @@ mod tests {
         let other_device_id = Uuid::new_v4();
 
         let (tx, mut rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
         let (other_tx, mut other_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, other_device_id, other_tx);
+        registry.register(user_id, other_device_id, i64::MAX, other_tx);
 
         assert!(registry.send_to_device(user_id, device_id, "hello".into()));
         assert_eq!(rx.recv().await.as_deref(), Some("hello"));
@@ -539,7 +639,7 @@ mod tests {
         let device_id = Uuid::new_v4();
 
         let (tx, _rx) = mpsc::channel::<String>(1);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
 
         assert!(registry.send_to_device(user_id, device_id, "one".into()));
         assert!(!registry.send_to_device(user_id, device_id, "two".into()));
@@ -555,11 +655,11 @@ mod tests {
         assert!(registry.online_device_ids(user_id).is_empty());
 
         let (tx, _rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, device_id, tx);
+        registry.register(user_id, device_id, i64::MAX, tx);
         let (other_tx, _other_rx) = mpsc::channel::<String>(32);
-        registry.register(user_id, other_device_id, other_tx);
+        registry.register(user_id, other_device_id, i64::MAX, other_tx);
         let (stranger_tx, _stranger_rx) = mpsc::channel::<String>(32);
-        registry.register(Uuid::new_v4(), Uuid::new_v4(), stranger_tx);
+        registry.register(Uuid::new_v4(), Uuid::new_v4(), i64::MAX, stranger_tx);
 
         let mut online = registry.online_device_ids(user_id);
         online.sort();
@@ -567,7 +667,10 @@ mod tests {
         expected.sort();
         assert_eq!(online, expected);
 
-        registry.disconnect_device(user_id, device_id);
+        // A dropped receiver can precede the socket task's unregister.
+        drop(_rx);
         assert_eq!(registry.online_device_ids(user_id), vec![other_device_id]);
+        registry.disconnect_device(user_id, other_device_id);
+        assert!(registry.online_device_ids(user_id).is_empty());
     }
 }

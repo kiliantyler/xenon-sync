@@ -142,6 +142,73 @@ async fn register_login_and_device_flow(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn only_committed_uploads_notify_other_devices(pool: PgPool) {
+    let state = state_for_config(pool.clone(), test_config());
+    let server = server_for_state(state.clone());
+    let email = "notify@example.com";
+    register_and_login(&server, email).await;
+    let (_, token) = register_device(&server, email, "Writer").await;
+    let (reader, _) = register_device(&server, email, "Reader").await;
+    let writer = xenon_sync_server::auth::tokens::verify_device_access_token(
+        &state.config.jwt_signing_key,
+        &token,
+    )
+    .unwrap();
+    let subscribe = |device| {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        state
+            .ws_registry
+            .register(writer.user_id, device, i64::MAX, tx);
+        rx
+    };
+    let mut peer = subscribe(Uuid::parse_str(&reader).unwrap());
+    let mut origin = subscribe(writer.sub);
+    let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
+    let upload = || {
+        server
+            .post("/api/xenon/v1/sync/operations")
+            .add_header("x-protocol-version", "1")
+            .authorization_bearer(&token)
+            .json(&json!({ "operations": [op] }))
+    };
+
+    // The insert succeeds but COMMIT fails. Retry the identical write once
+    // the constraint is gone to prove the listener was active throughout.
+    sqlx::query(
+        "ALTER TABLE sync_operations ADD CONSTRAINT fail_commit
+        FOREIGN KEY (operation_id) REFERENCES devices(id) DEFERRABLE INITIALLY DEFERRED",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    upload()
+        .await
+        .assert_status(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        peer.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
+    sqlx::query("ALTER TABLE sync_operations DROP CONSTRAINT fail_commit")
+        .execute(&pool)
+        .await
+        .unwrap();
+    upload().await.assert_status_ok();
+    assert_eq!(
+        peer.try_recv().unwrap(),
+        r#"{"type":"changes_available","cursor":1}"#
+    );
+    upload().await.assert_status_ok();
+    assert_eq!(
+        peer.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
+    assert_eq!(
+        origin.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn duplicate_operation_upload_is_idempotent(pool: PgPool) {
     let server = server_for(pool);
     register_and_login(&server, "bob@example.com").await;

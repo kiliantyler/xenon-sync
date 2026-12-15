@@ -101,14 +101,16 @@ interface Step {
   abort?: boolean;
   bytes?: number;
   cursor?: number;
+  listener?: number;
+  loseReply?: boolean;
   generation?: number;
   flipFirstBit?: boolean;
 }
 type Operation = keyof typeof vectors.operations;
 
-// One account, one bookmark, one file, and one subscriber per trace.
+// One writer account, one bookmark, one file, and one subscriber per trace.
 // The quota includes pending uploads, so an append can race a reservation.
-function reference(limit: number) {
+function reference(limit: number, initiallyConnected = true) {
   const log: Operation[] = [];
   let head = 0;
   const sequences = new Map<string, number>();
@@ -116,7 +118,11 @@ function reference(limit: number) {
   let reserved = 0;
   let staged: Uint8Array<ArrayBuffer> | undefined;
   let published: Uint8Array | undefined;
-  let online = true;
+  let online = initiallyConnected;
+  let listener = online ? 1 : 0;
+  let otherAccount = false;
+  let pulls = 0;
+  let pairing: "pending" | "approved" | "expired" = "expired";
   let revoked = false;
   let generation = 1;
   const signals: number[] = [];
@@ -144,22 +150,45 @@ function reference(limit: number) {
     ) {
       winner = id;
     }
-    if (online && !revoked) signals.push(head);
+    if (online && !revoked && !otherAccount && op.device !== "b") signals.push(head);
     return "accepted";
   }
 
   function pull() {
+    pulls++;
+    // The second account is empty. Its cursor stays at zero.
+    if (otherAccount) return [];
     if (ack < floor) return "cursor_too_old";
     fetched = head;
     return log.slice(ack - floor);
   }
 
+  function disconnect() {
+    online = false;
+    inbox.length = 0;
+    signals.length = 0;
+    fetched = ack;
+    return "offline";
+  }
+
   return async (step: Step) => {
     const id = step.op as Operation;
-    const reader = ["pull", "apply", "hint", "reconnect", "snapshot", "receive"].includes(step.action);
-    const actor = step.as ?? (id ? vectors.operations[id].device : reader ? "b" : "a");
-    if (actor !== "a" && (actor !== "b" || revoked)) return "denied";
     if (step.generation !== undefined && step.generation !== generation) return "denied";
+    if (step.action === "pair" || step.action === "collect") {
+      // Only the requester has the one-time proof, even within the account.
+      if (step.as !== undefined && step.as !== "requester") return "denied";
+      if (step.action === "pair") pairing = "pending";
+      const result = pairing;
+      if (result === "approved") pairing = "expired";
+      return result;
+    }
+    const callback = ["pull", "apply", "hint", "snapshot", "receive", "requests", "restart"].includes(step.action);
+    if (callback && (!online || (step.listener !== undefined && step.listener !== listener))) return "ignored";
+    const reader = callback || ["switchAccount", "reconnect", "approve"].includes(step.action);
+    const actor = step.as ?? (id ? vectors.operations[id].device : reader ? "b" : "a");
+    // This trace has exactly one subscriber. A writer cannot reopen its listener.
+    if (reader && actor !== "b") return "denied";
+    if (actor !== "a" && (actor !== "b" || revoked)) return "denied";
     switch (step.action) {
       case "append":
         return append(id, step.abort === true);
@@ -167,19 +196,26 @@ function reference(limit: number) {
         return [used, reserved];
       case "signals":
         return signals.splice(0);
+      case "pullCount":
+        return pulls;
       case "disconnect":
-        online = false;
-        inbox.length = 0;
-        signals.length = 0;
-        fetched = ack;
-        return "offline";
+        return disconnect();
+      case "expireSubscription":
+        disconnect();
+        return "expired";
+      case "switchAccount":
+      case "restart":
       case "reconnect":
+        disconnect();
+        if (step.action === "switchAccount") otherAccount = !otherAccount;
+        listener++;
         online = true;
         return pull();
       case "hint":
       case "pull":
         return pull();
       case "apply":
+        if (otherAccount) return 0;
         ack = fetched;
         return ack;
       case "compact":
@@ -190,6 +226,7 @@ function reference(limit: number) {
         log.length = 0;
         return floor;
       case "snapshot":
+        if (otherAccount) return [0, null];
         ack = fetched = head;
         return [ack, winner && vectors.operations[winner].kind === "delete" ? "deleted" : winner];
       case "reserve":
@@ -223,17 +260,31 @@ function reference(limit: number) {
         published = undefined;
         return "removed";
       case "rotate":
+        // The one-use request and any approval belong to the old generation.
+        pairing = "expired";
         return ++generation;
       case "revoke":
         revoked = true;
-        signals.length = inbox.length = 0;
+        pairing = "expired";
+        disconnect();
         return "revoked";
       case "send":
-        if (!online || revoked) return "unavailable";
+        if (revoked || actor === "b") return "denied";
+        if (!online || otherAccount) return "unavailable";
         inbox.push("tab");
         return "delivered";
       case "receive":
         return inbox.splice(0);
+      case "requests":
+        return !otherAccount && pairing === "pending" ? ["pair"] : [];
+      case "approve":
+        if (!online || otherAccount) return "denied";
+        if (pairing !== "pending") return "expired";
+        pairing = "approved";
+        return step.loseReply ? disconnect() : pairing;
+      case "expirePair":
+        pairing = "expired";
+        return pairing;
       default:
         throw new Error(`Unknown protocol step: ${step.action}`);
     }
@@ -245,8 +296,8 @@ it.each(vectors.records)("$name", async (vector) => {
   expect(await openRecord(vector)).toEqual(vector.expect === "plaintext" ? plaintext : vector.expect);
 });
 
-it.each(vectors.traces)("$name", async ({ limit, steps }) => {
-  const run = reference(limit);
+it.each(vectors.traces)("$name", async ({ limit, steps, initiallyConnected }) => {
+  const run = reference(limit, initiallyConnected);
   for (const { expect: expected, ...input } of steps) {
     expect(await run(input), JSON.stringify(input)).toEqual(
       expected === "file" ? extension.bookmark.envelope.ciphertext : expected,

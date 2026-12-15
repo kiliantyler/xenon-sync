@@ -441,7 +441,9 @@ async fn delete_account(
             purged_at,
             false,
         );
-        state.ws_registry.disconnect_device(user.user_id, device_id);
+        state
+            .notifications()
+            .disconnect_device(user.user_id, device_id);
         // These two maps are never swept and are otherwise bounded by the
         // number of devices, so dropped devices must leave them.
         state.upload_locks.remove(&device_id);

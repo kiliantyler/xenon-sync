@@ -53,3 +53,9 @@ pub struct AppState {
     /// (see `crypto::ARGON2_CONCURRENCY_LIMIT`).
     pub argon2_semaphore: Arc<Semaphore>,
 }
+
+impl AppState {
+    pub(crate) fn notifications(&self) -> &dyn crate::notifications::Notifications {
+        self.ws_registry.as_ref()
+    }
+}

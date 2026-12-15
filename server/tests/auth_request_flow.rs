@@ -456,7 +456,7 @@ async fn creating_or_answering_a_request_pings_the_accounts_sockets(pool: PgPool
         .await
         .unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(4);
-    state.ws_registry.register(user_id, device_id, tx);
+    state.ws_registry.register(user_id, device_id, i64::MAX, tx);
 
     let (id, _) = create(&server, EMAIL, "web").await;
     assert_eq!(

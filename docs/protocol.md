@@ -992,9 +992,9 @@ device answered one (§7.4). Extensions re-fetch
 A ruleset this device is in changed, was deleted, or the device was added to or
 removed from one (§17). Extensions re-fetch `GET /api/xenon/v1/rulesets/self`, and
 also check on every periodic sync. Sent only to the affected devices. If the
-WebSocket is unavailable or disconnects, the client falls back to periodic
-polling of §10.1 — synchronization correctness never depends on WebSocket
-delivery. Authentication uses the device access token (query-string tokens
+WebSocket is unavailable while the user remains connected to Sync, the
+client falls back to periodic polling of §10.1. A Sync disconnect stops
+that polling too (§18.5). Authentication uses the device access token (query-string tokens
 for long-lived secrets are disallowed; the token is sent as the first
 WebSocket message after connect, or via a short-lived one-time ticket
 fetched over HTTPS immediately before connecting).
@@ -1032,9 +1032,13 @@ then pushes one frame to the target's open socket only:
 
 `fromDeviceId` comes from the sender's token, never from the body. The
 response is `200 { "delivered": true | false }`. `delivered` means the frame
-was queued on the target's open socket: `false` when the target has no open
-socket or its send queue is full. It does not mean the tab was opened. A
-target running an extension that predates this frame ignores it, silently.
+was queued on the target's open socket: `false` when the target has no active
+socket, its token expired or its send queue is full. Replacing or revoking
+a connection discards frames still queued on the server. A successful
+enqueue does not mean the tab was opened. Older extensions silently ignore
+the frame. The current extension queues received frames by arrival without
+tracking listener identity. The client-side check in §18.5 is a requirement
+for subscription adapters and cannot be enforced by a server upgrade.
 
 The envelope's plaintext is `{ "url": string, "title"?: string, "sentAt": <ms> }`,
 encrypted under the account's SDEK with its own AAD
@@ -1649,6 +1653,27 @@ together. The same visibility rules apply.
    its live channel and `unavailable` when offline or full (custom maps
    `delivered: true/false`). Never promise the tab opened. Store no frame,
    retry queue or later replay. Disable this feature without live delivery.
+
+#### Subscription lifetime and outcomes
+
+Bind the listener, timers and in-flight reads to the selected service,
+account, device and a fresh local connection identity. Check this identity
+again before applying a result. Invalidate it before stopping a listener,
+including when replacing it for the same device. A delayed callback from
+an old listener must neither start a pull nor acknowledge a page. On an
+account switch use the destination's own checkpoint. Discard uncommitted
+pages on restart and resume from durable state.
+
+| Event | Consumer action |
+| --- | --- |
+| Change or ruleset hint | Refetch the authenticated changes or assigned rulesets. Treat duplicate, older and larger cursors alike. A failed commit or duplicate write emits no change hint. |
+| Live tab | Deliver only to the intended active peer. Map an offline, expired or full channel to `unavailable`. Reject an unauthorized target before checking presence (custom keeps §12.5's HTTP errors). Drop callbacks from replaced listeners. |
+| Pairing request changed | Refresh pending requests. After a lost approval response, reconcile the existing request. Only the matching requester may collect an unexpired approval once (§7.4 and encryption §10.1). Never infer approval from a hint or put the grant in a notification. |
+| Grant revoked or expired | End delivery, discard buffered frames and stop polling. Ignore stale callbacks. Reauthenticate before subscribing again. Reject a revoked grant even on reconnect. |
+
+These events add no activity log. The existing expiring pairing request
+owns its result. Only durable data changes participate in cursor replay.
+See the [portable traces](testing.md#portable-sync-vectors) for executable cases.
 
 ### 18.6 Switching services
 
