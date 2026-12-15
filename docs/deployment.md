@@ -1,10 +1,109 @@
 # Xenon Sync Deployment
 
-This guide covers running and operating a Xenon Sync server: deployment
+For the hosted profile, see [Managed accounts](#managed-accounts).
+The self-hosted instructions cover running and operating a Xenon Sync server: deployment
 topologies, the reverse proxy, configuration, backups and day-to-day
 operations. The step-by-step install, including the choice between prebuilt
 images, building from source, Portainer and a non-Docker install, is in the
 [installation guide](installation.md).
+
+## Managed accounts
+
+Keep public registration closed. The managed target is a separate Convex
+Cloud deployment. It does not connect to the Compose stack, an operator's
+machine, a private network, SQL, or a notification relay. Never point a
+custom installation at the managed database or copy accounts between them.
+Cloud provisioning, DNS changes and opening registration are separate
+operator decisions.
+
+### Configuration
+
+Use [the deployment template](../hosted/.env.example) for a dedicated
+Convex environment. An operator with deployment access sets these in
+the Convex dashboard, separately from the CLI's local project selection.
+For the planned public site use `sync.xenonbrowser.com` as `XENON_RP_ID`.
+The template deliberately uses a test domain. Use separate credentials
+and deployments for staging and production. Keep deploy credentials out
+of the web build, tests and repository.
+
+| Setting | Default and effect |
+| --- | --- |
+| `XENON_RP_ID` | Required lowercase DNS hostname. Account HTTP actions reject missing or invalid configuration. |
+| `XENON_REGISTRATION` | Closed unless exactly `true`. Rechecked at account creation. Closing it preserves existing sign-in. |
+| `XENON_MAX_ACCOUNTS` | 1,000 accounts across the deployment. |
+| `XENON_SIGNUP_ALLOWANCE` | 100 cumulative public enrollments. Keep below account capacity to reserve headroom. |
+| `XENON_MAX_DEVICES` | 8 enrolled devices per account, maximum 100. Grant expiry stops access. Removing the enrollment releases the slot. |
+| `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
+| `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These exclude provider overhead. |
+
+Use positive decimal integers for limits. Lowering capacity prevents new
+admissions above it and preserves existing records. Monitor the shared
+request budget and cleanup backlog. One caller can consume the whole
+window. Before opening registration, configure provider ingress controls
+and verify that they do not retain request identifiers. The service does
+not use caller-supplied network headers to decide who gets a new budget.
+
+The allowance limits how much capacity public signup can consume. One
+person can hold several passkeys and consume that entire allowance. Review
+aggregate usage before raising it in controlled increments. Reopening
+registration, waiting for a new rate window or raising the account cap
+does not replenish the allowance. Existing accounts retain sign-in.
+Preserve the cumulative counter through recovery. Where only an earlier
+account count exists, it serves as the starting count.
+
+For an authorized rollout, validate the selected project and environment,
+apply the reviewed `hosted/convex` bundle from the hosted workspace with
+registration closed, then check the version query and closed-registration
+response. Validate successful enrollment only with disposable staging
+data. On a failed update, keep registration closed and restore a compatible
+known-good bundle and settings. Never roll back a database just to roll
+back code.
+
+### Domains and capacity
+
+Use the account website's exact HTTPS origin for web ceremonies. The
+relying party ID is its hostname, without a scheme, port or path. Keep it
+stable across backend upgrades. Configure the Convex deployment URL and
+HTTP actions endpoint separately from that identity. A preview site must
+use an isolated deployment and its own relying party. Never add wildcard
+origins to accommodate previews.
+
+For Apple clients, configure the same relying party in AuthenticationServices
+and the signed app's `webcredentials:<rp-id>` associated domain. Serve
+`/.well-known/apple-app-site-association` over HTTPS on that domain with
+only approved application identifiers in `webcredentials.apps`. Verify
+both sides of [Apple's association](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)
+before enabling native sign-in. An application identifier alone cannot
+authenticate a request.
+
+Before admitting traffic, check the deployment's [Convex limits](https://docs.convex.dev/production/state/limits)
+and spending controls. Budget for peak request volume, function calls per
+ceremony, transaction retries, cleanup, database I/O, indexes and backup
+storage. A document is limited to 1 MiB and a transaction to 16 MiB each
+of reads and writes. Set application limits below provider capacity. Alert
+on aggregate refusals, contention and cleanup lag. Check infrastructure
+log retention and access separately from application storage. Keep request
+bodies, authorization headers and individual activity out of diagnostics.
+
+### Incidents and restore
+
+1. Close registration on overload. If authorization or data integrity is
+   uncertain, isolate the deployment from traffic. Preserve the last known
+   good code revision and configuration. Never fail over to a custom server.
+2. The operator owns the backup schedule, access restrictions, retention
+   and restore drills. Take a safety backup before a destructive restore.
+   [Convex backups](https://docs.convex.dev/database/backup-restore) capture
+   tables. Include file storage when referenced. Keep code, environment
+   configuration and job definitions separately. A backup does not restore
+   scheduled work.
+3. Restore into an isolated deployment with registration closed. Apply the
+   matching code and settings. Discard outstanding challenges and sessions,
+   reconcile later deletions and revocations against independent records,
+   and verify credential bindings, counters, capacity and referenced files.
+   Keep traffic blocked if that evidence is incomplete.
+4. Verify expiry cleanup, sign-in and account isolation with disposable
+   accounts before resuming traffic. Remove temporary copies under the
+   retention policy. No operator backup can recover a user's content key.
 
 ## Quick start (Docker Compose)
 

@@ -17,6 +17,27 @@ split in `server/` with the version pinned in [CI](../.github/workflows/ci.yml),
 `cargo nextest run --locked` followed by `cargo test --locked --doc`. The regular local command
 `cargo test --locked` still works without nextest. The per-test duration check only applies to Vitest.
 
+## Hosted accounts (`hosted/`)
+
+From the root run `pnpm --dir hosted test`. Vitest loads the real schema,
+HTTP router and internal mutations into a fresh `convex-test` deployment
+for each case. The synthetic authenticator signs with disposable P-256
+keys. The [relying-party fixture](../hosted/tests/relying-party.json)
+models Apple associated domains and the web origin. It does not exercise
+a signed application or live DNS.
+
+The account suite consumes the hosted offer and the authorization and
+charge steps of the portable rollback, grant generation and account
+isolation traces. It checks the transaction boundary, including abort
+and retry. The full payload, subscription and file traces belong to the
+replication and storage adapters.
+
+For an additional bundle check in a fresh local checkout with no deployment
+configured, run `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`
+from `hosted/`. This downloads the local backend and regenerates the
+committed bindings under `convex/_generated/`. Do not use a linked cloud
+project or production data for validation.
+
 ## Extension (`extension/`) and dashboard (`web/`)
 
 Unit tests sit beside the code as `*.test.ts` and run with `pnpm test` (Vitest). Each client also runs `pnpm run
@@ -30,7 +51,7 @@ stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTI
 ## Test checks
 
 The pre-push hook and CI use the same [shared test rules](https://github.com/MaudeCode/.github/blob/main/CI.md#test-checks).
-From the repository root, set `suite` to `extension`, `web` or `server` and run
+From the repository root, set `suite` to `extension`, `web`, `hosted` or `server` and run
 `pnpm exec maudecode-ci rules --config ".github/test-rules/$suite.json"`.
 The extension includes both browsers and the local end-to-end test sources.
 The Rust check covers integration tests under `server/tests` and flags
@@ -43,13 +64,13 @@ After removing one, run the same command with `--update` to lower its count.
 - Restore original property descriptors after replacing built-ins. Avoid test retries.
 - For an oversized test, split independent behavior or test it at a cheaper boundary.
 
-The client CI jobs check each Vitest case against the 30-second budget in
+The client and hosted CI jobs check each Vitest case against the 30-second budget in
 [`.github/test-durations.json`](../.github/test-durations.json). Each job writes
 one JUnit report from its normal run. Empty and missing reports fail. To reproduce
 from the root, choose the client and run:
 
 ```bash
-suite=extension  # or web
+suite=extension  # or web or hosted
 report=$(mktemp)
 pnpm --dir "$suite" test --reporter=default --reporter=junit --outputFile.junit="$report" &&
   pnpm exec maudecode-ci test-durations --config .github/test-durations.json "$report"

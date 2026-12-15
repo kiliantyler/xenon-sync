@@ -1,0 +1,9 @@
+{
+  "webOrigin": "https://sync.example.test",
+  "apple": {
+    "relyingPartyIdentifier": "sync.example.test",
+    "associatedDomains": ["webcredentials:sync.example.test"],
+    "applicationIdentifier": "ABC123TEST.test.example.browser",
+    "association": { "webcredentials": { "apps": ["ABC123TEST.test.example.browser"] } }
+  }
+}
