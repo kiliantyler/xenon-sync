@@ -171,6 +171,11 @@ real client IPs reach the rate limiter and when to narrow
 
 ### E. Without Docker
 
+For a new single-server installation with local persistent disk, you can
+skip the PostgreSQL setup and follow [SQLite](deployment.md#sqlite) for
+database configuration and initialization. Build the same server and
+dashboard as below.
+
 For a fresh installation, run the server binary and PostgreSQL directly, and serve the dashboard's
 static files from a web server of your choice. You need a stable Rust
 toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm

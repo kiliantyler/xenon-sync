@@ -53,6 +53,7 @@ impl OperationIn {
 /// Wire format for an operation returned to a client via the download API.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct OperationOut {
     pub operation_id: Uuid,
     pub device_id: Uuid,

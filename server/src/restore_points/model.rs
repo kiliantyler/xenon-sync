@@ -45,6 +45,7 @@ pub struct AppliedRequest {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct RestorePointMeta {
     pub id: Uuid,
     pub kind: String,

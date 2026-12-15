@@ -92,6 +92,24 @@ pub(crate) struct Stored {
     pub sha256: Option<Vec<u8>>,
 }
 
+/// Bytes ready to be referenced by the row the caller inserts.
+pub(crate) struct Staged {
+    pub(crate) file_id: Option<Uuid>,
+    pub sha256: Vec<u8>,
+}
+
+impl Staged {
+    pub fn file_id(&self) -> Option<Uuid> {
+        self.file_id
+    }
+
+    /// What the referencing row stores inline: nothing once a separate
+    /// store holds the bytes.
+    pub fn inline<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        self.file_id.is_none().then_some(bytes)
+    }
+}
+
 // ponytail: hashed on the request task, like the JSON around it. Move to
 // spawn_blocking if stored files grow far past the 32 MiB restore point cap.
 pub(crate) fn sha256(bytes: &[u8]) -> Vec<u8> {

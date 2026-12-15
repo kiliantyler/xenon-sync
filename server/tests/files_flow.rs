@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use axum_test::{TestServer, TestServerConfig, Transport};
+use axum_test::TestServer;
 use futures::future::BoxFuture;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -22,42 +22,13 @@ use xenon_sync_server::housekeeping;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
 
-fn test_config() -> Config {
-    Config {
-        database_url: String::new(),
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        jwt_signing_key: b"test-signing-key-at-least-32-bytes-long".to_vec(),
-        access_token_ttl_secs: 900,
-        refresh_token_ttl_secs: 60 * 60 * 24 * 30,
-        web_session_ttl_secs: 60 * 60 * 24 * 14,
-        require_encryption: false,
-        allow_registration: true,
-        behind_proxy: false,
-        cors_allowed_origins: vec![],
-        protocol_version: 1,
-        minimum_supported_protocol_version: 1,
-        api_version: "v1".to_string(),
-        tombstone_retention_secs: 60 * 60 * 24 * 30,
-        compaction_interval_secs: 60 * 60,
-        inactive_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        never_synced_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        housekeeping_interval_secs: 60 * 60 * 24,
-        device_credential_retention_secs: 60 * 60 * 24 * 7,
-        audit_log_retention_secs: 60 * 60 * 24 * 90,
-        ephemeral_tombstone_retention_secs: 60 * 60 * 24 * 30,
-        database_max_connections: 5,
-        websocket_ping_interval_secs: 30,
-        max_devices_per_account: 25,
-        max_account_storage_bytes: 2 * 1024 * 1024 * 1024,
-        request_timeout_secs: 30,
-        websocket_send_timeout_secs: 10,
-        upload_semaphore_acquire_timeout_secs: 20,
-        shutdown_deadline_secs: 30,
-        restore_points: Default::default(),
-        backup: Default::default(),
-    }
-}
-
+#[path = "common/installation.rs"]
+mod installation;
+#[path = "common/storage.rs"]
+mod storage;
+use installation::Installation;
+use storage::PASSWORD;
+use storage::{register, register_device, server_for, test_config};
 /// A separate file store held in memory, with the faults the traces inject.
 /// While `fail_stage` is set a transfer stops after a strict prefix arrived.
 #[derive(Default)]
@@ -141,55 +112,6 @@ fn state_for(pool: PgPool, config: Config, store: Option<Arc<MemoryStore>>) -> A
     AppState::new(Database::from(pool).with_files(files), config)
 }
 
-fn server_for(state: AppState, save_cookies: bool) -> TestServer {
-    let config = TestServerConfig {
-        transport: Some(Transport::HttpRandomPort),
-        save_cookies,
-        ..Default::default()
-    };
-    let make_service =
-        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
-    TestServer::new_with_config(make_service, config)
-}
-
-const PASSWORD: &str = "correct horse battery staple";
-
-/// Registers an account, leaving its web session on `web`. Returns the CSRF
-/// token.
-async fn register(web: &TestServer, email: &str) -> String {
-    let res = web
-        .post("/api/xenon/v1/auth/register")
-        .json(&json!({
-            "email": email,
-            "authKey": common::test_auth_key(PASSWORD),
-            "kdfSalt": common::test_kdf_salt(),
-            "kdfParams": common::test_kdf_params(),
-            "wrappedAk": common::test_wrapped_ak(),
-            "recoveryAuthKey": common::test_recovery_auth_key(),
-            "recoveryWrappedAk": common::test_recovery_wrapped_ak(),
-        }))
-        .await;
-    res.assert_status_ok();
-    res.json::<Value>()["csrfToken"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
-
-/// Registers a device, returning its id and access token.
-async fn register_device(devices: &TestServer, email: &str, name: &str) -> (String, String) {
-    let res = devices
-        .post("/api/xenon/v1/devices/register")
-        .json(&json!({ "email": email, "authKey": common::test_auth_key(PASSWORD), "name": name }))
-        .await;
-    res.assert_status_ok();
-    let body: Value = res.json();
-    (
-        body["deviceId"].as_str().unwrap().to_string(),
-        body["accessToken"].as_str().unwrap().to_string(),
-    )
-}
-
 // --- portable lifecycle traces ---
 
 const TRACES: &str = include_str!("fixtures/file-lifecycle-v1.json");
@@ -200,7 +122,7 @@ const FOREIGN: &str = "foreign@example.com";
 /// with the same id in every account, whose envelope is exactly as long as
 /// the fixture says and differs between the two accounts.
 struct Adapter {
-    pool: PgPool,
+    probe: Probe,
     state: AppState,
     /// Carries the owner's web session.
     web: TestServer,
@@ -215,6 +137,20 @@ struct Adapter {
     responses: Vec<String>,
 }
 
+enum Probe {
+    Postgres(PgPool),
+    Sqlite(sqlx::SqlitePool),
+}
+
+impl Probe {
+    fn pg(&self) -> &PgPool {
+        match self {
+            Self::Postgres(pool) => pool,
+            Self::Sqlite(..) => panic!("separate store needs PostgreSQL"),
+        }
+    }
+}
+
 impl Adapter {
     async fn new(
         pool: PgPool,
@@ -225,6 +161,15 @@ impl Adapter {
         let mut config = test_config();
         config.restore_points.max_account_bytes = limit;
         let state = state_for(pool.clone(), config, store.clone());
+        Self::start(Probe::Postgres(pool), state, store, fixture).await
+    }
+
+    async fn start(
+        probe: Probe,
+        state: AppState,
+        store: Option<Arc<MemoryStore>>,
+        fixture: &Value,
+    ) -> Self {
         let web = server_for(state.clone(), true);
         let devices = server_for(state.clone(), false);
 
@@ -248,7 +193,7 @@ impl Adapter {
             })
             .collect();
         Self {
-            pool,
+            probe,
             state,
             web,
             devices,
@@ -290,7 +235,7 @@ impl Adapter {
             OWNER,
             id
         )
-        .fetch_one(&self.pool)
+        .fetch_one(self.probe.pg())
         .await
         .unwrap()
     }
@@ -361,31 +306,43 @@ impl Adapter {
                     other => json!(other.as_u16()),
                 }
             }
-            "usage" => {
-                let row = sqlx::query!(
+            "usage" => match &self.probe {
+                Probe::Sqlite(pool) => {
+                    let bytes=sqlx::query_scalar::<_,i64>("SELECT COALESCE(s.restore_point_bytes,0) FROM users u LEFT JOIN sync_stats s ON s.user_id=u.id WHERE email=$1")
+                  .bind(Self::email(step)).fetch_one(pool).await.unwrap();
+                    json!([bytes, 0])
+                }
+                Probe::Postgres(pool) => {
+                    let row = sqlx::query!(
                     r#"SELECT COALESCE((SELECT restore_point_bytes FROM sync_stats WHERE user_id = u.id), 0) AS "committed!",
                               COALESCE((SELECT SUM(reserved_bytes) FROM unreferenced_files
                                         WHERE user_id = u.id AND expires_at > now()), 0)::bigint AS "reserved!"
                        FROM users u WHERE u.email = $1"#,
                     Self::email(step)
                 )
-                .fetch_one(&self.pool)
+                .fetch_one(pool)
                 .await
                 .unwrap();
-                json!([row.committed, row.reserved])
-            }
-            "stored" => match &self.store {
-                Some(store) => json!(store.files.lock().unwrap().len()),
-                None => {
-                    let held = sqlx::query_scalar!(
-                        r#"SELECT COUNT(*) AS "n!" FROM bookmark_restore_points WHERE envelope IS NOT NULL"#
-                    )
-                    .fetch_one(&self.pool)
-                    .await
-                    .unwrap();
-                    json!(held)
+                    json!([row.committed, row.reserved])
                 }
             },
+            "stored" => {
+                match (&self.store, &self.probe) {
+                    (Some(store), _) => json!(store.files.lock().unwrap().len()),
+                    (None, Probe::Sqlite(pool)) => {
+                        json!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM bookmark_restore_points WHERE envelope IS NOT NULL").fetch_one(pool).await.unwrap())
+                    }
+                    (None, Probe::Postgres(pool)) => {
+                        let held = sqlx::query_scalar!(
+                        r#"SELECT COUNT(*) AS "n!" FROM bookmark_restore_points WHERE envelope IS NOT NULL"#
+                    )
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                        json!(held)
+                    }
+                }
+            }
             "revoke" => {
                 let device_id = &self.principals[step["device"].as_str().unwrap()].0;
                 self.web
@@ -420,7 +377,10 @@ impl Adapter {
                 json!("healed")
             }
             "expire" => {
-                expire_records(&self.pool).await;
+                // Only separate stores have outstanding reservations.
+                if let Probe::Postgres(pool) = &self.probe {
+                    expire_records(pool).await;
+                }
                 json!("expired")
             }
             "sweep" => {
@@ -432,12 +392,19 @@ impl Adapter {
                 // the same length, so only the digest can tell.
                 let (id, envelope) = self.envelope(step);
                 let at = envelope.len() / 2;
-                match &self.store {
-                    Some(store) => {
+                match (&self.store, &self.probe) {
+                    (Some(store), _) => {
                         let file_id = self.file_id(step).await;
                         store.files.lock().unwrap().get_mut(&file_id).unwrap()[at] ^= 1;
                     }
-                    None => {
+                    (None, Probe::Sqlite(pool)) => {
+                        let mut bytes = envelope.into_bytes();
+                        bytes[at] ^= 1;
+                        let changed=sqlx::query("UPDATE bookmark_restore_points SET envelope=$1 WHERE user_id=(SELECT id FROM users WHERE email=$2) AND id=$3")
+                           .bind(bytes).bind(OWNER).bind(id).execute(pool).await.unwrap();
+                        assert_eq!(changed.rows_affected(), 1);
+                    }
+                    (None, Probe::Postgres(pool)) => {
                         let damaged = sqlx::query!(
                             "UPDATE bookmark_restore_points p SET envelope = set_byte(envelope, $3, get_byte(envelope, $3) # 1)
                              FROM users u WHERE u.id = p.user_id AND u.email = $1 AND p.id = $2",
@@ -445,7 +412,7 @@ impl Adapter {
                             id,
                             at as i32
                         )
-                        .execute(&self.pool)
+                        .execute(pool)
                         .await
                         .unwrap();
                         assert_eq!(damaged.rows_affected(), 1);
@@ -461,13 +428,22 @@ impl Adapter {
             }
             "inspect" => {
                 // Nothing a client received names where the bytes are kept.
-                let ids = sqlx::query_scalar!(
+                let ids = if let Probe::Sqlite(pool) = &self.probe {
+                    sqlx::query_scalar::<_, Uuid>(
+                        "SELECT file_id FROM bookmark_restore_points WHERE file_id IS NOT NULL",
+                    )
+                    .fetch_all(pool)
+                    .await
+                    .unwrap()
+                } else {
+                    sqlx::query_scalar!(
                     r#"SELECT file_id AS "file_id!" FROM bookmark_restore_points WHERE file_id IS NOT NULL
                        UNION SELECT file_id FROM unreferenced_files"#
                 )
-                .fetch_all(&self.pool)
+                .fetch_all(self.probe.pg())
                 .await
-                .unwrap();
+                .unwrap()
+                };
                 assert_eq!(ids.is_empty(), self.store.is_none());
                 let leaked = self.responses.iter().any(|body| {
                     body.contains("fileId") || ids.iter().any(|id| body.contains(&id.to_string()))
@@ -497,6 +473,10 @@ async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
     let store = (provider == Provider::Separate).then(|| Arc::new(MemoryStore::default()));
     let limit = trace["limit"].as_i64().unwrap();
     let mut adapter = Adapter::new(pool, store, &fixture, limit).await;
+    check_trace(&mut adapter, trace).await;
+}
+
+async fn check_trace(adapter: &mut Adapter, trace: &Value) {
     for (index, step) in trace["steps"].as_array().unwrap().iter().enumerate() {
         assert_eq!(
             adapter.run(step).await,
@@ -911,4 +891,35 @@ async fn erasing_an_account_reclaims_its_snapshot_file(pool: PgPool) {
     expire_records(&pool).await;
     housekeeping::run_once(&state).await;
     assert_eq!(store.files.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn sqlite_inline_lifecycle() {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    for trace in fixture["traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["stores"].is_null())
+    {
+        let installation = Installation::new();
+        installation.init();
+        let mut config = test_config();
+        config.database_url = installation.url();
+        config.restore_points.max_account_bytes = trace["limit"].as_i64().unwrap();
+        let db = xenon_sync_server::database::connect(&config).await.unwrap();
+        let pool = sqlx::SqlitePool::connect(&config.database_url)
+            .await
+            .unwrap();
+        let mut adapter = Adapter::start(
+            Probe::Sqlite(pool.clone()),
+            AppState::new(db, config),
+            None,
+            &fixture,
+        )
+        .await;
+        check_trace(&mut adapter, trace).await;
+        adapter.state.db.close().await;
+        pool.close().await;
+    }
 }

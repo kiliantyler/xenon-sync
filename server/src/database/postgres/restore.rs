@@ -84,11 +84,16 @@ pub async fn inspect(path: &Path, key: &str) -> anyhow::Result<Summary> {
     .map_err(|e| anyhow!("reading the backup stopped unexpectedly: {e}"))?
 }
 
-fn resolve_file(config: &BackupConfig, file: Option<&str>) -> anyhow::Result<PathBuf> {
+pub(crate) fn resolve_file(
+    format: files::Format,
+    config: &BackupConfig,
+    file: Option<&str>,
+) -> anyhow::Result<PathBuf> {
     match file {
         Some(argument) => Ok(files::resolve_argument(&config.dir, argument)),
         None => {
-            let all = files::list(&config.dir)
+            let all = format
+                .list(&config.dir)
                 .with_context(|| format!("could not read {}", config.dir.display()))?;
             files::newest_restorable(&all)
                 .map(|f| f.path.clone())
@@ -146,7 +151,7 @@ pub async fn run(
     confirm: impl FnOnce(&Preview) -> anyhow::Result<bool>,
 ) -> anyhow::Result<Report> {
     let key = config.key()?.to_owned();
-    let path = resolve_file(config, file)?;
+    let path = resolve_file(files::Format::Postgres, config, file)?;
 
     // 1. Check the file completely before touching anything.
     let summary = inspect(&path, &key).await?;

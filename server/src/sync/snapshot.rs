@@ -17,6 +17,7 @@ use super::vocabulary;
 /// 30-50MB; this leaves room while stopping a gzip bomb.
 const MAX_DECOMPRESSED_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct SnapshotSourceRow {
     pub(crate) object_type: String,
     pub(crate) object_id: Uuid,

@@ -150,6 +150,7 @@ async fn run_command(config: &Config, args: &[String]) -> anyhow::Result<()> {
         [command, email] if command == "delete-account" => {
             delete_account_command(config, email).await
         }
+        [command] if command == "init-sqlite" => database::initialize_sqlite(config).await,
         [command] if command == "backup-now" => backup::cli::backup_now(config).await,
         [command] if command == "list-backups" => backup::cli::list_backups(config),
         [command] if command == "restore-backup" => {
@@ -159,7 +160,7 @@ async fn run_command(config: &Config, args: &[String]) -> anyhow::Result<()> {
             backup::cli::restore_backup(config, Some(file)).await
         }
         _ => anyhow::bail!(
-            "usage: xenon-sync-server [delete-account <email> | backup-now | list-backups | restore-backup [<file>]]"
+            "usage: xenon-sync-server [init-sqlite | delete-account <email> | backup-now | list-backups | restore-backup [<file>]]"
         ),
     }
 }

@@ -2,7 +2,7 @@ mod common;
 
 use std::sync::Arc;
 
-use axum_test::{TestServer, TestServerConfig, Transport};
+use axum_test::TestServer;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::json;
 use sqlx::PgPool;
@@ -15,50 +15,15 @@ use xenon_sync_server::middleware::rate_limit::{
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
 
-fn test_config() -> Config {
-    Config {
-        database_url: String::new(), // unused once the pool exists
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        jwt_signing_key: b"test-signing-key-at-least-32-bytes-long".to_vec(),
-        access_token_ttl_secs: 900,
-        refresh_token_ttl_secs: 60 * 60 * 24 * 30,
-        web_session_ttl_secs: 60 * 60 * 24 * 14,
-        require_encryption: false,
-        allow_registration: true,
-        behind_proxy: false,
-        cors_allowed_origins: vec![],
-        protocol_version: 1,
-        minimum_supported_protocol_version: 1,
-        api_version: "v1".to_string(),
-        tombstone_retention_secs: 60 * 60 * 24 * 30,
-        compaction_interval_secs: 60 * 60,
-        inactive_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        never_synced_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        housekeeping_interval_secs: 60 * 60 * 24,
-        device_credential_retention_secs: 60 * 60 * 24 * 7,
-        audit_log_retention_secs: 60 * 60 * 24 * 90,
-        ephemeral_tombstone_retention_secs: 60 * 60 * 24 * 30,
-        database_max_connections: 5,
-        websocket_ping_interval_secs: 30,
-        max_devices_per_account: 25,
-        max_account_storage_bytes: 2 * 1024 * 1024 * 1024,
-        request_timeout_secs: 30,
-        websocket_send_timeout_secs: 10,
-        upload_semaphore_acquire_timeout_secs: 20,
-        shutdown_deadline_secs: 30,
-        restore_points: Default::default(),
-        backup: Default::default(),
-    }
-}
+#[path = "common/storage.rs"]
+mod storage;
+#[path = "common/uploads.rs"]
+mod uploads;
+use storage::{register_device, test_config};
+use uploads::{assert_quota_decision, sample_bookmark_op};
 
 fn server_for_state(state: AppState) -> TestServer {
-    let config = TestServerConfig {
-        transport: Some(Transport::HttpRandomPort),
-        ..Default::default()
-    };
-    let make_service =
-        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
-    TestServer::new_with_config(make_service, config)
+    storage::server_for(state, false)
 }
 
 fn server_for(pool: PgPool) -> TestServer {
@@ -66,49 +31,7 @@ fn server_for(pool: PgPool) -> TestServer {
 }
 
 async fn register_and_login(server: &TestServer, email: &str) {
-    let res = server
-        .post("/api/xenon/v1/auth/register")
-        .json(&json!({
-            "email": email,
-            "authKey": common::test_auth_key("correct horse battery staple"),
-            "kdfSalt": common::test_kdf_salt(),
-            "kdfParams": common::test_kdf_params(),
-            "wrappedAk": common::test_wrapped_ak(),
-            "recoveryAuthKey": common::test_recovery_auth_key(),
-            "recoveryWrappedAk": common::test_recovery_wrapped_ak(),
-        }))
-        .await;
-    res.assert_status_ok();
-}
-
-async fn register_device(server: &TestServer, email: &str, name: &str) -> (String, String) {
-    let res = server
-        .post("/api/xenon/v1/devices/register")
-        .json(&json!({
-            "email": email,
-            "authKey": common::test_auth_key("correct horse battery staple"),
-            "name": name
-        }))
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    (
-        body["deviceId"].as_str().unwrap().to_string(),
-        body["accessToken"].as_str().unwrap().to_string(),
-    )
-}
-
-fn sample_bookmark_op(op_id: Uuid, object_id: Uuid, seq: i64, lamport: i64) -> serde_json::Value {
-    json!({
-        "operationId": op_id,
-        "deviceSequence": seq,
-        "lamportTimestamp": lamport,
-        "objectType": "bookmark",
-        "objectId": object_id,
-        "operationType": "create",
-        "encryptionVersion": 0,
-        "payload": { "title": "Example", "url": "https://example.com", "parent": null, "position": "a0" }
-    })
+    storage::register(server, email).await;
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -3616,18 +3539,7 @@ async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
     })
     .await
     .expect("both writers must reach the gate and complete");
-    a.assert_status_ok();
-    b.assert_status_ok();
-    let mut outcomes = [a.json::<serde_json::Value>(), b.json()];
-    outcomes.sort_by_key(|body| body["accepted"].as_array().unwrap().len());
-    assert_eq!(
-        outcomes[0]["rejected"][0]["reason"], "storage_quota_exceeded",
-        "{outcomes:?}"
-    );
-    assert_eq!(outcomes[1]["accepted"].as_array().unwrap().len(), 1);
-    for body in outcomes {
-        assert_eq!(body["serverCursor"], 1);
-    }
+    assert_quota_decision(a, b);
     let committed = sqlx::query_as::<_, (i64, i64, i64)>(
         "SELECT count(*), sum(payload_bytes)::bigint, max(storage_bytes)
          FROM sync_operations JOIN sync_stats USING (user_id)",

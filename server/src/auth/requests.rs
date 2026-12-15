@@ -360,6 +360,7 @@ async fn collect_device_approval(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub(crate) struct AuthRequestPublic {
     pub(crate) id: Uuid,
     pub(crate) kind: String,
@@ -634,6 +635,7 @@ pub(crate) struct NewRequest {
     pub expires_at: DateTime<Utc>,
 }
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct RequestStatus {
     pub kind: String,
     pub secret_hash: String,

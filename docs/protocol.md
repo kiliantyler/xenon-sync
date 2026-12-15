@@ -1633,6 +1633,13 @@ can enforce visible types and shape. Only the client can check plaintext.
 
 ### 18.3 Data operations and retries
 
+The custom profile has the same wire format on PostgreSQL and SQLite.
+Only the server selects a database. Both keep account and device IDs,
+device sequence ceilings, object ownership, tombstones and the account
+cursor across restarts and compaction. A local SQLite writer that cannot
+acquire its lock fails the request. Retry using the same operation IDs
+and sequences under the rules below.
+
 - Scope every read, write, receipt and subscription to the authenticated
   account and active namespace. Issue opaque account and device IDs. Keep
   §1 object IDs and §3 operation IDs stable across retries. Bind the writer

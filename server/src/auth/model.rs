@@ -10,7 +10,7 @@ pub struct UserPublic {
 
 /// The authenticated web-account principal, extracted from a valid session
 /// cookie. See docs/security.md §1.1.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AuthenticatedUser {
     pub user_id: Uuid,
     pub email: String,
@@ -25,6 +25,7 @@ pub struct AuthenticatedDevice {
 }
 
 /// Material common to password and approved web logins.
+#[derive(sqlx::FromRow)]
 pub(crate) struct LoginAccount {
     pub id: Uuid,
     pub email: String,
@@ -48,6 +49,7 @@ pub(crate) struct PasswordReset {
     pub recovery_wrapped_ak: String,
 }
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct RecoveryAccount {
     pub(crate) id: Uuid,
     pub(crate) recovery_auth_hash: String,
@@ -56,6 +58,7 @@ pub(crate) struct RecoveryAccount {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub(crate) struct WebSessionPublic {
     pub(crate) id: Uuid,
     pub(crate) created_at: DateTime<Utc>,

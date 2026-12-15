@@ -44,26 +44,46 @@ pub fn backup_schema() -> (i64, String) {
     (current.version, BASE64_STANDARD.encode(&current.checksum))
 }
 
+// Compile the shared transactions against concrete SQLx types. Only
+// statements whose syntax or locking differs need a dialect choice.
+macro_rules! dialect {
+    ($pg:expr, $sqlite:expr $(,)?) => {
+        $pg
+    };
+}
+type Engine = sqlx::Postgres;
+const BEGIN_WRITE: &str = "BEGIN";
+#[path = "../access.rs"]
 mod access;
+#[path = "../accounts.rs"]
 mod accounts;
+#[path = "../backups.rs"]
+mod backup_jobs;
 mod backups;
 pub mod catalog;
+#[path = "../cleanup.rs"]
 mod cleanup;
 mod compaction;
+#[path = "../devices.rs"]
 mod devices;
 pub mod dump;
+mod expire;
 mod files;
+#[path = "../requests.rs"]
 mod requests;
 pub mod restore;
+#[path = "../restore_points.rs"]
 mod restore_points;
+#[path = "../rulesets.rs"]
 mod rulesets;
 pub mod script;
+#[path = "../snapshot.rs"]
 mod snapshot;
+#[path = "../stats.rs"]
 mod stats;
 pub mod sync;
 
 pub use backups::restore_backup;
-pub(crate) use backups::AuditRow;
 
 #[derive(Clone)]
 pub struct Database {
@@ -119,3 +139,10 @@ impl From<sqlx::Error> for crate::error::AppError {
         }
     }
 }
+
+#[path = "../download.rs"]
+mod download;
+use super::receipt;
+
+#[path = "../compact.rs"]
+mod compact;

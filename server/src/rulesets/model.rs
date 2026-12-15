@@ -34,6 +34,7 @@ pub struct ListResponse {
 /// `GET /rulesets/self` entry, for a device.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct DeviceRuleset {
     pub id: Uuid,
     pub revision: i64,
@@ -49,6 +50,7 @@ pub struct SelfResponse {
 /// A ruleset row as the write routes return it (no device ids).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct RulesetMeta {
     pub id: Uuid,
     pub revision: i64,

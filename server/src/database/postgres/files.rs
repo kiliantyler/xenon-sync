@@ -22,24 +22,7 @@ const STAGE_TTL_SECS: f64 = 60.0 * 60.0;
 /// reservation's lifetime, so the record always outlives the transfer.
 const MAX_STAGE: Duration = Duration::from_secs(30 * 60);
 
-/// Bytes ready to be referenced by the row the caller inserts.
-pub(super) struct Staged {
-    file_id: Option<Uuid>,
-    pub sha256: Vec<u8>,
-}
-
-impl Staged {
-    pub fn file_id(&self) -> Option<Uuid> {
-        self.file_id
-    }
-
-    /// What the referencing row stores inline: nothing once a separate
-    /// store holds the bytes.
-    pub fn inline<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
-        self.file_id.is_none().then_some(bytes)
-    }
-}
-
+use crate::files::Staged;
 impl Database {
     /// Stages `bytes` for `user_id`. With `budget`, pending reservations
     /// count against it and an upload that would pass it is refused.

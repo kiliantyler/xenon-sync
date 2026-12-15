@@ -354,7 +354,7 @@ its working directory). The Compose files pass through the ones marked
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `DATABASE_URL` | required | PostgreSQL connection URL. **C** (built from `POSTGRES_*`) |
+| `DATABASE_URL` | required | PostgreSQL connection URL or [SQLite](#sqlite) absolute file URL. **C** (built from `POSTGRES_*`) |
 | `JWT_SIGNING_KEY` | required | At least 32 characters, never a `.env.example` placeholder. **C** |
 | `BIND_ADDR` | `127.0.0.1:8080` | `ip:port` to listen on. The Docker image sets `0.0.0.0:8080`. **C** |
 | `BEHIND_PROXY` | `false` | Trust `X-Real-IP` / `X-Forwarded-For` for rate limiting. **C** (always `true`) |
@@ -363,7 +363,7 @@ its working directory). The Compose files pass through the ones marked
 | `ALLOW_REGISTRATION` | `true` | Accept new accounts. **C** |
 | `MAX_ACCOUNT_STORAGE_BYTES` | `5368709120` | Stored payload bytes per account. **C** |
 | `MAX_DEVICES_PER_ACCOUNT` | `25` | Connected browsers per account. **C** |
-| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in PostgreSQL beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
+| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in the configured database beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
 | `RESTORE_POINT_MAX_BYTES` | `33554432` | Max size of one bookmark restore point (32 MiB). **C** |
 | `RESTORE_POINT_MAX_ACCOUNT_BYTES` | `1073741824` | Restore point bytes per account (1 GiB), separate from `MAX_ACCOUNT_STORAGE_BYTES`. **C** |
 | `RESTORE_POINT_MAX_PER_ACCOUNT` | `50` | Restore points per account, pinned included. **C** |
@@ -388,7 +388,7 @@ its working directory). The Compose files pass through the ones marked
 | `HOUSEKEEPING_INTERVAL_SECS` | `86400` | How often expired credentials, sessions and old audit rows are deleted |
 | `DEVICE_CREDENTIAL_RETENTION_SECS` | `604800` | How long an expired refresh token row is kept |
 | `EPHEMERAL_TOMBSTONE_RETENTION_SECS` | `2592000` | How long tab and window tombstones are kept |
-| `DATABASE_MAX_CONNECTIONS` | `50` | Connection pool size; keep it under PostgreSQL's `max_connections` |
+| `DATABASE_MAX_CONNECTIONS` | `50` | PostgreSQL pool size, below `max_connections`. SQLite defaults to 1 and rejects any other value |
 | `WEBSOCKET_PING_INTERVAL_SECS` | `30` | WebSocket keep-alive and re-authorization interval |
 | `REQUEST_TIMEOUT_SECS` | `30` | Longest an HTTP request may run |
 | `WEBSOCKET_SEND_TIMEOUT_SECS` | `10` | Longest one WebSocket send may block |
@@ -486,6 +486,68 @@ The [installation guide](installation.md#e-without-docker) has a Caddy example t
 other headers from [`web/security-headers.conf`](../web/security-headers.conf)
 (see [`security.md`](security.md) §4). Without the image you have to add them in
 your own proxy, or the dashboard loses that protection.
+
+## SQLite
+
+Use SQLite for one Rust server with a private, writable directory on a
+persistent local disk. The directory must support file locks and shared
+memory. Mount the entire directory, including the WAL, shared memory
+and lock files. Network shares, multiple replicas and ephemeral container
+filesystems are unsupported. Existing Compose stacks keep PostgreSQL.
+Changing the URL does not convert data.
+
+For a **new** installation, build the normal binary, set a persistent
+`JWT_SIGNING_KEY` as in the installation guide, and configure the server
+process with these values. Create the directory first, owned by the server
+account with mode 0700.
+
+```sh
+export DATABASE_URL=sqlite:///var/lib/xenon/sync.db
+export FILE_STORAGE=database
+export DATABASE_MAX_CONNECTIONS=1
+xenon-sync-server init-sqlite
+xenon-sync-server
+```
+
+Run only the last command on subsequent starts. Use an absolute path
+without URL options. Initialization refuses an existing file. Startup
+checks the application ID, migration checksums, tables, integrity and
+foreign keys, applies pending migrations and refuses an unavailable or
+incompatible installation. A second instance fails to acquire the lock.
+Leave the lock file in place even when the server has stopped.
+
+One connection serializes requests and maintenance. Writes use WAL with
+full synchronization. A writer waits up to two seconds for SQLite's lock,
+and requests wait up to five seconds for the pool. A busy database can
+therefore return errors during compaction or backup. Use PostgreSQL when
+you need more concurrency. After a crash, keep the database and its WAL
+together and start normally so SQLite recovers committed transactions.
+If startup fails, preserve the original volume and check the mount, path,
+permissions and available space before recovering to a fresh directory.
+
+### SQLite backups and recovery
+
+Set `BACKUP_ENCRYPTION_KEY` and a separate persistent `BACKUP_DIR` as
+described below. Scheduled backups use SQLite's `VACUUM INTO` to capture
+a consistent database including committed WAL changes, then compress and
+encrypt it. Allow space beside the database for a private temporary image
+and in the backup directory for the encrypted copy. Treat any leftover
+`.xenon-*` scratch directories after a crash as sensitive database files.
+Copy finished `xenonsync-sqlite-v1-*.sqlite.zst.age` files off the host.
+Copying a running database file alone can lose committed writes.
+
+Stop the instance before running `backup-now`, `restore-backup` or
+`delete-account` as separate processes. Use the same server environment.
+`list-backups` lists only the selected engine's files. Use the release
+that wrote the backup and keep its key. For a replacement volume, run
+`init-sqlite` once at a new path. Run `xenon-sync-server restore-backup`
+for the latest manual or scheduled copy, or pass its filename. The command
+checks the decrypted image and schema before asking to replace existing
+data, takes a safety backup when replacing rows and commits all restored
+tables together. Start the server and verify readiness and a device sync.
+Keep the old directory until verified. To roll back, stop the instance
+and return to that directory or restore the named safety backup.
+The PostgreSQL dump and recovery commands below apply only to PostgreSQL.
 
 ## Backups
 

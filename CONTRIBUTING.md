@@ -5,7 +5,7 @@ so a little context goes a long way:
 
 | Directory     | What it is                                                        |
 |---------------|-------------------------------------------------------------------|
-| `server/`     | Rust (axum, SQLx) sync API and WebSocket server, PostgreSQL       |
+| `server/`     | Rust (axum, SQLx) sync API and WebSocket server, PostgreSQL or SQLite       |
 | `web/`        | React + TypeScript dashboard (accounts, devices, settings)        |
 | `extension/`  | TypeScript Manifest V3 browser extension (the sync client)        |
 | `docs/`       | Architecture, protocol, encryption, security, deployment and release documents |
@@ -26,6 +26,10 @@ Node.js and pnpm, and PostgreSQL 16. Docker is optional; it is only needed
 to try the images or the Compose stack.
 
 ### Server
+
+For a local SQLite installation, follow the [SQLite instructions](docs/deployment.md#sqlite).
+Build with `SQLX_OFFLINE=true cargo build --locked`. The [SQLite suite](docs/testing.md#sqlite)
+can run independently. The full tests also need PostgreSQL.
 
 1. Start a PostgreSQL 16 you can create databases in. With Docker:
 

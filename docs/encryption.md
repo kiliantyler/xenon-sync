@@ -300,8 +300,8 @@ When `encryptionVersion >= 1`, an operation's `payload` field contains:
 future client determine exactly how to interpret a stored operation without
 guessing.
 
-The server stores `payload` as an opaque JSON/binary blob (Postgres
-`jsonb`/`bytea`) and never attempts to interpret it when
+The server stores `payload` as an opaque JSON/binary blob (PostgreSQL
+`jsonb`/`bytea` or SQLite `TEXT`/`BLOB`) and never attempts to interpret it when
 `encryptionVersion >= 1`.
 
 ### 6.0 Associated data and the frozen version
