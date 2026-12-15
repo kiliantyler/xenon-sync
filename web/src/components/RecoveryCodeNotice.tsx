@@ -11,8 +11,15 @@ import {
   savePasskeyRecord,
   sealWithNewPasskey,
 } from "../passkey";
+import { Check, Copy, Download, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { recoveryKitDate, recoveryKitSteps, recoveryKitText, recoveryKitWarning } from "../util/recovery-kit";
 import { errorText } from "../i18n/errors";
+import { Alert } from "./ui/alert";
+import { Badge } from "./ui/badge";
+import { Button, IconActionButton } from "./ui/button";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
 
 /** Shows a recovery code once (docs/encryption.md §9.1) and keeps the user
  * on this screen until they type it back: the server keeps only a hash, so it
@@ -48,6 +55,7 @@ export default function RecoveryCodeNotice({
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
+      toast.success(t("notice.copied"));
     } catch {
       setCopied(false);
     }
@@ -81,57 +89,66 @@ export default function RecoveryCodeNotice({
     onContinue();
   }
 
+  const copyLabel = copied ? t("notice.copied") : t("notice.copy");
+
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-slate-700">{t("notice.intro")}</p>
-      <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3 break-all select-all">
-        {code}
-      </code>
-      <div className="flex gap-2">
-        <button type="button" onClick={copy} className="flex-1 rounded border border-slate-300 py-2 text-sm">
-          {copied ? t("notice.copied") : t("notice.copy")}
-        </button>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="flex-1 rounded border border-slate-300 py-2 text-sm"
-        >
-          {t("notice.print")}
-        </button>
-        <button type="button" onClick={download} className="flex-1 rounded border border-slate-300 py-2 text-sm">
-          {t("notice.download")}
-        </button>
+    <div data-xn-form="">
+      <p className="m-0 text-sm text-xn-text-secondary">{t("notice.intro")}</p>
+      <code data-xn-code-block="">{code}</code>
+      <div data-xn-actions="">
+        <IconActionButton label={copyLabel} tooltipAlign="start" onClick={copy}>
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        </IconActionButton>
+        <IconActionButton label={t("notice.print")} onClick={() => window.print()}>
+          <Printer aria-hidden="true" />
+        </IconActionButton>
+        <IconActionButton label={t("notice.download")} onClick={download}>
+          <Download aria-hidden="true" />
+        </IconActionButton>
       </div>
-      <p className="text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-        {t("notice.keepOffline")}
-      </p>
-      <label className="flex flex-col gap-1 text-sm">
-        {t("notice.typeLabel")}
-        <input
-          type="text"
+      <Alert tone="warning">{t("notice.keepOffline")}</Alert>
+      <div data-xn-field="">
+        <Label htmlFor="recovery-code-confirm">{t("notice.typeLabel")}</Label>
+        <Input
+          id="recovery-code-confirm"
+          variant="code"
+          data-xn-state={matches ? "valid" : undefined}
           autoComplete="off"
           spellCheck={false}
           placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          className="rounded border border-slate-300 px-3 py-2 font-mono"
         />
-        {typed.length > 0 && !matches && <span className="text-xs text-slate-500">{t("notice.noMatch")}</span>}
-        {matches && <span className="text-xs text-emerald-600">{t("notice.matches")}</span>}
-      </label>
+        {typed.length > 0 && !matches && (
+          <output data-xn-hint="" aria-live="polite">
+            {t("notice.noMatch")}
+          </output>
+        )}
+        {matches && (
+          <Badge tone="success" aria-live="polite" className="self-start">
+            {t("notice.matches")}
+          </Badge>
+        )}
+      </div>
       {matches && <PasskeySeal code={code} email={email} />}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="button"
-        disabled={!matches || continuing}
-        onClick={onDone}
-        className="rounded bg-slate-900 text-white py-2 text-sm font-medium disabled:opacity-50"
-      >
-        {continuing ? t("notice.saving") : continueLabel}
-      </button>
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
+      <div data-xn-form-actions="">
+        <Button
+          variant="primary"
+          disabled={!matches || continuing}
+          aria-busy={continuing || undefined}
+          onClick={onDone}
+        >
+          {continuing ? t("notice.saving") : continueLabel}
+        </Button>
+      </div>
 
-      <section className="recovery-kit-print" style={{ display: "none" }} aria-hidden="true">
-        <h1 style={{ fontSize: "20pt", fontWeight: 600 }}>{t("kit.title")}</h1>
+      <section className="recovery-kit-print hidden" aria-hidden="true">
+        <h1 className="text-[20pt] font-semibold">{t("kit.title")}</h1>
         <p>
           {t("kit.account")}: {email}
         </p>
@@ -141,7 +158,7 @@ export default function RecoveryCodeNotice({
         <p>
           {t("kit.generated")}: {recoveryKitDate(generatedAt)}
         </p>
-        <p style={{ fontFamily: "monospace", fontSize: "16pt", margin: "16pt 0" }}>{code}</p>
+        <p className="my-[16pt] font-mono text-[16pt]">{code}</p>
         <p>{t("kit.ifForget")}</p>
         <ol>
           {recoveryKitSteps(t).map((step) => (
@@ -177,7 +194,11 @@ function PasskeySeal({ code, email }: { code: string; email: string }) {
 
   if (!supported) return null;
   if (done) {
-    return <p className="text-sm text-emerald-600">{t("notice.passkeyUpdated")}</p>;
+    return (
+      <Alert aria-live="polite" tone="success">
+        {t("notice.passkeyUpdated")}
+      </Alert>
+    );
   }
 
   async function run() {
@@ -196,17 +217,20 @@ function PasskeySeal({ code, email }: { code: string; email: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-2 border border-slate-200 rounded px-3 py-2">
-      <p className="text-sm text-slate-700">{existing ? t("notice.passkeyExisting") : t("notice.passkeyNew")}</p>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={run}
-        className="self-start rounded border border-slate-300 px-3 py-2 text-sm disabled:opacity-50"
-      >
-        {busy ? t("notice.waitingPasskey") : existing ? t("notice.updatePasskey") : t("notice.addPasskey")}
-      </button>
+    <div className="flex flex-col gap-3 border-t border-xn-border-subtle pt-3">
+      <p className="m-0 text-sm text-xn-text-secondary">
+        {existing ? t("notice.passkeyExisting") : t("notice.passkeyNew")}
+      </p>
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
+      <div data-xn-form-actions="">
+        <Button variant="secondary" disabled={busy} aria-busy={busy || undefined} onClick={run}>
+          {busy ? t("notice.waitingPasskey") : existing ? t("notice.updatePasskey") : t("notice.addPasskey")}
+        </Button>
+      </div>
     </div>
   );
 }

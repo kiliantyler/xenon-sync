@@ -1,12 +1,31 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { useAuth } from "../auth/context";
-import * as api from "../api/client";
-import RecoveryCodeNotice from "../components/RecoveryCodeNotice";
-import { ConfirmRecoveryCodeForm, PasskeySection } from "../components/RecoveryCodeSafeguards";
-import { errorText } from "../i18n/errors";
-import { formatDateTime } from "../i18n/format";
+import { Ban, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/auth/context";
+import * as api from "@/api/client";
+import { PageHeader } from "@/components/PageHeader";
+import RecoveryCodeNotice from "@/components/RecoveryCodeNotice";
+import { ConfirmRecoveryCodeForm, PasskeySection } from "@/components/RecoveryCodeSafeguards";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, IconActionButton } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyMedia } from "@/components/ui/empty";
+import { Input, PasswordInput } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { errorText } from "@/i18n/errors";
+import { formatDateTime } from "@/i18n/format";
+import {
+  getSessionGeneration,
+  isCurrentSession,
+  queryKeys,
+  sessionsQueryOptions,
+  settingsQueryOptions,
+  useDelayedLoading,
+} from "@/lib/query";
 
 function ChangePasswordForm() {
   const { t } = useTranslation();
@@ -21,7 +40,9 @@ function ChangePasswordForm() {
     setStatus(null);
     try {
       await api.changePassword(current, next);
-      setStatus(t("security.passwordUpdated"));
+      const msg = t("security.passwordUpdated");
+      setStatus(msg);
+      toast.success(msg);
       setCurrent("");
       setNext("");
     } catch (err) {
@@ -30,33 +51,43 @@ function ChangePasswordForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-3 max-w-sm">
-      <label className="flex flex-col gap-1 text-sm">
-        {t("security.currentPassword")}
-        <input
-          type="password"
+    <form onSubmit={onSubmit} data-xn-form="" className="max-w-sm">
+      <div data-xn-field="">
+        <Label htmlFor="security-current-password">{t("security.currentPassword")}</Label>
+        <PasswordInput
+          id="security-current-password"
           required
+          autoComplete="current-password"
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2"
         />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        {t("security.newPassword")}
-        <input
-          type="password"
+      </div>
+      <div data-xn-field="">
+        <Label htmlFor="security-new-password">{t("security.newPassword")}</Label>
+        <PasswordInput
+          id="security-new-password"
           required
           minLength={12}
+          autoComplete="new-password"
           value={next}
           onChange={(e) => setNext(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2"
         />
-      </label>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      {status && <p className="text-sm text-emerald-600">{status}</p>}
-      <button type="submit" className="self-start rounded bg-slate-900 text-white px-4 py-2 text-sm">
-        {t("security.updatePassword")}
-      </button>
+      </div>
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
+      {status && (
+        <Alert aria-live="polite" tone="success">
+          {status}
+        </Alert>
+      )}
+      <div data-xn-form-actions="">
+        <Button type="submit" variant="primary">
+          {t("security.updatePassword")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -89,7 +120,7 @@ function RecoveryCodeForm({ onShowing }: { onShowing: (showing: boolean) => void
 
   if (code) {
     return (
-      <div className="max-w-sm">
+      <div className="max-w-md">
         <RecoveryCodeNotice
           code={code}
           email={user?.email ?? ""}
@@ -104,26 +135,27 @@ function RecoveryCodeForm({ onShowing }: { onShowing: (showing: boolean) => void
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-3 max-w-sm">
-      <label className="flex flex-col gap-1 text-sm">
-        {t("security.yourPassword")}
-        <input
-          type="password"
+    <form onSubmit={onSubmit} data-xn-form="" className="max-w-sm">
+      <div data-xn-field="">
+        <Label htmlFor="security-recovery-password">{t("security.yourPassword")}</Label>
+        <PasswordInput
+          id="security-recovery-password"
           required
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2"
         />
-      </label>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="submit"
-        disabled={working}
-        className="self-start rounded bg-slate-900 text-white px-4 py-2 text-sm disabled:opacity-50"
-      >
-        {working ? t("security.generating") : t("security.generate")}
-      </button>
+      </div>
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
+      <div data-xn-form-actions="">
+        <Button type="submit" variant="primary" disabled={working} aria-busy={working || undefined}>
+          {working ? t("security.generating") : t("security.generate")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -148,7 +180,7 @@ function DeleteAccountForm() {
     setDeleting(true);
     try {
       await deleteAccount(password);
-      navigate("/login", { replace: true });
+      void navigate({ to: "/login", replace: true });
     } catch (err) {
       setError(err instanceof api.ApiError && err.status === 401 ? t("security.wrongPasswordDelete") : errorText(err));
       setDeleting(false);
@@ -156,154 +188,180 @@ function DeleteAccountForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-3 max-w-sm">
-      <label className="flex flex-col gap-1 text-sm">
-        {t("security.yourPassword")}
-        <input
-          type="password"
+    <form onSubmit={onSubmit} data-xn-form="" className="max-w-sm">
+      <div data-xn-field="">
+        <Label htmlFor="security-delete-password">{t("security.yourPassword")}</Label>
+        <PasswordInput
+          id="security-delete-password"
           required
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2"
         />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        {t("security.typeToConfirm", { word: DELETE_CONFIRMATION_WORD })}
-        <input
-          type="text"
+      </div>
+      <div data-xn-field="">
+        <Label htmlFor="security-delete-confirm">
+          {t("security.typeToConfirm", { word: DELETE_CONFIRMATION_WORD })}
+        </Label>
+        <Input
+          id="security-delete-confirm"
           required
           autoComplete="off"
           value={confirmation}
           onChange={(e) => setConfirmation(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2"
         />
-      </label>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="submit"
-        disabled={!confirmed || deleting}
-        className="self-start rounded bg-red-600 text-white px-4 py-2 text-sm disabled:opacity-50"
-      >
-        {deleting ? t("security.deleting") : t("security.deleteButton")}
-      </button>
+      </div>
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
+      <div data-xn-form-actions="">
+        <Button type="submit" variant="danger" disabled={!confirmed || deleting} aria-busy={deleting || undefined}>
+          {deleting ? t("security.deleting") : t("security.deleteButton")}
+        </Button>
+      </div>
     </form>
   );
 }
 
 function SessionsList() {
   const { t } = useTranslation();
-  const [sessions, setSessions] = useState<api.WebSession[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const sessionsQuery = useQuery(sessionsQueryOptions);
+  const sessions = sessionsQuery.data ?? [];
+  const showSpinner = useDelayedLoading(sessionsQuery.isPending);
 
-  function load() {
-    return api
-      .listSessions()
-      .then(setSessions)
-      .catch((e) => setError(errorText(e)));
+  const revokeMutation = useMutation({
+    mutationFn: (id: string) => api.revokeSession(id),
+    onMutate: () => ({ sessionGen: getSessionGeneration() }),
+    onSuccess: async (_data, _id, context) => {
+      if (!context || !isCurrentSession(context.sessionGen)) return;
+      await queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
+      toast.success(t("security.sessionRevoked"));
+    },
+    onError: (err, _id, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      toast.error(errorText(err));
+    },
+  });
+
+  if (sessionsQuery.error) {
+    return (
+      <Alert role="alert" tone="error">
+        {errorText(sessionsQuery.error)}
+      </Alert>
+    );
   }
 
-  useEffect(() => {
-    load();
-  }, []);
-
-  async function handleRevoke(id: string) {
-    await api.revokeSession(id);
-    await load();
+  if (sessionsQuery.isPending) {
+    return showSpinner ? <LoadingSkeleton label={t("common.loading")} rows={2} className="max-w-2xl" /> : null;
   }
 
-  if (error) return <p className="text-sm text-red-600">{error}</p>;
+  if (sessions.length === 0) {
+    return (
+      <Empty className="max-w-2xl">
+        <EmptyMedia>
+          <ShieldCheck aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyDescription>{t("security.noSessions")}</EmptyDescription>
+      </Empty>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-2">
-      {sessions.map((s) => (
-        <div key={s.id} className="flex items-center justify-between border border-slate-100 rounded px-3 py-2 text-sm">
-          <div>
-            <div>{s.userAgent ?? t("security.unknownBrowser")}</div>
-            <div className="text-slate-400 text-xs">
-              {t("security.sessionCreated", {
-                ip: s.ipAddress ?? t("security.unknownIp"),
-                date: formatDateTime(s.createdAt),
-              })}
-              {s.current && <span className="ms-2 text-emerald-600">{t("security.thisSession")}</span>}
+    <div className="xn-glass-panel max-w-2xl px-5">
+      <ul data-xn-list="">
+        {sessions.map((s) => (
+          <li key={s.id} data-xn-row="" className="px-0">
+            <div data-xn-row-main="">
+              <div data-xn-row-title="" className="flex flex-wrap items-center gap-2">
+                <span>{s.userAgent ?? t("security.unknownBrowser")}</span>
+                {s.current && <Badge tone="success">{t("security.thisSession")}</Badge>}
+              </div>
+              <div data-xn-row-meta="">
+                {t("security.sessionCreated", {
+                  ip: s.ipAddress ?? t("security.unknownIp"),
+                  date: formatDateTime(s.createdAt),
+                })}
+              </div>
             </div>
-          </div>
-          {!s.current && (
-            <button className="text-red-600 hover:underline" onClick={() => handleRevoke(s.id)}>
-              {t("common.revoke")}
-            </button>
-          )}
-        </div>
-      ))}
-      {sessions.length === 0 && <p className="text-sm text-slate-500">{t("security.noSessions")}</p>}
+            {!s.current && (
+              <div data-xn-row-actions="">
+                <IconActionButton
+                  label={t("common.revoke")}
+                  tone="danger"
+                  size="icon-sm"
+                  tooltipAlign="end"
+                  disabled={revokeMutation.isPending}
+                  onClick={() => revokeMutation.mutate(s.id)}
+                >
+                  <Ban aria-hidden="true" />
+                </IconActionButton>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
 
 export default function Security() {
   const { t } = useTranslation();
-  const [settings, setSettings] = useState<api.UserSettings | null>(null);
+  const settingsQuery = useQuery(settingsQueryOptions);
+  const settings = settingsQuery.data;
   const [newCodeShown, setNewCodeShown] = useState(false);
-
-  useEffect(() => {
-    api
-      .getSettings()
-      .then(setSettings)
-      .catch(() => {});
-  }, []);
+  const showSettingsSpinner = useDelayedLoading(settingsQuery.isPending);
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6">{t("security.title")}</h1>
+      <section data-xn-section="">
+        <PageHeader title={t("security.title")} />
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <h2 className="font-medium mb-2">{t("security.encryptionHeading")}</h2>
-        <p className="text-sm text-slate-600">
-          {settings === null
-            ? t("common.loading")
-            : settings.requireEncryption
-              ? t("security.encryptionRequired")
-              : t("security.encryptionNotRequired")}
-        </p>
-      </div>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("security.encryptionHeading")}</h2>
+        {!settings ? (
+          showSettingsSpinner ? (
+            <LoadingSkeleton label={t("common.loading")} rows={1} className="max-w-2xl" />
+          ) : null
+        ) : (
+          <Alert tone={settings.requireEncryption ? "success" : "warning"}>
+            {settings.requireEncryption ? t("security.encryptionRequired") : t("security.encryptionNotRequired")}
+          </Alert>
+        )}
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <h2 className="font-medium mb-4">{t("security.sessionsHeading")}</h2>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("security.sessionsHeading")}</h2>
         <SessionsList />
-      </div>
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5">
-        <h2 className="font-medium mb-4">{t("security.changePasswordHeading")}</h2>
-        <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded px-3 py-2 mb-4">
-          {t("security.changePasswordInfo")}
-        </p>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("security.changePasswordHeading")}</h2>
+        <Alert tone="info">{t("security.changePasswordInfo")}</Alert>
         <ChangePasswordForm />
-      </div>
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mt-6">
-        <h2 className="font-medium mb-4">{t("security.recoveryHeading")}</h2>
-        <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded px-3 py-2 mb-4">
-          {t("security.recoveryInfo")}
-        </p>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("security.recoveryHeading")}</h2>
+        <Alert tone="info">{t("security.recoveryInfo")}</Alert>
         {!newCodeShown && <ConfirmRecoveryCodeForm />}
         <RecoveryCodeForm onShowing={setNewCodeShown} />
-      </div>
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mt-6">
-        <h2 className="font-medium mb-4">{t("security.passkeyHeading")}</h2>
-        <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded px-3 py-2 mb-4">
-          {t("security.passkeyInfo")}
-        </p>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("security.passkeyHeading")}</h2>
+        <Alert tone="info">{t("security.passkeyInfo")}</Alert>
         <PasskeySection />
-      </div>
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-red-200 p-5 mt-6">
-        <h2 className="font-medium text-red-700 mb-4">{t("security.dangerHeading")}</h2>
-        <p className="text-sm text-slate-600 bg-red-50 border border-red-100 rounded px-3 py-2 mb-4">
-          {t("security.dangerInfo")}
-        </p>
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-danger">{t("security.dangerHeading")}</h2>
+        <Alert tone="error">{t("security.dangerInfo")}</Alert>
         <DeleteAccountForm />
-      </div>
+      </section>
     </div>
   );
 }

@@ -1,19 +1,251 @@
+@layer theme, base, xenon.tokens, xenon.base, xenon.controls, components, utilities;
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@xenonbrowser/design/styles/index.css";
+@import "sonner/dist/styles.css";
 
-/* The recovery kit prints alone: everything else on the page is hidden. */
+@custom-variant dark (&:is([data-xn-theme="dark"] *, :root:not([data-xn-theme="light"]) *));
+
+@theme inline {
+  --color-xn-surface: var(--xn-color-surface);
+  --color-xn-surface-subtle: var(--xn-color-surface-subtle);
+  --color-xn-surface-raised: var(--xn-color-surface-raised);
+  --color-xn-surface-glass: var(--xn-color-surface-glass);
+  --color-xn-surface-overlay: var(--xn-color-surface-overlay);
+
+  --color-xn-text: var(--xn-color-text);
+  --color-xn-text-secondary: var(--xn-color-text-secondary);
+  --color-xn-text-muted: var(--xn-color-text-muted);
+  --color-xn-text-inverse: var(--xn-color-text-inverse);
+
+  --color-xn-border: var(--xn-color-border);
+  --color-xn-border-subtle: var(--xn-color-border-subtle);
+  --color-xn-border-strong: var(--xn-color-border-strong);
+
+  --color-xn-accent: var(--xn-color-accent);
+  --color-xn-accent-hover: var(--xn-color-accent-hover);
+  --color-xn-accent-subtle: var(--xn-color-accent-subtle);
+  --color-xn-accent-text: var(--xn-color-accent-text);
+  --color-xn-accent-secondary: var(--xn-color-accent-secondary);
+
+  --color-xn-link: var(--xn-color-link);
+  --color-xn-link-hover: var(--xn-color-link-hover);
+
+  --color-xn-success: var(--xn-color-success);
+  --color-xn-success-bg: var(--xn-color-success-bg);
+  --color-xn-success-border: var(--xn-color-success-border);
+
+  --color-xn-warning: var(--xn-color-warning);
+  --color-xn-warning-bg: var(--xn-color-warning-bg);
+  --color-xn-warning-border: var(--xn-color-warning-border);
+
+  --color-xn-danger: var(--xn-color-danger);
+  --color-xn-danger-bg: var(--xn-color-danger-bg);
+  --color-xn-danger-border: var(--xn-color-danger-border);
+
+  --color-xn-info: var(--xn-color-info);
+  --color-xn-info-bg: var(--xn-color-info-bg);
+  --color-xn-info-border: var(--xn-color-info-border);
+
+  /* Standard shadcn/ui theme variables mapped directly to Xenon Design tokens. */
+  --color-background: var(--xn-color-surface);
+  --color-foreground: var(--xn-color-text);
+  --color-card: var(--xn-color-surface-glass);
+  --color-card-foreground: var(--xn-color-text);
+  --color-popover: var(--xn-color-surface-overlay);
+  --color-popover-foreground: var(--xn-color-text);
+  --color-primary: var(--xn-color-accent);
+  --color-primary-foreground: var(--xn-color-accent-text);
+  --color-secondary: var(--xn-color-surface-glass);
+  --color-secondary-foreground: var(--xn-color-text);
+  --color-muted: var(--xn-color-surface-subtle);
+  --color-muted-foreground: var(--xn-color-text-muted);
+  --color-accent: var(--xn-color-accent-subtle);
+  --color-accent-foreground: var(--xn-color-text);
+  --color-destructive: var(--xn-color-danger);
+  --color-destructive-foreground: var(--xn-color-text-inverse);
+  --color-border: var(--xn-color-border);
+  --color-input: var(--xn-color-border);
+  --color-ring: var(--xn-focus-color);
+
+  --color-sidebar: var(--xn-color-surface);
+  --color-sidebar-foreground: var(--xn-color-text-secondary);
+  --color-sidebar-primary: var(--xn-color-accent);
+  --color-sidebar-primary-foreground: var(--xn-color-accent-text);
+  --color-sidebar-accent: var(--xn-color-accent-subtle);
+  --color-sidebar-accent-foreground: var(--xn-color-text);
+  --color-sidebar-border: var(--xn-color-border-subtle);
+  --color-sidebar-ring: var(--xn-focus-color);
+
+  --font-display: var(--xn-font-display);
+  --font-heading: var(--xn-font-display);
+  --font-sans: var(--xn-font-sans);
+  --font-mono: var(--xn-font-mono);
+
+  --radius-sm: var(--xn-radius-sm);
+  --radius-md: var(--xn-radius-md);
+  --radius-lg: var(--xn-radius-lg);
+  --radius-xl: var(--xn-radius-xl);
+
+  --radius-xn-xs: var(--xn-radius-xs);
+  --radius-xn-sm: var(--xn-radius-sm);
+  --radius-xn-md: var(--xn-radius-md);
+  --radius-xn-lg: var(--xn-radius-lg);
+  --radius-xn-xl: var(--xn-radius-xl);
+  --radius-xn-pill: var(--xn-radius-pill);
+
+  --shadow-xn-xs: var(--xn-shadow-xs);
+  --shadow-xn-sm: var(--xn-shadow-sm);
+  --shadow-xn-md: var(--xn-shadow-md);
+  --shadow-xn-lg: var(--xn-shadow-lg);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  /* External equivalent of Radix Select's viewport scrollbar rule and modal scroll lock for strict `style-src 'self'` CSP. */
+  [data-radix-select-viewport] {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  [data-radix-select-viewport]::-webkit-scrollbar {
+    display: none;
+  }
+  body[data-scroll-locked],
+  body[data-scroll-locked] .xn-content-pane {
+    overflow: hidden !important;
+    overscroll-behavior: contain;
+  }
+  /* Bind Sonner toast theme variables in external CSS so production CSP (`style-src 'self'`) never drops toast styling. */
+  [data-sonner-toaster] {
+    --normal-bg: var(--xn-color-surface-overlay);
+    --normal-text: var(--xn-color-text);
+    --normal-border: var(--xn-color-border);
+    --border-radius: var(--xn-radius-lg);
+  }
+}
+
+@layer components {
+  /* Brand badge wraps the packaged @xenonbrowser/design symbol with Xenon's surface tokens and ambient glow. */
+  .xn-brand-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0.25rem;
+    border-radius: var(--xn-radius-md);
+    border: 1px solid var(--xn-color-border-strong);
+    background-image:
+      radial-gradient(circle at 20% 20%, color-mix(in srgb, var(--xn-brand-glint) 45%, transparent), transparent 62%),
+      radial-gradient(circle at 84% 84%, color-mix(in srgb, var(--xn-brand-violet) 50%, transparent), transparent 64%),
+      linear-gradient(180deg, var(--xn-brand-indigo-800), var(--xn-brand-indigo-950));
+    box-shadow: var(--xn-shadow-inset-highlight), var(--xn-shadow-glow);
+    flex: none;
+  }
+
+  .xn-brand-badge-sm {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0.1875rem;
+    border-radius: var(--xn-radius-sm);
+  }
+
+  /* Atmospheric page titles use Xenon's Unbounded display face and signature gradient. */
+  .xn-page-title {
+    font-family: var(--xn-font-display);
+    font-weight: var(--xn-weight-medium);
+    letter-spacing: var(--xn-tracking-tight);
+    background-image: var(--xn-marketing-heading-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(var(--xn-marketing-heading-shadow));
+  }
+
+  @media (forced-colors: active) {
+    .xn-page-title {
+      background-image: none;
+      color: CanvasText;
+      filter: none;
+    }
+  }
+
+  /* Unified frosted glass band for metric strips, setting groups, and auth forms. */
+  .xn-glass-panel {
+    border: 1px solid var(--xn-color-border);
+    border-radius: var(--xn-radius-lg);
+    background-color: var(--xn-color-surface-glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: var(--xn-shadow-inset-highlight), var(--xn-shadow-sm);
+  }
+
+  .xn-auth-stage {
+    position: relative;
+    border: 1px solid var(--xn-color-border);
+    border-radius: var(--xn-radius-xl);
+    background-color: var(--xn-color-surface-glass);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    box-shadow: var(--xn-shadow-inset-highlight), var(--xn-shadow-md);
+    padding: clamp(1.5rem, 4vw, 2.25rem);
+  }
+
+  /* Status indicator dot. */
+  .xn-status-dot {
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: var(--xn-radius-pill);
+    flex: none;
+    background-color: var(--xn-color-success);
+    box-shadow: 0 0 0.65rem var(--xn-color-success);
+  }
+
+  .xn-status-dot[data-tone="muted"] {
+    background-color: var(--xn-color-text-muted);
+    box-shadow: none;
+  }
+}
+
+/* The recovery kit prints alone on plain paper: everything else on the page is hidden. */
 @media print {
+  body {
+    background: white;
+    background-image: none;
+    color: black;
+  }
+  .xn-sidebar-wrapper,
+  .xn-sidebar-inset,
+  .xn-content-pane {
+    height: auto;
+    overflow: visible;
+    border: 0;
+    margin: 0;
+    box-shadow: none;
+  }
   body * {
     visibility: hidden;
   }
   .recovery-kit-print,
   .recovery-kit-print * {
     visibility: visible;
+    color: black;
   }
   .recovery-kit-print {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
+    background: white;
     display: block !important;
   }
 }

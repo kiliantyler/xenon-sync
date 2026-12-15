@@ -8,7 +8,11 @@
     "cancel": "Abbrechen",
     "name": "Name",
     "browser": "Browser",
-    "language": "Sprache"
+    "language": "Sprache",
+    "showPassword": "Passwort anzeigen",
+    "hidePassword": "Passwort verbergen",
+    "clear": "Leeren",
+    "close": "Schließen"
   },
   "nav": {
     "dashboard": "Übersicht",
@@ -23,7 +27,35 @@
   "layout": {
     "logOut": "Abmelden",
     "recoveryBanner": "Du hast deinen Wiederherstellungscode noch nicht bestätigt. Ohne ihn bedeutet ein vergessenes Passwort den Verlust deiner Daten.",
-    "recoveryBannerLink": "Bestätigen oder einen neuen erzeugen"
+    "recoveryBannerLink": "Bestätigen oder einen neuen erzeugen",
+    "skipToContent": "Zum Hauptinhalt springen",
+    "navigation": "Übersichtsnavigation",
+    "legalNavigation": "Rechtliche Hinweise",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync ist freie Software unter der GNU General Public License v3 und wird ohne jegliche Gewährleistung bereitgestellt.",
+    "licenseLink": "Lizenz",
+    "noticesLink": "Hinweise",
+    "sourceCodeLink": "Quellcode",
+    "switchToLight": "Zum hellen Design wechseln",
+    "switchToDark": "Zum dunklen Design wechseln",
+    "toggleSidebar": "Seitenleiste umschalten",
+    "account": "Konto",
+    "groupSync": "Synchronisierung",
+    "groupRecovery": "Wiederherstellung",
+    "errorTitle": "Etwas ist schiefgelaufen",
+    "filter": "Filtern",
+    "clearFilters": "Filter zurücksetzen",
+    "search": "Suchen",
+    "all": "Alle",
+    "noMatches": "Keine passenden Einträge.",
+    "commandMenu": "Befehlsmenü",
+    "commandPlaceholder": "Zu Seite oder Aktion springen…",
+    "actions": "Aktionen",
+    "lockVault": "Tresor sperren",
+    "vaultLocked": "Tresor gesperrt",
+    "navigationDescription": "Hauptnavigation des Dashboards",
+    "removeFilter": "Filter entfernen: {{filter}}",
+    "breadcrumb": "Brotkrumennavigation"
   },
   "vault": {
     "title": "Tresor",
@@ -82,7 +114,9 @@
     "logInWithDevice": "Mit einem Gerät anmelden",
     "forgot": "Passwort vergessen?",
     "needAccount": "Noch kein Konto? Registrieren",
-    "haveAccount": "Schon ein Konto? Anmelden"
+    "haveAccount": "Schon ein Konto? Anmelden",
+    "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
+    "passwordTooShort": "Das Passwort muss mindestens 12 Zeichen lang sein."
   },
   "recover": {
     "subtitle": "Passwort mit deinem Wiederherstellungscode zurücksetzen",
@@ -203,7 +237,8 @@
     "typeToConfirm": "Gib zur Bestätigung {{word}} ein",
     "deleting": "Wird gelöscht…",
     "deleteButton": "Mein Konto löschen",
-    "wrongPasswordDelete": "Dieses Passwort ist falsch. Es wurde nichts gelöscht."
+    "wrongPasswordDelete": "Dieses Passwort ist falsch. Es wurde nichts gelöscht.",
+    "sessionRevoked": "Sitzung widerrufen."
   },
   "sync": {
     "title": "Synchronisierung",
@@ -223,7 +258,6 @@
     "d90": "90 Tage",
     "y1": "1 Jahr",
     "unlimited": "Unbegrenzt",
-    "saving": "Wird gespeichert…",
     "saved": "Gespeichert"
   },
   "dashboard": {
@@ -243,7 +277,8 @@
     "percentOfLimit": "{{percent}} % des Kontolimits",
     "recentDevices": "Zuletzt verwendete Geräte",
     "noneRegistered": "Noch keine Geräte registriert. Installiere die Xenon Sync-Erweiterung in Helium und verbinde sie mit diesem Server, um loszulegen.",
-    "lastSeen": "Zuletzt aktiv"
+    "lastSeen": "Zuletzt aktiv",
+    "disconnected": "Nicht erreichbar"
   },
   "devices": {
     "title": "Geräte",
@@ -283,7 +318,10 @@
     "removedDevice": "ein entferntes Gerät",
     "pin": "Anheften",
     "unpin": "Lösen",
-    "deleteConfirm": "Den Wiederherstellungspunkt vom {{date}} löschen? Das kann nicht rückgängig gemacht werden."
+    "deleteConfirm": "Den Wiederherstellungspunkt vom {{date}} löschen? Das kann nicht rückgängig gemacht werden.",
+    "unpinned": "Wiederherstellungspunkt gelöst.",
+    "deleted": "Wiederherstellungspunkt gelöscht.",
+    "notPinned": "Nicht angeheftet"
   },
   "backups": {
     "title": "Backups",
@@ -346,7 +384,8 @@
     "codeLength": "Ein Wiederherstellungscode hat 32 Zeichen.",
     "codeChar": "„{{char}}“ darf in einem Wiederherstellungscode nicht vorkommen.",
     "unsupportedKey": "nicht unterstützter verschlüsselter Kontoschlüssel",
-    "unsupportedSeal": "nicht unterstützter versiegelter Wiederherstellungscode"
+    "unsupportedSeal": "nicht unterstützter versiegelter Wiederherstellungscode",
+    "unexpectedResponse": "Unerwartete Antwort vom Server."
   },
   "rulesets": {
     "title": "Regelsätze",
@@ -403,7 +442,6 @@
     "devicesSave": "Geräte speichern",
     "devicesSaved": "Geräte gespeichert.",
     "noDevices": "Noch keine Geräte.",
-    "refineSearch": "Weitere Geräte passen: Suche eingrenzen.",
     "tooOld": "Ignoriert Regelsätze",
     "tooOldNote": "Die Erweiterung dieses Geräts ist zu alt, um Regelsätze anzuwenden (oder ihre Version ist unbekannt). Aktualisiere die Erweiterung auf diesem Gerät.",
     "pickDevice": "Wähle ein Gerät, um seine Regelsätze zu sehen und eine Adresse zu testen.",

@@ -8,7 +8,11 @@
     "cancel": "Annuler",
     "name": "Nom",
     "browser": "Navigateur",
-    "language": "Langue"
+    "language": "Langue",
+    "showPassword": "Afficher le mot de passe",
+    "hidePassword": "Masquer le mot de passe",
+    "clear": "Effacer",
+    "close": "Fermer"
   },
   "nav": {
     "dashboard": "Tableau de bord",
@@ -23,7 +27,35 @@
   "layout": {
     "logOut": "Se déconnecter",
     "recoveryBanner": "Vous n'avez pas confirmé votre code de récupération. Sans lui, un mot de passe oublié signifie la perte de vos données.",
-    "recoveryBannerLink": "Confirmez-le ou générez-en un nouveau"
+    "recoveryBannerLink": "Confirmez-le ou générez-en un nouveau",
+    "skipToContent": "Aller au contenu principal",
+    "navigation": "Navigation du tableau de bord",
+    "legalNavigation": "Mentions légales",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync est un logiciel libre distribué sous la licence GNU General Public License v3 et fourni sans aucune garantie.",
+    "licenseLink": "Licence",
+    "noticesLink": "Mentions",
+    "sourceCodeLink": "Code source",
+    "switchToLight": "Passer au thème clair",
+    "switchToDark": "Passer au thème sombre",
+    "toggleSidebar": "Afficher ou masquer la barre latérale",
+    "account": "Compte",
+    "groupSync": "Synchronisation",
+    "groupRecovery": "Récupération",
+    "errorTitle": "Une erreur est survenue",
+    "filter": "Filtrer",
+    "clearFilters": "Effacer les filtres",
+    "search": "Rechercher",
+    "all": "Tous",
+    "noMatches": "Aucun élément correspondant.",
+    "commandMenu": "Menu de commandes",
+    "commandPlaceholder": "Aller à une page ou action…",
+    "actions": "Actions",
+    "lockVault": "Verrouiller le coffre",
+    "vaultLocked": "Coffre verrouillé",
+    "navigationDescription": "Navigation principale du tableau de bord",
+    "removeFilter": "Supprimer le filtre : {{filter}}",
+    "breadcrumb": "Fil d’Ariane"
   },
   "vault": {
     "title": "Coffre",
@@ -82,7 +114,9 @@
     "logInWithDevice": "Se connecter avec un appareil",
     "forgot": "Mot de passe oublié ?",
     "needAccount": "Pas de compte ? Inscrivez-vous",
-    "haveAccount": "Vous avez déjà un compte ? Connectez-vous"
+    "haveAccount": "Vous avez déjà un compte ? Connectez-vous",
+    "invalidEmail": "Saisissez une adresse e-mail valide.",
+    "passwordTooShort": "Le mot de passe doit contenir au moins 12 caractères."
   },
   "recover": {
     "subtitle": "Réinitialisez votre mot de passe avec votre code de récupération",
@@ -203,7 +237,8 @@
     "typeToConfirm": "Saisissez {{word}} pour confirmer",
     "deleting": "Suppression…",
     "deleteButton": "Supprimer mon compte",
-    "wrongPasswordDelete": "Ce mot de passe est incorrect. Rien n'a été supprimé."
+    "wrongPasswordDelete": "Ce mot de passe est incorrect. Rien n'a été supprimé.",
+    "sessionRevoked": "Session révoquée."
   },
   "sync": {
     "title": "Synchronisation",
@@ -223,7 +258,6 @@
     "d90": "90 jours",
     "y1": "1 an",
     "unlimited": "Illimitée",
-    "saving": "Enregistrement…",
     "saved": "Enregistré"
   },
   "dashboard": {
@@ -243,7 +277,8 @@
     "percentOfLimit": "{{percent}} % de la limite du compte",
     "recentDevices": "Appareils récents",
     "noneRegistered": "Aucun appareil enregistré pour l'instant. Installez l'extension Xenon Sync dans Helium et connectez-la à ce serveur pour commencer.",
-    "lastSeen": "Dernière activité"
+    "lastSeen": "Dernière activité",
+    "disconnected": "Indisponible"
   },
   "devices": {
     "title": "Appareils",
@@ -283,7 +318,10 @@
     "removedDevice": "un appareil supprimé",
     "pin": "Épingler",
     "unpin": "Désépingler",
-    "deleteConfirm": "Supprimer le point de restauration du {{date}} ? Cette action est irréversible."
+    "deleteConfirm": "Supprimer le point de restauration du {{date}} ? Cette action est irréversible.",
+    "unpinned": "Point de restauration détaché.",
+    "deleted": "Point de restauration supprimé.",
+    "notPinned": "Non épinglé"
   },
   "backups": {
     "title": "Sauvegardes",
@@ -346,7 +384,8 @@
     "codeLength": "Un code de récupération comporte 32 caractères.",
     "codeChar": "« {{char}} » ne peut pas figurer dans un code de récupération.",
     "unsupportedKey": "clé de compte chiffrée non prise en charge",
-    "unsupportedSeal": "code de récupération scellé non pris en charge"
+    "unsupportedSeal": "code de récupération scellé non pris en charge",
+    "unexpectedResponse": "Réponse inattendue du serveur."
   },
   "rulesets": {
     "title": "Jeux de règles",
@@ -403,7 +442,6 @@
     "devicesSave": "Enregistrer les appareils",
     "devicesSaved": "Appareils enregistrés.",
     "noDevices": "Aucun appareil pour le moment.",
-    "refineSearch": "D'autres appareils correspondent : affinez la recherche.",
     "tooOld": "Ignore les jeux de règles",
     "tooOldNote": "L'extension de cet appareil est trop ancienne pour appliquer des jeux de règles (ou sa version est inconnue). Mettez-la à jour sur cet appareil.",
     "pickDevice": "Choisissez un appareil pour voir ses jeux de règles et tester une adresse.",

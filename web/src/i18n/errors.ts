@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import i18n from "./index";
 import { LocalizedError } from "./localized-error";
 
@@ -25,6 +26,7 @@ const API_ERROR_CODES = new Set([
 /** The text to show for any error thrown while the UI was doing something. */
 export function errorText(err: unknown, fallbackKey = "errors.generic"): string {
   if (err instanceof LocalizedError) return i18n.t(err.key, err.params);
+  if (err instanceof ZodError) return i18n.t("errors.unexpectedResponse");
   const code = (err as { code?: unknown } | null)?.code;
   if (typeof code === "string" && API_ERROR_CODES.has(code) && (err as { status?: unknown }).status !== undefined) {
     return i18n.t(`apiErrors.${code}`);

@@ -1,7 +1,16 @@
 import { useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import * as api from "../../api/client";
+import ConfirmDialog from "../ConfirmDialog";
+import Select, { type SelectOption } from "../Select";
+import { Alert } from "../ui/alert";
+import { Badge } from "../ui/badge";
+import { Button, IconActionButton } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { errorText } from "../../i18n/errors";
 import { RulesetTooLargeError } from "../../rulesets/codec";
 import { DEFAULT_RULESET_NAME, createRuleset, saveRuleset, type DecryptedRuleset } from "../../rulesets/service";
@@ -75,6 +84,17 @@ export default function RulesetEditor({
   const [kind, setKind] = useState<RuleKind>("blockDomain");
   const [text, setText] = useState("");
   const [ruleError, setRuleError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const kindOptions = useMemo<SelectOption<RuleKind>[]>(
+    () => [
+      { value: "blockDomain", label: t("rulesets.kindBlockDomain") },
+      { value: "blockPattern", label: t("rulesets.kindBlockPattern") },
+      { value: "blockLocal", label: t("rulesets.kindBlockLocal") },
+      { value: "excludeFolder", label: t("rulesets.kindFolder") },
+    ],
+    [t],
+  );
 
   // A fresh server copy resets the draft but keeps the save confirmation.
   const [previousRuleset, setPreviousRuleset] = useState(ruleset);
@@ -151,6 +171,7 @@ export default function RulesetEditor({
         onCreated(id);
       }
       setStatus(t("rulesets.saved"));
+      toast.success(t("rulesets.saved"));
     });
   }
 
@@ -160,11 +181,13 @@ export default function RulesetEditor({
       await api.setRulesetDevices(ruleset.id, [...selected]);
       await onChanged();
       setStatus(t("rulesets.devicesSaved"));
+      toast.success(t("rulesets.devicesSaved"));
     });
   }
 
-  function onDelete() {
-    if (!ruleset || ruleset.isDefault || !confirm(t("rulesets.deleteConfirm"))) return;
+  function confirmDelete() {
+    if (!ruleset || ruleset.isDefault) return;
+    setConfirmDeleteOpen(false);
     void run(async () => {
       await api.deleteRuleset(ruleset.id);
       await onChanged();
@@ -174,117 +197,114 @@ export default function RulesetEditor({
 
   if (!readable) {
     return (
-      <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <Alert role="alert" tone="warning">
         {t("rulesets.unreadable")}
-      </p>
+      </Alert>
     );
   }
 
-  const field = "rounded border border-slate-300 bg-white px-3 py-2 text-sm";
-  const button = "rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-60";
-  const primary =
-    "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60";
-
   return (
-    <div className="flex flex-col gap-6">
+    <div>
       {conflict && (
-        <div role="alert" className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <Alert role="alert" tone="warning" className="mb-4">
           {t("rulesets.conflict")}{" "}
-          <button type="button" className="font-medium underline" onClick={() => void onChanged()}>
+          <Button variant="ghost" size="sm" className="h-auto px-1 underline" onClick={() => void onChanged()}>
             {t("rulesets.reload")}
-          </button>
-        </div>
+          </Button>
+        </Alert>
       )}
 
-      <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-xs">
-        <label className="mb-1 block text-sm font-medium" htmlFor="ruleset-name">
-          {t("common.name")}
-        </label>
-        {isDefault ? (
-          <>
-            <div className="text-sm">{t("rulesets.defaultName")}</div>
-            <p className="mt-1 text-xs text-slate-500">{t("rulesets.defaultNote")}</p>
-          </>
-        ) : (
-          <input
-            id="ruleset-name"
-            value={name}
-            maxLength={MAX_NAME_LENGTH}
-            onChange={(e) => setName(e.target.value)}
-            className={`${field} w-full max-w-md`}
-          />
-        )}
+      <section data-xn-section="">
+        <div data-xn-field="" className="max-w-md">
+          <Label htmlFor="ruleset-name">{t("common.name")}</Label>
+          {isDefault ? (
+            <>
+              <div className="text-sm font-medium text-xn-text">{t("rulesets.defaultName")}</div>
+              <p data-xn-hint="">{t("rulesets.defaultNote")}</p>
+            </>
+          ) : (
+            <Input
+              id="ruleset-name"
+              value={name}
+              maxLength={MAX_NAME_LENGTH}
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+        </div>
 
-        <h3 className="mb-2 mt-5 text-sm font-medium">{t("rulesets.rulesHeading")}</h3>
+        <h3 className="m-0 text-sm font-semibold text-xn-text">{t("rulesets.rulesHeading")}</h3>
         {rules.length === 0 ? (
-          <p className="text-sm text-slate-500">{t("rulesets.noRules")}</p>
+          <p className="m-0 text-sm text-xn-text-muted">{t("rulesets.noRules")}</p>
         ) : (
-          <ul className="rounded border border-slate-200">
+          <ul data-xn-list="" className="border-y border-xn-border-subtle">
             {rules.map((r) => (
-              <li key={r.id} className="flex items-center gap-3 border-t border-slate-100 px-3 py-2 first:border-t-0">
-                <span className="min-w-0 flex-1 break-words text-sm" dir="auto">
-                  {describeRule(r, folderMap, t)}
-                </span>
-                <button
-                  type="button"
-                  className="text-sm text-red-600 hover:underline"
-                  onClick={() => setRules(rules.filter((x) => x.id !== r.id))}
-                >
-                  {t("rulesets.remove")}
-                </button>
+              <li key={r.id} data-xn-row="">
+                <div data-xn-row-main="">
+                  <span data-xn-row-title="" className="break-words" dir="auto">
+                    {describeRule(r, folderMap, t)}
+                  </span>
+                </div>
+                <div data-xn-row-actions="">
+                  <IconActionButton
+                    label={t("rulesets.remove")}
+                    tone="danger"
+                    size="icon-sm"
+                    tooltipAlign="end"
+                    onClick={() => setRules(rules.filter((x) => x.id !== r.id))}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </IconActionButton>
+                </div>
               </li>
             ))}
           </ul>
         )}
 
-        <h3 className="mb-2 mt-5 text-sm font-medium">{t("rulesets.addRule")}</h3>
+        <h3 className="m-0 text-sm font-semibold text-xn-text">{t("rulesets.addRule")}</h3>
         <form onSubmit={onAddText} className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
+            size="compact"
             value={kind}
-            onChange={(e) => {
-              setKind(e.target.value as RuleKind);
+            options={kindOptions}
+            onChange={(next) => {
+              setKind(next);
               setRuleError(null);
             }}
-            aria-label={t("rulesets.addRule")}
-            className={field}
-          >
-            <option value="blockDomain">{t("rulesets.kindBlockDomain")}</option>
-            <option value="blockPattern">{t("rulesets.kindBlockPattern")}</option>
-            <option value="blockLocal">{t("rulesets.kindBlockLocal")}</option>
-            <option value="excludeFolder">{t("rulesets.kindFolder")}</option>
-          </select>
+            ariaLabel={t("rulesets.addRule")}
+            className="w-56"
+          />
           {(kind === "blockDomain" || kind === "blockPattern") && (
             <>
-              <input
+              <Input
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 maxLength={kind === "blockPattern" ? MAX_PATTERN_LENGTH + 1 : 300}
                 placeholder={t(kind === "blockPattern" ? "rulesets.patternPlaceholder" : "rulesets.domainPlaceholder")}
                 aria-label={t(kind === "blockPattern" ? "rulesets.patternPlaceholder" : "rulesets.domainPlaceholder")}
                 dir="ltr"
-                className={`${field} min-w-56 flex-1`}
+                className="min-w-56 flex-1"
               />
-              <button type="submit" className={button}>
+              <Button type="submit" variant="secondary">
                 {t("rulesets.add")}
-              </button>
+              </Button>
             </>
           )}
           {kind === "blockLocal" && (
-            <button type="button" className={button} onClick={() => addRule({ id: newRuleId(), kind: "blockLocal" })}>
+            <Button variant="secondary" onClick={() => addRule({ id: newRuleId(), kind: "blockLocal" })}>
               {t("rulesets.add")}
-            </button>
+            </Button>
           )}
         </form>
-        {kind === "blockLocal" && <p className="mt-1 text-xs text-slate-500">{t("rulesets.localNote")}</p>}
-        {kind === "blockPattern" && <p className="mt-1 text-xs text-slate-500">{t("rulesets.patternNote")}</p>}
+        {kind === "blockLocal" && <p data-xn-hint="">{t("rulesets.localNote")}</p>}
+        {kind === "blockPattern" && <p data-xn-hint="">{t("rulesets.patternNote")}</p>}
         {ruleError && (
-          <p role="alert" className="mt-2 text-sm text-red-600">
+          <Alert role="alert" tone="error">
             {ruleError}
-          </p>
+          </Alert>
         )}
         {kind === "excludeFolder" && (
-          <div className="mt-3">
-            <p className="mb-2 text-xs text-slate-500">{t("rulesets.folderNote")}</p>
+          <div className="flex flex-col gap-2">
+            <p data-xn-hint="">{t("rulesets.folderNote")}</p>
             <FolderPicker
               folders={folders}
               loading={foldersLoading}
@@ -293,40 +313,63 @@ export default function RulesetEditor({
           </div>
         )}
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={onSave} disabled={busy || (!isNew && !rulesDirty)} className={primary}>
+        <div data-xn-form-actions="">
+          <Button
+            variant="primary"
+            onClick={onSave}
+            disabled={busy || (!isNew && !rulesDirty)}
+            aria-busy={busy || undefined}
+          >
             {busy ? t("rulesets.saving") : isNew ? t("rulesets.create") : t("rulesets.save")}
-          </button>
+          </Button>
           {ruleset && !isDefault && (
-            <button
-              type="button"
-              onClick={onDelete}
+            <IconActionButton
+              label={t("rulesets.deleteRuleset")}
+              tone="danger"
+              onClick={() => setConfirmDeleteOpen(true)}
               disabled={busy}
-              className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
             >
-              {t("rulesets.deleteRuleset")}
-            </button>
+              <Trash2 aria-hidden="true" />
+            </IconActionButton>
           )}
-          {status && <span className="text-sm text-emerald-700">{status}</span>}
+          {status && (
+            <Badge tone="success" aria-live="polite">
+              {status}
+            </Badge>
+          )}
         </div>
         {error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
+          <Alert role="alert" tone="error">
             {error}
-          </p>
+          </Alert>
         )}
       </section>
 
       {ruleset && (
-        <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-xs">
-          <h3 className="mb-3 text-sm font-medium">{t("rulesets.devicesHeading")}</h3>
+        <section data-xn-section="">
+          <h3 className="m-0 text-sm font-semibold text-xn-text">{t("rulesets.devicesHeading")}</h3>
           <DeviceAssignment devices={devices} selected={selected} onChange={setSelected} />
-          <div className="mt-4">
-            <button type="button" onClick={onSaveDevices} disabled={busy || !devicesDirty} className={primary}>
+          <div data-xn-form-actions="">
+            <Button
+              variant="primary"
+              onClick={onSaveDevices}
+              disabled={busy || !devicesDirty}
+              aria-busy={busy || undefined}
+            >
               {t("rulesets.devicesSave")}
-            </button>
+            </Button>
           </div>
         </section>
       )}
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={t("rulesets.deleteRuleset")}
+        message={t("rulesets.deleteConfirm")}
+        confirmLabel={t("common.delete")}
+        busy={busy}
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </div>
   );
 }

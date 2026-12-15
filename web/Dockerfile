@@ -16,6 +16,7 @@ WORKDIR /build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY web/package.json web/package.json
 COPY extension/package.json extension/package.json
+COPY hosted/package.json hosted/package.json
 RUN pnpm install --frozen-lockfile --filter ./web...
 
 COPY third-party-licenses.ts LICENSE NOTICE.md ./

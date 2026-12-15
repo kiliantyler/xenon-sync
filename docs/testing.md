@@ -91,9 +91,9 @@ project or production data for validation.
 
 ## Extension (`extension/`) and dashboard (`web/`)
 
-Unit tests sit beside the code as `*.test.ts` and run with `pnpm test` (Vitest). Each client also runs `pnpm run
+Unit tests sit beside the code as `*.test.ts` (and `*.test.tsx` UI tests in `web/`) and run with `pnpm test` (Vitest). Each client also runs `pnpm run
 typecheck` and `pnpm run build`, and `pnpm lint` and `pnpm fmt:check` at the repository root check both; see [Extension](../CONTRIBUTING.md#extension) and
-[Web dashboard](../CONTRIBUTING.md#web-dashboard). The translation tests in both clients fail when a language's keys,
+[Web dashboard](../CONTRIBUTING.md#web-dashboard). In `web/`, `pnpm run design:static` exports the pinned `@xenonbrowser/design` static bundle and `pnpm run design:check` runs the offline Playwright browser audit across production CSP headers, light/dark themes, RTL Arabic, 200% text, reduced motion, print isolation, `/sync/` subpath builds, and the phone/iPhone Duo viewport matrix. The translation tests in both clients fail when a language's keys,
 placeholders or plural forms differ from English ([Translations](../CONTRIBUTING.md#translations)).
 
 `pnpm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose

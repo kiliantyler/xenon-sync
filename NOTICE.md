@@ -27,3 +27,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Bundled design assets and fonts
+
+The web dashboard bundles `@xenonbrowser/design`, including the `Unbounded`
+variable display font:
+
+- `Unbounded.woff2`: Copyright 2022 The Unbounded Project Authors
+  (https://github.com/googlefonts/unbounded), licensed under the SIL Open Font
+  License, Version 1.1 (OFL-1.1).
+
+The full SIL Open Font License 1.1 text and the license texts of all bundled
+third-party packages are distributed alongside each build in
+`THIRD_PARTY_LICENSES.txt` (and the bundled `Unbounded-LICENSE.txt`).

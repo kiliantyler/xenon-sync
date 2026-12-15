@@ -2,5 +2,9 @@ packages:
   - extension
   - web
   - hosted
+catalog:
+  "@xenonbrowser/design": "0.2.0"
 allowBuilds:
   esbuild: false
+minimumReleaseAgeExclude:
+  - "@xenonbrowser/design@0.2.0"

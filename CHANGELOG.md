@@ -4,6 +4,7 @@
 
 The desktop extension, dashboard and server now use the Xenon Sync name.
 
+- The web dashboard now uses `@xenonbrowser/design` with shadcn/ui components, an inset viewport-locked sidebar with an account menu, light/dark themes, a `⌘K` command palette, TanStack Router/Query/Table/Virtual, Zod API validation, and a standalone static design bundle (`design:static`) verified offline under production CSP (`design:check`).
 - A single self-hosted server can now use SQLite on local persistent disk. Initialize it explicitly with `init-sqlite`. PostgreSQL remains the Compose default. Each backend lists and restores its own encrypted backups. SQLite requires an independent record of erasures, revocations and retired credentials before serving a restore. Large SQLite snapshots are stored in checked parts.
 - The extension resynchronizes from a snapshot after a SQLite restore, even if the server reuses a cursor number. Bookmark restores and deletions in one batch now respect their order on both databases.
 - Enrolled devices can replicate encrypted changes through Convex subscriptions and recover from compacted cursors. Hosted Send Tab holds one encrypted frame per active listener for up to 30 seconds. Public enrollment remains closed by default.

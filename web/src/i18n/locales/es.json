@@ -8,7 +8,11 @@
     "cancel": "Cancelar",
     "name": "Nombre",
     "browser": "Navegador",
-    "language": "Idioma"
+    "language": "Idioma",
+    "showPassword": "Mostrar contraseña",
+    "hidePassword": "Ocultar contraseña",
+    "clear": "Borrar",
+    "close": "Cerrar"
   },
   "nav": {
     "dashboard": "Panel",
@@ -23,7 +27,35 @@
   "layout": {
     "logOut": "Cerrar sesión",
     "recoveryBanner": "No has confirmado tu código de recuperación. Sin él, olvidar la contraseña significa perder tus datos.",
-    "recoveryBannerLink": "Confírmalo o genera uno nuevo"
+    "recoveryBannerLink": "Confírmalo o genera uno nuevo",
+    "skipToContent": "Ir al contenido principal",
+    "navigation": "Navegación del panel",
+    "legalNavigation": "Avisos legales",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync es software libre bajo la Licencia Pública General de GNU v3 y no incluye ninguna garantía.",
+    "licenseLink": "Licencia",
+    "noticesLink": "Avisos",
+    "sourceCodeLink": "Código fuente",
+    "switchToLight": "Cambiar al tema claro",
+    "switchToDark": "Cambiar al tema oscuro",
+    "toggleSidebar": "Alternar barra lateral",
+    "account": "Cuenta",
+    "groupSync": "Sincronización",
+    "groupRecovery": "Recuperación",
+    "errorTitle": "Algo salió mal",
+    "filter": "Filtrar",
+    "clearFilters": "Limpiar filtros",
+    "search": "Buscar",
+    "all": "Todos",
+    "noMatches": "No hay elementos que coincidan.",
+    "commandMenu": "Menú de comandos",
+    "commandPlaceholder": "Ir a una página o acción…",
+    "actions": "Acciones",
+    "lockVault": "Bloquear bóveda",
+    "vaultLocked": "Bóveda bloqueada",
+    "navigationDescription": "Navegación principal del panel",
+    "removeFilter": "Quitar filtro: {{filter}}",
+    "breadcrumb": "Ruta de navegación"
   },
   "vault": {
     "title": "Bóveda",
@@ -82,7 +114,9 @@
     "logInWithDevice": "Iniciar sesión con un dispositivo",
     "forgot": "¿Olvidaste tu contraseña?",
     "needAccount": "¿Necesitas una cuenta? Regístrate",
-    "haveAccount": "¿Ya tienes una cuenta? Inicia sesión"
+    "haveAccount": "¿Ya tienes una cuenta? Inicia sesión",
+    "invalidEmail": "Introduce una dirección de correo válida.",
+    "passwordTooShort": "La contraseña debe tener al menos 12 caracteres."
   },
   "recover": {
     "subtitle": "Restablece tu contraseña con tu código de recuperación",
@@ -203,7 +237,8 @@
     "typeToConfirm": "Escribe {{word}} para confirmar",
     "deleting": "Eliminando…",
     "deleteButton": "Eliminar mi cuenta",
-    "wrongPasswordDelete": "Esa contraseña es incorrecta. No se eliminó nada."
+    "wrongPasswordDelete": "Esa contraseña es incorrecta. No se eliminó nada.",
+    "sessionRevoked": "Sesión revocada."
   },
   "sync": {
     "title": "Sincronización",
@@ -223,7 +258,6 @@
     "d90": "90 días",
     "y1": "1 año",
     "unlimited": "Sin límite",
-    "saving": "Guardando…",
     "saved": "Guardado"
   },
   "dashboard": {
@@ -243,7 +277,8 @@
     "percentOfLimit": "{{percent}} % del límite de la cuenta",
     "recentDevices": "Dispositivos recientes",
     "noneRegistered": "Aún no hay dispositivos registrados. Instala la extensión de Xenon Sync en Helium y conéctala a este servidor para empezar.",
-    "lastSeen": "Última actividad"
+    "lastSeen": "Última actividad",
+    "disconnected": "No disponible"
   },
   "devices": {
     "title": "Dispositivos",
@@ -283,7 +318,10 @@
     "removedDevice": "un dispositivo eliminado",
     "pin": "Fijar",
     "unpin": "Desfijar",
-    "deleteConfirm": "¿Eliminar el punto de restauración del {{date}}? No se puede deshacer."
+    "deleteConfirm": "¿Eliminar el punto de restauración del {{date}}? No se puede deshacer.",
+    "unpinned": "Punto de restauración desanclado.",
+    "deleted": "Punto de restauración eliminado.",
+    "notPinned": "No anclado"
   },
   "backups": {
     "title": "Copias de seguridad",
@@ -346,7 +384,8 @@
     "codeLength": "Un código de recuperación tiene 32 caracteres.",
     "codeChar": "«{{char}}» no puede aparecer en un código de recuperación.",
     "unsupportedKey": "clave de cuenta cifrada no compatible",
-    "unsupportedSeal": "código de recuperación sellado no compatible"
+    "unsupportedSeal": "código de recuperación sellado no compatible",
+    "unexpectedResponse": "Respuesta inesperada del servidor."
   },
   "rulesets": {
     "title": "Conjuntos de reglas",
@@ -403,7 +442,6 @@
     "devicesSave": "Guardar dispositivos",
     "devicesSaved": "Dispositivos guardados.",
     "noDevices": "Aún no hay dispositivos.",
-    "refineSearch": "Hay más dispositivos que coinciden: afina la búsqueda.",
     "tooOld": "Ignora los conjuntos de reglas",
     "tooOldNote": "La extensión de este dispositivo es demasiado antigua para aplicar conjuntos de reglas (o se desconoce su versión). Actualiza la extensión en él.",
     "pickDevice": "Elige un dispositivo para ver sus conjuntos de reglas y probar una dirección.",

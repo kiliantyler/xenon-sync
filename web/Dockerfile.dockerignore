@@ -2,6 +2,8 @@
 **/node_modules
 **/dist
 **/dist-firefox
+**/dist-design-static
+**/dist-design-check
 server/target
 .git
 .env

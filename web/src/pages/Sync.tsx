@@ -1,7 +1,22 @@
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import * as api from "../api/client";
-import { errorText } from "../i18n/errors";
+import { toast } from "sonner";
+import * as api from "@/api/client";
+import { PageHeader } from "@/components/PageHeader";
+import Select, { type SelectOption } from "@/components/Select";
+import { Alert } from "@/components/ui/alert";
+import { Label } from "@/components/ui/label";
+import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { errorText } from "@/i18n/errors";
+import {
+  getSessionGeneration,
+  isCurrentSession,
+  queryKeys,
+  settingsQueryOptions,
+  useDelayedLoading,
+} from "@/lib/query";
 
 const FEATURE_TOGGLES: Array<{ key: keyof api.UserSettings; label: string }> = [
   { key: "syncBookmarks", label: "sync.bookmarks" },
@@ -13,84 +28,150 @@ const FEATURE_TOGGLES: Array<{ key: keyof api.UserSettings; label: string }> = [
 
 export default function Sync() {
   const { t } = useTranslation();
-  const [settings, setSettings] = useState<api.UserSettings | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const settingsQuery = useQuery(settingsQueryOptions);
+  const settings = settingsQuery.data;
+  const showSpinner = useDelayedLoading(settingsQuery.isPending);
 
-  useEffect(() => {
-    api
-      .getSettings()
-      .then(setSettings)
-      .catch((e) => setError(errorText(e)));
-  }, []);
+  const tabPolicyOptions = useMemo<SelectOption<api.UserSettings["tabRestorePolicy"]>[]>(
+    () => [
+      { value: "disabled", label: t("sync.policyDisabled") },
+      { value: "ask", label: t("sync.policyAsk") },
+      { value: "automatic", label: t("sync.policyAutomatic") },
+    ],
+    [t],
+  );
 
-  async function save(patch: Partial<api.UserSettings>) {
-    if (!settings) return;
-    const next = { ...settings, ...patch };
-    setSettings(next);
-    setStatus(t("sync.saving"));
-    try {
-      const saved = await api.updateSettings(patch);
-      setSettings(saved);
-      setStatus(t("sync.saved"));
-      setTimeout(() => setStatus(null), 1500);
-    } catch (e) {
-      setError(errorText(e));
-    }
+  const retentionOptions = useMemo<SelectOption<api.UserSettings["historyRetention"]>[]>(
+    () => [
+      { value: "7d", label: t("sync.d7") },
+      { value: "30d", label: t("sync.d30") },
+      { value: "90d", label: t("sync.d90") },
+      { value: "1y", label: t("sync.y1") },
+      { value: "unlimited", label: t("sync.unlimited") },
+    ],
+    [t],
+  );
+
+  const saveMutation = useMutation({
+    mutationKey: ["settings", "update"],
+    mutationFn: (patch: Partial<api.UserSettings>) => api.updateSettings(patch),
+    onMutate: async (patch) => {
+      const sessionGen = getSessionGeneration();
+      await queryClient.cancelQueries({ queryKey: queryKeys.settings });
+      const current = queryClient.getQueryData<api.UserSettings>(queryKeys.settings);
+      const rollbackPatch: Partial<api.UserSettings> = {};
+      if (current) {
+        for (const key of Object.keys(patch) as Array<keyof api.UserSettings>) {
+          (rollbackPatch as Record<string, unknown>)[key] = current[key];
+        }
+        queryClient.setQueryData<api.UserSettings>(queryKeys.settings, { ...current, ...patch });
+      }
+      return { sessionGen, rollbackPatch };
+    },
+    onSuccess: (saved, patch, context) => {
+      if (!context || !isCurrentSession(context.sessionGen)) return;
+      // Apply only the mutated fields while concurrent updates are still in flight; full snapshot syncs on settle.
+      queryClient.setQueryData<api.UserSettings>(queryKeys.settings, (cur) => {
+        if (!cur) return saved;
+        const next = { ...cur };
+        for (const key of Object.keys(patch) as Array<keyof api.UserSettings>) {
+          (next as Record<string, unknown>)[key] = saved[key];
+        }
+        return next;
+      });
+      toast.success(t("sync.saved"));
+    },
+    onError: (err, _patch, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (context?.rollbackPatch && Object.keys(context.rollbackPatch).length > 0) {
+        queryClient.setQueryData<api.UserSettings>(queryKeys.settings, (cur) =>
+          cur ? { ...cur, ...context.rollbackPatch } : cur,
+        );
+      }
+      toast.error(errorText(err));
+    },
+    onSettled: (_data, _err, _patch, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (queryClient.isMutating({ mutationKey: ["settings", "update"] }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      }
+    },
+  });
+
+  if (settingsQuery.error && !settings) {
+    return (
+      <section data-xn-section="">
+        <PageHeader title={t("sync.title")} />
+        <Alert role="alert" tone="error">
+          {errorText(settingsQuery.error)}
+        </Alert>
+      </section>
+    );
   }
 
-  if (error) return <p className="text-red-600 text-sm">{error}</p>;
-  if (!settings) return <p className="text-sm text-slate-500">{t("common.loading")}</p>;
+  if (!settings) {
+    return (
+      <section data-xn-section="">
+        <PageHeader title={t("sync.title")} />
+        {showSpinner && <LoadingSkeleton label={t("common.loading")} rows={4} className="max-w-2xl" />}
+      </section>
+    );
+  }
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6">{t("sync.title")}</h1>
+      <section data-xn-section="">
+        <PageHeader title={t("sync.title")} />
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <h2 className="font-medium mb-4">{t("sync.features")}</h2>
-        <div className="flex flex-col gap-3">
-          {FEATURE_TOGGLES.map((f) => (
-            <label key={f.key} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={settings[f.key] as boolean}
-                onChange={(e) => save({ [f.key]: e.target.checked })}
-              />
-              {t(f.label)}
-            </label>
-          ))}
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("sync.features")}</h2>
+        <div className="xn-glass-panel max-w-2xl px-5">
+          <ul data-xn-list="">
+            {FEATURE_TOGGLES.map((f) => (
+              <li key={f.key} data-xn-row="" className="px-0">
+                <div className="flex w-full items-center justify-between gap-4 py-1">
+                  <Label htmlFor={`sync-feature-${f.key}`} className="cursor-pointer">
+                    {t(f.label)}
+                  </Label>
+                  <Switch
+                    id={`sync-feature-${f.key}`}
+                    checked={settings[f.key] as boolean}
+                    onCheckedChange={(checked) => saveMutation.mutate({ [f.key]: checked })}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
+      </section>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <h2 className="font-medium mb-4">{t("sync.tabPolicy")}</h2>
-        <select
-          className="border border-slate-300 rounded px-3 py-2 text-sm"
-          value={settings.tabRestorePolicy}
-          onChange={(e) => save({ tabRestorePolicy: e.target.value as api.UserSettings["tabRestorePolicy"] })}
-        >
-          <option value="disabled">{t("sync.policyDisabled")}</option>
-          <option value="ask">{t("sync.policyAsk")}</option>
-          <option value="automatic">{t("sync.policyAutomatic")}</option>
-        </select>
-      </div>
+      <section data-xn-section="">
+        <div className="xn-glass-panel grid max-w-2xl gap-6 p-5 sm:grid-cols-2 sm:p-6">
+          <div data-xn-field="">
+            <Label htmlFor="sync-tab-policy">{t("sync.tabPolicy")}</Label>
+            <Select
+              id="sync-tab-policy"
+              ariaLabel={t("sync.tabPolicy")}
+              value={settings.tabRestorePolicy}
+              options={tabPolicyOptions}
+              onChange={(val) => saveMutation.mutate({ tabRestorePolicy: val })}
+            />
+          </div>
 
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <h2 className="font-medium mb-4">{t("sync.retention")}</h2>
-        <select
-          className="border border-slate-300 rounded px-3 py-2 text-sm"
-          value={settings.historyRetention}
-          onChange={(e) => save({ historyRetention: e.target.value as api.UserSettings["historyRetention"] })}
-        >
-          <option value="7d">{t("sync.d7")}</option>
-          <option value="30d">{t("sync.d30")}</option>
-          <option value="90d">{t("sync.d90")}</option>
-          <option value="1y">{t("sync.y1")}</option>
-          <option value="unlimited">{t("sync.unlimited")}</option>
-        </select>
-      </div>
-
-      {status && <p className="text-sm text-slate-500">{status}</p>}
+          <div data-xn-field="">
+            <Label htmlFor="sync-history-retention">{t("sync.retention")}</Label>
+            <Select
+              id="sync-history-retention"
+              ariaLabel={t("sync.retention")}
+              value={settings.historyRetention}
+              options={retentionOptions}
+              onChange={(val) => saveMutation.mutate({ historyRetention: val })}
+            />
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

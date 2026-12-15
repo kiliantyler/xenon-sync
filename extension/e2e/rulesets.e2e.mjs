@@ -176,11 +176,15 @@ async function openRulesets(page) {
   }
   await page.getByRole("button", { name: "New ruleset" }).waitFor({ timeout: 60_000 });
 }
-const addRuleKind = (page, kind) => page.locator('select[aria-label="Add a rule"]').selectOption(kind);
+const addRuleKind = async (page, kind) => {
+  await page.getByRole("combobox", { name: "Add a rule" }).click();
+  await page.locator(`[role="option"][data-value="${kind}"]`).click();
+};
 async function saveRules(page, button = "Save") {
   await page.getByRole("button", { name: button, exact: true }).click();
   return page
     .getByText("Saved.", { exact: true })
+    .first()
     .waitFor({ timeout: 30_000 })
     .then(
       () => true,
@@ -204,7 +208,7 @@ try {
   const passwords = dash.locator('input[type="password"]');
   await passwords.nth(0).fill(PASSWORD);
   await passwords.nth(1).fill(PASSWORD);
-  await dash.locator('form input[type="checkbox"]').check();
+  await dash.locator("form").getByRole("checkbox").check();
   await dash.getByRole("button", { name: "Create account" }).click();
   const codeBox = dash.locator("code").first();
   await codeBox.waitFor({ timeout: 60_000 });
@@ -282,12 +286,13 @@ try {
   await dash.getByLabel("example.com (also blocks its subdomains)").fill("127.0.0.1");
   await dash.getByRole("button", { name: "Add", exact: true }).click();
   check("dashboard: Social ruleset is created", await saveRules(dash, "Create ruleset"));
-  await dash.locator("label", { hasText: "E2E device B" }).locator('input[type="checkbox"]').check();
+  await dash.getByRole("checkbox", { name: /E2E device B/ }).check();
   await dash.getByRole("button", { name: "Save devices" }).click();
   check(
     "dashboard: B is assigned to Social",
     await dash
       .getByText("Devices saved.")
+      .first()
       .waitFor({ timeout: 30_000 })
       .then(
         () => true,

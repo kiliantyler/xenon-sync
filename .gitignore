@@ -10,7 +10,9 @@ server/.env
 # Node / web / extension
 node_modules/
 dist/
-web/dist/
+web/dist
+web/dist-design-static
+web/dist-design-check/
 extension/dist/
 extension/dist-firefox/
 extension/*.zip

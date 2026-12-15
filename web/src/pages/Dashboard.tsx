@@ -1,56 +1,92 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import * as api from "../api/client";
-import { formatBytes } from "../util/format-bytes";
-import { errorText } from "../i18n/errors";
-import { formatNumber, timeAgo } from "../i18n/format";
+import { Laptop, RefreshCw } from "lucide-react";
+import { PageHeader } from "@/components/PageHeader";
+import { Alert } from "@/components/ui/alert";
+import { IconActionButton } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyMedia } from "@/components/ui/empty";
+import { Progress } from "@/components/ui/progress";
+import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { errorText } from "@/i18n/errors";
+import { formatNumber, timeAgo } from "@/i18n/format";
+import { devicesQueryOptions, serverVersionQueryOptions, syncStatsQueryOptions, useDelayedLoading } from "@/lib/query";
+import { formatBytes } from "@/util/format-bytes";
 
-function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function MetricItem({
+  label,
+  value,
+  sub,
+  statusDot,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  statusDot?: "success" | "muted";
+}) {
   return (
-    <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5">
-      <div className="text-xs uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="text-2xl font-semibold mt-1">{value}</div>
-      {sub && <div className="text-xs text-slate-400 mt-1">{sub}</div>}
+    <div className="min-w-0">
+      <dt className="text-xs font-medium uppercase tracking-wider text-xn-text-muted">{label}</dt>
+      <dd
+        data-xn-font="display"
+        className="m-0 mt-1.5 flex items-center gap-2 break-words text-xl font-medium tabular-nums text-xn-text sm:text-2xl"
+      >
+        {statusDot && <span className="xn-status-dot" data-tone={statusDot} aria-hidden="true" />}
+        <span className="min-w-0 break-words">{value}</span>
+      </dd>
+      {sub && <dd className="m-0 mt-1 text-xs text-xn-text-muted">{sub}</dd>}
     </div>
   );
 }
 
-function StorageCard({ usedBytes, limitBytes }: { usedBytes: number; limitBytes: number }) {
+function StorageMetric({ usedBytes, limitBytes }: { usedBytes: number; limitBytes: number }) {
   const { t } = useTranslation();
   const fraction = limitBytes > 0 ? Math.min(usedBytes / limitBytes, 1) : 0;
   const percent = Math.round(fraction * 100);
-  const barColor = fraction >= 0.9 ? "bg-red-500" : fraction >= 0.7 ? "bg-amber-500" : "bg-blue-500";
+  const tone = fraction >= 0.9 ? "danger" : fraction >= 0.7 ? "warning" : "default";
+
   return (
-    <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5">
-      <div className="text-xs uppercase tracking-wide text-slate-500">{t("dashboard.storageUsed")}</div>
-      <div className="text-2xl font-semibold mt-1">
+    <div className="min-w-0">
+      <dt className="text-xs font-medium uppercase tracking-wider text-xn-text-muted">{t("dashboard.storageUsed")}</dt>
+      <dd data-xn-font="display" className="m-0 mt-1.5 text-xl font-medium tabular-nums text-xn-text sm:text-2xl">
         {formatBytes(usedBytes)}
-        <span className="text-sm font-normal text-slate-400"> / {formatBytes(limitBytes)}</span>
-      </div>
-      <div className="w-full h-1.5 bg-slate-100 rounded-full mt-3 overflow-hidden">
-        <div className={`h-full rounded-full ${barColor}`} style={{ width: `${percent}%` }} />
-      </div>
-      <div className="text-xs text-slate-400 mt-1">{t("dashboard.percentOfLimit", { percent })}</div>
+        <span className="whitespace-nowrap font-sans text-xs font-normal text-xn-text-muted">
+          {" "}
+          / {formatBytes(limitBytes)}
+        </span>
+      </dd>
+      <dd className="m-0 mt-2.5">
+        <Progress value={percent} tone={tone} aria-hidden="true" />
+        <div className="mt-1.5 text-xs text-xn-text-muted">{t("dashboard.percentOfLimit", { percent })}</div>
+      </dd>
     </div>
   );
 }
 
 export default function Dashboard() {
   const { t } = useTranslation();
-  const [devices, setDevices] = useState<api.DevicePublic[] | null>(null);
-  const [version, setVersion] = useState<api.ServerVersion | null>(null);
-  const [stats, setStats] = useState<api.SyncStats | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const devicesQuery = useQuery({
+    ...devicesQueryOptions,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const versionQuery = useQuery(serverVersionQueryOptions);
+  const statsQuery = useQuery({
+    ...syncStatsQueryOptions,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
 
-  useEffect(() => {
-    Promise.all([api.listDevices(), api.getServerVersion(), api.getSyncStats()])
-      .then(([d, v, s]) => {
-        setDevices(d);
-        setVersion(v);
-        setStats(s);
-      })
-      .catch((e) => setError(errorText(e)));
-  }, []);
+  const devices = devicesQuery.data;
+  const version = versionQuery.data;
+  const stats = statsQuery.data;
+  const firstError = devicesQuery.error ?? versionQuery.error ?? statsQuery.error;
+  const isRefreshing = devicesQuery.isFetching || statsQuery.isFetching || versionQuery.isFetching;
+  const showDevicesSpinner = useDelayedLoading(devicesQuery.isPending);
+
+  function refreshAll() {
+    void Promise.all([devicesQuery.refetch(), statsQuery.refetch(), versionQuery.refetch()]);
+  }
 
   const activeDevices = devices?.filter((d) => !d.revokedAt) ?? [];
   const mostRecentSync = activeDevices
@@ -61,57 +97,87 @@ export default function Dashboard() {
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-6">{t("dashboard.title")}</h1>
-      {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        <StatCard
-          label={t("dashboard.connection")}
-          value={version ? t("dashboard.connected") : "…"}
-          sub={version ? t("dashboard.protocol", { version: version.protocolVersion }) : undefined}
+      <section data-xn-section="">
+        <PageHeader
+          title={t("dashboard.title")}
+          actions={
+            <IconActionButton
+              label={t("backups.refresh")}
+              tooltipAlign="end"
+              disabled={isRefreshing}
+              aria-busy={isRefreshing || undefined}
+              onClick={refreshAll}
+            >
+              <RefreshCw aria-hidden="true" className={isRefreshing ? "animate-spin" : undefined} />
+            </IconActionButton>
+          }
         />
-        <StatCard label={t("dashboard.lastSync")} value={mostRecentSync ? timeAgo(mostRecentSync) : "—"} />
-        <StatCard label={t("dashboard.devices")} value={formatNumber(activeDevices.length)} />
-        <StatCard
-          label={t("dashboard.syncHealth")}
-          value={activeDevices.length > 0 ? t("dashboard.healthy") : t("dashboard.noDevices")}
-        />
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        <StatCard label={t("dashboard.bookmarksSynced")} value={stats ? formatNumber(stats.bookmarks) : "…"} />
-        <StatCard label={t("dashboard.historySynced")} value={stats ? formatNumber(stats.historyVisits) : "…"} />
-        <StatCard label={t("dashboard.tabsSynced")} value={stats ? formatNumber(stats.tabs) : "…"} />
-        {stats && <StorageCard usedBytes={stats.storageBytes} limitBytes={stats.storageLimitBytes} />}
-      </div>
-
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5">
-        <h2 className="font-medium mb-3">{t("dashboard.recentDevices")}</h2>
-        {!devices ? (
-          <p className="text-sm text-slate-500">{t("common.loading")}</p>
-        ) : activeDevices.length === 0 ? (
-          <p className="text-sm text-slate-500">{t("dashboard.noneRegistered")}</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-start text-slate-500">
-                <th className="py-1 font-normal">{t("common.name")}</th>
-                <th className="py-1 font-normal">{t("common.browser")}</th>
-                <th className="py-1 font-normal">{t("dashboard.lastSeen")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activeDevices.slice(0, 5).map((d) => (
-                <tr key={d.id} className="border-t border-slate-100">
-                  <td className="py-2">{d.name}</td>
-                  <td className="py-2 text-slate-500">{d.browser ?? "—"}</td>
-                  <td className="py-2 text-slate-500">{timeAgo(d.lastSeenAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {firstError && (
+          <Alert role="alert" tone="error">
+            {errorText(firstError)}
+          </Alert>
         )}
-      </div>
+
+        <div className="xn-glass-panel divide-y divide-xn-border-subtle">
+          <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(11rem,100%),1fr))] gap-x-6 gap-y-5 p-5 sm:p-6">
+            <MetricItem
+              label={t("dashboard.connection")}
+              value={versionQuery.error ? t("dashboard.disconnected") : version ? t("dashboard.connected") : "…"}
+              sub={version ? t("dashboard.protocol", { version: version.protocolVersion }) : undefined}
+              statusDot={!versionQuery.error && version ? "success" : "muted"}
+            />
+            <MetricItem label={t("dashboard.lastSync")} value={mostRecentSync ? timeAgo(mostRecentSync) : "—"} />
+            <MetricItem label={t("dashboard.devices")} value={formatNumber(activeDevices.length)} />
+            <MetricItem
+              label={t("dashboard.syncHealth")}
+              value={activeDevices.length > 0 ? t("dashboard.healthy") : t("dashboard.noDevices")}
+              statusDot={activeDevices.length > 0 ? "success" : "muted"}
+            />
+          </dl>
+
+          <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(11rem,100%),1fr))] gap-x-6 gap-y-5 p-5 sm:p-6">
+            <MetricItem label={t("dashboard.bookmarksSynced")} value={stats ? formatNumber(stats.bookmarks) : "…"} />
+            <MetricItem label={t("dashboard.historySynced")} value={stats ? formatNumber(stats.historyVisits) : "…"} />
+            <MetricItem label={t("dashboard.tabsSynced")} value={stats ? formatNumber(stats.tabs) : "…"} />
+            {stats && <StorageMetric usedBytes={stats.storageBytes} limitBytes={stats.storageLimitBytes} />}
+          </dl>
+        </div>
+      </section>
+
+      <section data-xn-section="">
+        <h2 className="m-0 text-base font-semibold text-xn-text">{t("dashboard.recentDevices")}</h2>
+        {!devices ? (
+          showDevicesSpinner ? (
+            <LoadingSkeleton label={t("common.loading")} rows={3} />
+          ) : null
+        ) : activeDevices.length === 0 ? (
+          <Empty>
+            <EmptyMedia>
+              <Laptop aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyDescription>{t("dashboard.noneRegistered")}</EmptyDescription>
+          </Empty>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("common.name")}</TableHead>
+                <TableHead>{t("common.browser")}</TableHead>
+                <TableHead>{t("dashboard.lastSeen")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {activeDevices.slice(0, 5).map((d) => (
+                <TableRow key={d.id}>
+                  <TableCell className="font-medium text-xn-text">{d.name}</TableCell>
+                  <TableCell className="text-xn-text-muted">{d.browser ?? "—"}</TableCell>
+                  <TableCell className="tabular-nums text-xn-text-muted">{timeAgo(d.lastSeenAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </section>
     </div>
   );
 }

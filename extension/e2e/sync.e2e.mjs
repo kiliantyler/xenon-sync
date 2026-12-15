@@ -336,7 +336,7 @@ try {
   const passwords = dash.locator('input[type="password"]');
   await passwords.nth(0).fill(PASSWORD);
   await passwords.nth(1).fill(PASSWORD);
-  await dash.locator('form input[type="checkbox"]').check();
+  await dash.locator("form").getByRole("checkbox").check();
   await dash.getByRole("button", { name: "Create account" }).click();
   // The code is shown once; the screen stays until it is typed back.
   const codeBox = dash.locator("code").first();
@@ -1595,8 +1595,8 @@ try {
   // Dashboard: sync settings reach the extensions.
   {
     const syncPage = await dashboardPage("/sync");
-    const retention = syncPage.locator("select", { has: syncPage.locator('option[value="90d"]') });
-    await retention.selectOption("90d");
+    await syncPage.getByRole("combobox", { name: "History retention" }).click();
+    await syncPage.locator('[role="option"][data-value="90d"]').click();
     await syncPage.waitForTimeout(1_000);
     await syncPage.close();
     const form = await saveSettings(ca.popup, {});
@@ -1630,6 +1630,7 @@ try {
       const row = rows.nth(i);
       if ((await row.getByRole("button", { name: "Unpin" }).count()) > 0) continue;
       await row.getByRole("button", { name: "Delete" }).click();
+      await rp.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
       deleted = true;
       break;
     }
@@ -1801,6 +1802,7 @@ try {
       has: devPage.getByRole("button", { name: "E2E device B again", exact: true }),
     });
     await row.getByRole("button", { name: "Revoke" }).click();
+    await devPage.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
     const gone = await waitFor(
       async () => (await listDevices(devPage)).find((d) => d.name === "E2E device B again")?.revokedAt ?? null,
       { timeout: 30_000 },
