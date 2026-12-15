@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
 import {
   accountKeyFromReset,
   ApiError,
@@ -10,8 +11,13 @@ import {
   type AuthRequestCreated,
 } from "../api/client";
 import { accountKeyCheckPhrase, authRequestFingerprint, generateResetKeyPair, type ResetKeyPair } from "../crypto";
+import Layout from "../components/Layout";
 import RecoveryCodeNotice from "../components/RecoveryCodeNotice";
-import LanguageSelect from "../components/LanguageSelect";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input, PasswordInput } from "../components/ui/input";
+import { Label } from "../components/ui/label";
 import { errorText } from "../i18n/errors";
 
 const POLL_MS = 3000;
@@ -122,125 +128,139 @@ export default function ResetWithDevices() {
     }
   }
 
+  let title = t("reset.subtitle");
   let body;
   if (newCode) {
+    title = t("recover.done");
     body = (
-      <>
-        <p className="text-sm text-slate-500 mb-6">{t("recover.done")}</p>
-        <p className="text-sm text-slate-700 mb-4">{t("recover.doneBody")}</p>
+      <div className="flex flex-col gap-4">
+        <p className="m-0 text-sm text-xn-text-secondary">{t("recover.doneBody")}</p>
         <RecoveryCodeNotice
           code={newCode}
           email={email}
           continueLabel={t("recover.continue")}
-          onContinue={() => navigate("/login", { replace: true })}
+          onContinue={() => void navigate({ to: "/login", replace: true })}
           confirmOnServer={false}
         />
-      </>
+      </div>
     );
   } else if (approved) {
+    title = t("reset.twoApproved");
     body = (
-      <form onSubmit={finish} className="flex flex-col gap-4">
-        <p className="text-sm text-slate-500">{t("reset.twoApproved")}</p>
-        <p className="text-sm text-slate-700">{t("reset.checkPhraseIntro")}</p>
-        <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3">
-          {approved.checkPhrase}
-        </code>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
+      <form onSubmit={finish} data-xn-form="">
+        <p className="m-0 text-sm text-xn-text-secondary">{t("reset.checkPhraseIntro")}</p>
+        <code data-xn-code-block="">{approved.checkPhrase}</code>
+        <div className="flex items-start gap-2.5">
+          <Checkbox
+            id="reset-phrase-matches"
             checked={phraseMatches}
-            onChange={(e) => setPhraseMatches(e.target.checked)}
-            className="mt-1"
+            onCheckedChange={(checked) => setPhraseMatches(checked === true)}
+            className="mt-0.5"
           />
-          <span>{t("reset.phraseMatches")}</span>
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          {t("recover.newPassword")}
-          <input
-            type="password"
+          <Label htmlFor="reset-phrase-matches" className="cursor-pointer font-normal text-xn-text-secondary">
+            {t("reset.phraseMatches")}
+          </Label>
+        </div>
+        <div data-xn-field="">
+          <Label htmlFor="reset-new-password">{t("recover.newPassword")}</Label>
+          <PasswordInput
+            id="reset-new-password"
             required
             minLength={12}
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="rounded border border-slate-300 px-3 py-2"
           />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          {t("recover.confirmNewPassword")}
-          <input
-            type="password"
+        </div>
+        <div data-xn-field="">
+          <Label htmlFor="reset-confirm-password">{t("recover.confirmNewPassword")}</Label>
+          <PasswordInput
+            id="reset-confirm-password"
             required
             autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            className="rounded border border-slate-300 px-3 py-2"
           />
-        </label>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button
+        </div>
+        {error && (
+          <Alert role="alert" tone="error">
+            {error}
+          </Alert>
+        )}
+        <Button
           type="submit"
+          variant="primary"
           disabled={!phraseMatches || submitting}
-          className="rounded bg-slate-900 text-white py-2 text-sm font-medium disabled:opacity-50"
+          aria-busy={submitting || undefined}
+          className="w-full"
         >
           {submitting ? t("recover.submitting") : t("recover.submit")}
-        </button>
+        </Button>
       </form>
     );
   } else if (waiting) {
     body = (
-      <div className="flex flex-col gap-4">
-        <p className="text-sm text-slate-700">
+      <div data-xn-form="">
+        <p className="m-0 text-sm text-xn-text-secondary">
           <Trans i18nKey="reset.intro" components={{ strong: <strong /> }} />
         </p>
-        <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3">
-          {waiting.fingerprint}
-        </code>
-        <p className="text-sm text-slate-500">{t("reset.waiting")}</p>
-        <button type="button" onClick={() => setWaiting(null)} className="rounded border border-slate-300 py-2 text-sm">
-          {t("common.cancel")}
-        </button>
+        <code data-xn-code-block="">{waiting.fingerprint}</code>
+        <div className="flex items-center gap-2.5 text-sm text-xn-text-secondary" aria-busy="true">
+          <Loader2 className="h-4 w-4 animate-spin text-xn-accent motion-reduce:animate-none" aria-hidden="true" />
+          <span>{t("reset.waiting")}</span>
+        </div>
+        <div data-xn-form-actions="">
+          <Button variant="secondary" onClick={() => setWaiting(null)}>
+            {t("common.cancel")}
+          </Button>
+        </div>
       </div>
     );
   } else {
     body = (
       <>
-        <p className="text-sm text-slate-500 mb-6">{t("reset.subtitle")}</p>
-        <form onSubmit={start} className="flex flex-col gap-4">
-          <label className="flex flex-col gap-1 text-sm">
-            {t("login.email")}
-            <input
+        <form onSubmit={start} data-xn-form="">
+          <div data-xn-field="">
+            <Label htmlFor="reset-email">{t("login.email")}</Label>
+            <Input
+              id="reset-email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="rounded border border-slate-300 px-3 py-2"
             />
-          </label>
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          <button
+          </div>
+          {error && (
+            <Alert role="alert" tone="error">
+              {error}
+            </Alert>
+          )}
+          <Button
             type="submit"
+            variant="primary"
             disabled={submitting}
-            className="rounded bg-slate-900 text-white py-2 text-sm font-medium disabled:opacity-50"
+            aria-busy={submitting || undefined}
+            className="w-full"
           >
             {submitting ? t("reset.starting") : t("reset.start")}
-          </button>
+          </Button>
         </form>
-        <p className="mt-4 text-sm text-slate-500">{t("reset.help")}</p>
-        <Link to="/recover" className="mt-4 inline-block text-sm text-slate-500 underline">
-          {t("reset.useCode")}
-        </Link>
+        <div className="mt-6 flex flex-col gap-3 border-t border-xn-border-subtle pt-4 text-sm text-xn-text-muted">
+          <p className="m-0">{t("reset.help")}</p>
+          <div>
+            <Link to="/recover" data-xn-link="muted">
+              {t("reset.useCode")}
+            </Link>
+          </div>
+        </div>
       </>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
-      <div className="w-full max-w-sm bg-white rounded-lg shadow-sm p-8">
-        <h1 className="text-xl font-semibold mb-1">Xenon Sync</h1>
-        {body}
-      </div>
-      <LanguageSelect />
-    </div>
+    <Layout variant="auth" title={title}>
+      {body}
+    </Layout>
   );
 }

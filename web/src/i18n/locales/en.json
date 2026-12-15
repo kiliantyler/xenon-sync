@@ -8,7 +8,11 @@
     "cancel": "Cancel",
     "name": "Name",
     "browser": "Browser",
-    "language": "Language"
+    "language": "Language",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "clear": "Clear",
+    "close": "Close"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -23,7 +27,34 @@
   "layout": {
     "logOut": "Log out",
     "recoveryBanner": "You haven't confirmed your recovery code. Without it, a forgotten password means losing your data.",
-    "recoveryBannerLink": "Confirm it or generate a new one"
+    "recoveryBannerLink": "Confirm it or generate a new one",
+    "skipToContent": "Skip to main content",
+    "navigation": "Dashboard navigation",
+    "legalNavigation": "Legal notices",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync is free software licensed under the GNU General Public License v3 and comes with no warranty.",
+    "licenseLink": "License",
+    "noticesLink": "Notices",
+    "sourceCodeLink": "Source code",
+    "switchToLight": "Switch to light theme",
+    "switchToDark": "Switch to dark theme",
+    "toggleSidebar": "Toggle sidebar",
+    "account": "Account",
+    "groupSync": "Sync",
+    "groupRecovery": "Recovery",
+    "errorTitle": "Something went wrong",
+    "filter": "Filter",
+    "clearFilters": "Clear filters",
+    "search": "Search",
+    "all": "All",
+    "noMatches": "No matching items.",
+    "commandMenu": "Command menu",
+    "commandPlaceholder": "Jump to a page or action…",
+    "actions": "Actions",
+    "lockVault": "Lock vault",
+    "vaultLocked": "Vault locked",
+    "navigationDescription": "Main dashboard navigation",
+    "removeFilter": "Remove filter: {{filter}}"
   },
   "vault": {
     "title": "Vault",
@@ -82,7 +113,9 @@
     "logInWithDevice": "Log in with a device",
     "forgot": "Forgot your password?",
     "needAccount": "Need an account? Register",
-    "haveAccount": "Already have an account? Sign in"
+    "haveAccount": "Already have an account? Sign in",
+    "invalidEmail": "Enter a valid email address.",
+    "passwordTooShort": "Password must be at least 12 characters."
   },
   "recover": {
     "subtitle": "Reset your password with your recovery code",
@@ -203,7 +236,8 @@
     "typeToConfirm": "Type {{word}} to confirm",
     "deleting": "Deleting…",
     "deleteButton": "Delete my account",
-    "wrongPasswordDelete": "That password is incorrect. Nothing was deleted."
+    "wrongPasswordDelete": "That password is incorrect. Nothing was deleted.",
+    "sessionRevoked": "Session revoked."
   },
   "sync": {
     "title": "Synchronization",
@@ -223,7 +257,6 @@
     "d90": "90 days",
     "y1": "1 year",
     "unlimited": "Unlimited",
-    "saving": "Saving…",
     "saved": "Saved"
   },
   "dashboard": {
@@ -283,7 +316,10 @@
     "removedDevice": "a removed device",
     "pin": "Pin",
     "unpin": "Unpin",
-    "deleteConfirm": "Delete the restore point from {{date}}? This can't be undone."
+    "deleteConfirm": "Delete the restore point from {{date}}? This can't be undone.",
+    "unpinned": "Restore point unpinned.",
+    "deleted": "Restore point deleted.",
+    "notPinned": "Not pinned"
   },
   "backups": {
     "title": "Backups",
@@ -346,7 +382,8 @@
     "codeLength": "A recovery code has 32 characters.",
     "codeChar": "\"{{char}}\" can't appear in a recovery code.",
     "unsupportedKey": "unsupported encrypted account key",
-    "unsupportedSeal": "unsupported sealed recovery code"
+    "unsupportedSeal": "unsupported sealed recovery code",
+    "unexpectedResponse": "Unexpected response from the server."
   },
   "rulesets": {
     "title": "Rulesets",
@@ -403,7 +440,6 @@
     "devicesSave": "Save devices",
     "devicesSaved": "Devices saved.",
     "noDevices": "No devices yet.",
-    "refineSearch": "More devices match: refine the search.",
     "tooOld": "Ignores rulesets",
     "tooOldNote": "This device's extension is too old to apply rulesets (or its version is unknown). Update the extension on it.",
     "pickDevice": "Pick a device to see its rulesets and test an address.",

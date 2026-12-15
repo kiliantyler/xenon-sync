@@ -1,13 +1,22 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
-import { useAuth } from "../auth/context";
-import { ApiError, createAuthRequest, getServerVersion } from "../api/client";
-import { authRequestFingerprint, generateAuthRequestPublicKey } from "../crypto";
-import RecoveryCodeNotice from "../components/RecoveryCodeNotice";
-import { isInsecureRemoteHttp } from "../util/secure-context";
-import LanguageSelect from "../components/LanguageSelect";
-import { errorText } from "../i18n/errors";
+import { Laptop, Loader2 } from "lucide-react";
+import { useAuth } from "@/auth/context";
+import { ApiError, createAuthRequest } from "@/api/client";
+import { registerFormSchema } from "@/api/schemas";
+import { authRequestFingerprint, generateAuthRequestPublicKey } from "@/crypto";
+import Layout from "@/components/Layout";
+import RecoveryCodeNotice from "@/components/RecoveryCodeNotice";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input, PasswordInput } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { serverVersionQueryOptions } from "@/lib/query";
+import { isInsecureRemoteHttp } from "@/util/secure-context";
+import { errorText } from "@/i18n/errors";
 
 /** How often a waiting login-with-device request is checked. */
 const DEVICE_LOGIN_POLL_MS = 3000;
@@ -23,36 +32,22 @@ export default function Login() {
   const { login, register, pollDeviceLogin } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const wantsRegister = searchParams.get("mode") === "register";
+  const search = useSearch({ from: "/login" });
+  const wantsRegister = search.mode === "register";
   const [mode, setMode] = useState<"login" | "register">(wantsRegister ? "register" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [understood, setUnderstood] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<"email" | "password" | "confirmPassword" | "understood" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // Set right after registering: the code is shown before entering the app.
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const [deviceLogin, setDeviceLogin] = useState<DeviceLogin | null>(null);
-  // null until the server has answered. A failed or old server that doesn't
-  // report the flag counts as open: the server refuses a closed registration
-  // itself, so this only decides what the page offers.
-  const [registrationEnabled, setRegistrationEnabled] = useState<boolean | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    getServerVersion()
-      .then((version) => {
-        if (!cancelled) setRegistrationEnabled(version.registrationEnabled !== false);
-      })
-      .catch(() => {
-        if (!cancelled) setRegistrationEnabled(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const versionQuery = useQuery(serverVersionQueryOptions);
+  const registrationEnabled = versionQuery.data ? versionQuery.data.registrationEnabled !== false : null;
 
   useEffect(() => {
     if (!deviceLogin) return;
@@ -63,7 +58,7 @@ export default function Login() {
         const result = await pollDeviceLogin(deviceLogin.id, deviceLogin.secret);
         if (cancelled) return;
         if (result.status === "approved") {
-          navigate("/", { replace: true });
+          void navigate({ to: "/", replace: true });
           return;
         }
         if (result.status === "denied") {
@@ -101,13 +96,17 @@ export default function Login() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setErrorField(null);
     if (activeMode === "register") {
-      if (password !== confirmPassword) {
-        setError(t("login.passwordsMismatch"));
-        return;
-      }
-      if (!understood) {
-        setError(t("login.understandRequired"));
+      const parsed = registerFormSchema.safeParse({ email, password, confirmPassword, understood });
+      if (!parsed.success) {
+        const firstIssue = parsed.error.issues[0];
+        const field = firstIssue?.path[0];
+        if (field === "email" || field === "password" || field === "confirmPassword" || field === "understood") {
+          setErrorField(field);
+        }
+        const key = firstIssue?.message;
+        setError(key && key.startsWith("login.") ? t(key) : t("errors.generic"));
         return;
       }
     }
@@ -115,7 +114,7 @@ export default function Login() {
     try {
       if (activeMode === "login") {
         await login(email, password);
-        navigate("/", { replace: true });
+        void navigate({ to: "/", replace: true });
       } else {
         setRecoveryCode(await register(email, password));
       }
@@ -128,7 +127,9 @@ export default function Login() {
 
   async function startDeviceLogin() {
     setError(null);
+    setErrorField(null);
     if (!email.includes("@")) {
+      setErrorField("email");
       setError(t("login.enterEmailFirst"));
       return;
     }
@@ -146,153 +147,161 @@ export default function Login() {
 
   if (recoveryCode) {
     return (
-      <LoginCard subtitle={t("login.subtitleSaveCode")}>
+      <Layout variant="auth" title={t("login.subtitleSaveCode")}>
         <RecoveryCodeNotice
           code={recoveryCode}
           email={email}
           continueLabel={t("login.continue")}
-          onContinue={() => navigate("/", { replace: true })}
+          onContinue={() => void navigate({ to: "/", replace: true })}
         />
-      </LoginCard>
+      </Layout>
     );
   }
 
   if (deviceLogin) {
     return (
-      <LoginCard subtitle={t("login.subtitleDevice")}>
-        <div className="flex flex-col gap-4">
-          <p className="text-sm text-slate-700">{t("login.deviceIntro")}</p>
-          <code className="block text-center font-mono text-lg tracking-wider bg-slate-100 border border-slate-200 rounded px-3 py-3">
-            {deviceLogin.fingerprint}
-          </code>
-          <p className="text-sm text-slate-500">{t("login.deviceWaiting")}</p>
-          <button
-            type="button"
-            onClick={() => setDeviceLogin(null)}
-            className="rounded border border-slate-300 py-2 text-sm"
-          >
-            {t("common.cancel")}
-          </button>
+      <Layout variant="auth" title={t("login.subtitleDevice")}>
+        <div data-xn-form="">
+          <p className="m-0 text-sm text-xn-text-secondary">{t("login.deviceIntro")}</p>
+          <code data-xn-code-block="">{deviceLogin.fingerprint}</code>
+          <div className="flex items-center gap-2.5 text-sm text-xn-text-secondary" aria-busy="true">
+            <Loader2 className="h-4 w-4 animate-spin text-xn-accent motion-reduce:animate-none" aria-hidden="true" />
+            <span>{t("login.deviceWaiting")}</span>
+          </div>
+          <div data-xn-form-actions="">
+            <Button variant="secondary" onClick={() => setDeviceLogin(null)}>
+              {t("common.cancel")}
+            </Button>
+          </div>
         </div>
-      </LoginCard>
+      </Layout>
     );
   }
 
   return (
-    <LoginCard subtitle={activeMode === "login" ? t("login.subtitleLogin") : t("login.subtitleRegister")}>
+    <Layout variant="auth" title={activeMode === "login" ? t("login.subtitleLogin") : t("login.subtitleRegister")}>
       {insecureHttp && (
-        <div role="alert" className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 mb-4">
+        <Alert role="alert" tone="warning" className="mb-4">
           <Trans i18nKey="login.insecureHttp" components={{ strong: <strong />, code: <code /> }} />
-        </div>
+        </Alert>
       )}
-      <output
-        className={
-          registrationClosed && wantsRegister
-            ? "block text-sm text-slate-700 bg-slate-100 border border-slate-200 rounded px-3 py-2 mb-4"
-            : "block"
-        }
-      >
-        {registrationClosed && wantsRegister ? t("login.registrationClosed") : null}
-      </output>
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <label className="flex flex-col gap-1 text-sm">
-          {t("login.email")}
-          <input
+      {registrationClosed && wantsRegister && (
+        <Alert aria-live="polite" tone="info" className="mb-4">
+          {t("login.registrationClosed")}
+        </Alert>
+      )}
+      <form onSubmit={onSubmit} data-xn-form="">
+        <div data-xn-field="">
+          <Label htmlFor="login-email">{t("login.email")}</Label>
+          <Input
+            id="login-email"
             type="email"
             required
+            autoComplete="email"
+            aria-invalid={errorField === "email" || undefined}
+            aria-describedby={error && errorField === "email" ? "login-form-error" : undefined}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="rounded border border-slate-300 px-3 py-2"
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (errorField === "email") setErrorField(null);
+            }}
           />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          {t("login.password")}
-          <input
-            type="password"
+        </div>
+        <div data-xn-field="">
+          <div className="flex items-baseline justify-between gap-2">
+            <Label htmlFor="login-password">{t("login.password")}</Label>
+            {activeMode === "login" && (
+              <Link to="/recover" data-xn-link="muted" className="text-xs">
+                {t("login.forgot")}
+              </Link>
+            )}
+          </div>
+          <PasswordInput
+            id="login-password"
             required
             minLength={activeMode === "register" ? 12 : undefined}
             autoComplete={activeMode === "register" ? "new-password" : "current-password"}
+            aria-invalid={errorField === "password" || undefined}
+            aria-describedby={error && errorField === "password" ? "login-form-error" : undefined}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="rounded border border-slate-300 px-3 py-2"
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (errorField === "password") setErrorField(null);
+            }}
           />
-        </label>
+        </div>
         {activeMode === "register" && (
           <>
-            <label className="flex flex-col gap-1 text-sm">
-              {t("login.confirmPassword")}
-              <input
-                type="password"
+            <div data-xn-field="">
+              <Label htmlFor="login-confirm-password">{t("login.confirmPassword")}</Label>
+              <PasswordInput
+                id="login-confirm-password"
                 required
                 autoComplete="new-password"
+                aria-invalid={errorField === "confirmPassword" || undefined}
+                aria-describedby={error && errorField === "confirmPassword" ? "login-form-error" : undefined}
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="rounded border border-slate-300 px-3 py-2"
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errorField === "confirmPassword") setErrorField(null);
+                }}
               />
-            </label>
-            <p className="text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-              {t("login.registerWarning")}
-            </p>
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                required
+            </div>
+            <Alert tone="warning">{t("login.registerWarning")}</Alert>
+            <div className="flex items-start gap-2.5">
+              <Checkbox
+                id="login-understood"
                 checked={understood}
-                onChange={(e) => setUnderstood(e.target.checked)}
-                className="mt-1"
+                aria-invalid={errorField === "understood" || undefined}
+                aria-describedby={error && errorField === "understood" ? "login-form-error" : undefined}
+                onCheckedChange={(checked) => {
+                  setUnderstood(checked === true);
+                  if (errorField === "understood") setErrorField(null);
+                }}
+                className="mt-0.5"
               />
-              <span>{t("login.understood")}</span>
-            </label>
+              <Label htmlFor="login-understood" className="cursor-pointer font-normal text-xn-text-secondary">
+                {t("login.understood")}
+              </Label>
+            </div>
           </>
         )}
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button
+        {error && (
+          <Alert id="login-form-error" role="alert" tone="error">
+            {error}
+          </Alert>
+        )}
+        <Button
           type="submit"
+          variant="primary"
           disabled={submitting}
-          className="rounded bg-slate-900 text-white py-2 text-sm font-medium disabled:opacity-50"
+          aria-busy={submitting || undefined}
+          className="w-full"
         >
           {activeMode === "login" ? t("login.signIn") : t("login.createAccount")}
-        </button>
+        </Button>
+        {activeMode === "login" && (
+          <Button variant="secondary" disabled={submitting} onClick={startDeviceLogin} className="w-full">
+            <Laptop className="h-4 w-4" aria-hidden="true" />
+            <span>{t("login.logInWithDevice")}</span>
+          </Button>
+        )}
       </form>
-      {activeMode === "login" && (
-        <div className="mt-4 flex flex-col items-start gap-2">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={startDeviceLogin}
-            className="text-sm text-slate-500 underline disabled:opacity-50"
+      {!registrationClosed && (
+        <div className="mt-5 flex justify-center border-t border-xn-border-subtle pt-4">
+          <Button
+            variant="link"
+            className="h-auto px-2 py-1 text-sm"
+            onClick={() => {
+              setError(null);
+              setErrorField(null);
+              setMode(activeMode === "login" ? "register" : "login");
+            }}
           >
-            {t("login.logInWithDevice")}
-          </button>
-          <Link to="/recover" className="text-sm text-slate-500 underline">
-            {t("login.forgot")}
-          </Link>
+            {activeMode === "login" ? t("login.needAccount") : t("login.haveAccount")}
+          </Button>
         </div>
       )}
-      {!registrationClosed && (
-        <button
-          className="mt-4 text-sm text-slate-500 underline"
-          onClick={() => {
-            setError(null);
-            setMode(activeMode === "login" ? "register" : "login");
-          }}
-        >
-          {activeMode === "login" ? t("login.needAccount") : t("login.haveAccount")}
-        </button>
-      )}
-    </LoginCard>
-  );
-}
-
-function LoginCard({ subtitle, children }: { subtitle: string; children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
-      <div className="w-full max-w-sm bg-white rounded-lg shadow-sm p-8">
-        <h1 className="text-xl font-semibold mb-1">Xenon Sync</h1>
-        <p className="text-sm text-slate-500 mb-6">{subtitle}</p>
-        {children}
-      </div>
-      <LanguageSelect />
-    </div>
+    </Layout>
   );
 }

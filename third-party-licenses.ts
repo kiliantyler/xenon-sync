@@ -30,8 +30,16 @@ export function thirdPartyLicenses(product: string): Plugin {
         const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
         const licenseFiles = readdirSync(dir)
           .filter((file) => /^(licen[cs]e|copying|notice)(\.|-|$)/i.test(file))
-          .sort();
-        const texts = licenseFiles.map((file) => readFileSync(join(dir, file), "utf8").trim());
+          .sort()
+          .map((file) => join(dir, file));
+        const nestedFontLicense = join(dir, "src", "assets", "fonts", "Unbounded-LICENSE.txt");
+        try {
+          readFileSync(nestedFontLicense, "utf8");
+          licenseFiles.push(nestedFontLicense);
+        } catch {
+          // Only packages shipping the bundled Unbounded font include this file.
+        }
+        const texts = licenseFiles.map((file) => readFileSync(file, "utf8").trim());
         const heading = `${pkg.name} ${pkg.version} (${pkg.license ?? "license not stated"})`;
         const body = texts.length > 0 ? texts.join("\n\n") : "The package ships no license file.";
         return { name: pkg.name as string, text: `${"-".repeat(72)}\n${heading}\n${"-".repeat(72)}\n\n${body}\n` };

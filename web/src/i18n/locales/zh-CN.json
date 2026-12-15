@@ -8,7 +8,11 @@
     "cancel": "取消",
     "name": "名称",
     "browser": "浏览器",
-    "language": "语言"
+    "language": "语言",
+    "showPassword": "显示密码",
+    "hidePassword": "隐藏密码",
+    "clear": "清除",
+    "close": "关闭"
   },
   "nav": {
     "dashboard": "仪表盘",
@@ -23,7 +27,34 @@
   "layout": {
     "logOut": "退出登录",
     "recoveryBanner": "你尚未确认恢复码。没有它，忘记密码就意味着丢失你的数据。",
-    "recoveryBannerLink": "确认恢复码或生成新的"
+    "recoveryBannerLink": "确认恢复码或生成新的",
+    "skipToContent": "跳到主要内容",
+    "navigation": "仪表盘导航",
+    "legalNavigation": "法律声明",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync 是基于 GNU 通用公共许可证第 3 版（GPLv3）发布的自由软件，不提供任何担保。",
+    "licenseLink": "许可证",
+    "noticesLink": "声明",
+    "sourceCodeLink": "源代码",
+    "switchToLight": "切换到浅色主题",
+    "switchToDark": "切换到深色主题",
+    "toggleSidebar": "切换侧边栏",
+    "account": "账户",
+    "groupSync": "同步",
+    "groupRecovery": "恢复",
+    "errorTitle": "发生错误",
+    "filter": "筛选",
+    "clearFilters": "清除筛选",
+    "search": "搜索",
+    "all": "全部",
+    "noMatches": "没有匹配的项目。",
+    "commandMenu": "命令面板",
+    "commandPlaceholder": "跳转到页面或操作…",
+    "actions": "操作",
+    "lockVault": "锁定保险库",
+    "vaultLocked": "保险库已锁定",
+    "navigationDescription": "主仪表板导航",
+    "removeFilter": "移除筛选条件：{{filter}}"
   },
   "vault": {
     "title": "保险库",
@@ -82,7 +113,9 @@
     "logInWithDevice": "使用设备登录",
     "forgot": "忘记密码？",
     "needAccount": "需要账户？注册",
-    "haveAccount": "已有账户？登录"
+    "haveAccount": "已有账户？登录",
+    "invalidEmail": "请输入有效的电子邮件地址。",
+    "passwordTooShort": "密码长度至少为 12 个字符。"
   },
   "recover": {
     "subtitle": "使用恢复码重置密码",
@@ -203,7 +236,8 @@
     "typeToConfirm": "输入 {{word}} 以确认",
     "deleting": "正在删除…",
     "deleteButton": "删除我的账户",
-    "wrongPasswordDelete": "密码不正确。未删除任何内容。"
+    "wrongPasswordDelete": "密码不正确。未删除任何内容。",
+    "sessionRevoked": "会话已撤销。"
   },
   "sync": {
     "title": "同步",
@@ -223,7 +257,6 @@
     "d90": "90 天",
     "y1": "1 年",
     "unlimited": "不限",
-    "saving": "正在保存…",
     "saved": "已保存"
   },
   "dashboard": {
@@ -283,7 +316,10 @@
     "removedDevice": "已移除的设备",
     "pin": "固定",
     "unpin": "取消固定",
-    "deleteConfirm": "删除 {{date}} 的还原点？此操作无法撤销。"
+    "deleteConfirm": "删除 {{date}} 的还原点？此操作无法撤销。",
+    "unpinned": "已取消固定还原点。",
+    "deleted": "已删除还原点。",
+    "notPinned": "未固定"
   },
   "backups": {
     "title": "备份",
@@ -346,7 +382,8 @@
     "codeLength": "恢复码为 32 个字符。",
     "codeChar": "恢复码中不能出现“{{char}}”。",
     "unsupportedKey": "不支持的加密账户密钥",
-    "unsupportedSeal": "不支持的已封存恢复码"
+    "unsupportedSeal": "不支持的已封存恢复码",
+    "unexpectedResponse": "服务器返回了意外的响应。"
   },
   "rulesets": {
     "title": "规则集",
@@ -403,7 +440,6 @@
     "devicesSave": "保存设备",
     "devicesSaved": "设备已保存。",
     "noDevices": "还没有设备。",
-    "refineSearch": "还有更多设备匹配：请缩小搜索范围。",
     "tooOld": "忽略规则集",
     "tooOldNote": "此设备的扩展版本过旧，无法应用规则集（或其版本未知）。请在该设备上更新扩展。",
     "pickDevice": "选择一台设备以查看其规则集并测试地址。",

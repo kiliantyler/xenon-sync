@@ -1,187 +1,426 @@
-import { useEffect, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import * as api from "../api/client";
-import { formatBytes } from "../util/format-bytes";
-import { errorText } from "../i18n/errors";
-import { formatDateTime, formatNumber } from "../i18n/format";
+import { History, Pin, PinOff, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import * as api from "@/api/client";
+import type { RestorePointsSearch } from "@/api/schemas";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { PageHeader } from "@/components/PageHeader";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { IconActionButton } from "@/components/ui/button";
+import { DataTable, type DataTableColumnDef } from "@/components/ui/data-table";
+import { Empty, EmptyDescription, EmptyMedia } from "@/components/ui/empty";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { LoadingSkeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { cleanSearchPatch, useUrlSorting } from "@/hooks/use-url-table-state";
+import { errorText } from "@/i18n/errors";
+import { formatDateTime, formatNumber } from "@/i18n/format";
+import {
+  getSessionGeneration,
+  isCurrentSession,
+  queryKeys,
+  restorePointsQueryOptions,
+  serverVersionQueryOptions,
+  settingsQueryOptions,
+  syncStatsQueryOptions,
+  useDelayedLoading,
+} from "@/lib/query";
+import { formatBytes } from "@/util/format-bytes";
+
+const EMPTY_POINTS: api.RestorePoint[] = [];
 
 export default function RestorePoints() {
   const { t } = useTranslation();
-  const [points, setPoints] = useState<api.RestorePoint[]>([]);
-  const [settings, setSettings] = useState<api.UserSettings | null>(null);
-  const [stats, setStats] = useState<api.SyncStats | null>(null);
-  const [supported, setSupported] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const search = useSearch({ from: "/_app/restore-points" });
+  const navigate = useNavigate({ from: "/restore-points" });
 
-  function load() {
-    return api
-      .getServerVersion()
-      .then(async (version) => {
-        if (version.restorePoints !== true) {
-          setSupported(false);
-          return;
-        }
-        const [list, loadedSettings, loadedStats] = await Promise.all([
-          api.listRestorePoints(),
-          api.getSettings(),
-          api.getSyncStats().catch(() => null),
-        ]);
-        setPoints(list);
-        setSettings(loadedSettings);
-        setStats(loadedStats);
-      })
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setLoading(false));
-  }
+  const versionQuery = useQuery(serverVersionQueryOptions);
+  const supported = versionQuery.data ? versionQuery.data.restorePoints === true : undefined;
 
-  useEffect(() => {
-    void load();
+  const pointsQuery = useQuery({
+    ...restorePointsQueryOptions,
+    enabled: supported === true,
+  });
+  const settingsQuery = useQuery({
+    ...settingsQueryOptions,
+    enabled: supported === true,
+  });
+  const statsQuery = useQuery({
+    ...syncStatsQueryOptions,
+    enabled: supported === true,
+  });
+
+  const points = pointsQuery.data ?? EMPTY_POINTS;
+  const settings = settingsQuery.data;
+  const stats = statsQuery.data;
+  const loading = versionQuery.isPending || (supported === true && pointsQuery.isPending);
+  const showSpinner = useDelayedLoading(loading);
+
+  const [pendingDelete, setPendingDelete] = useState<api.RestorePoint | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const markBusy = useCallback((id: string, busy: boolean) => {
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }, []);
 
-  async function togglePin(point: api.RestorePoint) {
-    setBusyId(point.id);
-    setError(null);
-    try {
-      const updated = await api.setRestorePointPinned(point.id, !point.pinned);
-      setPoints((current) => current.map((p) => (p.id === point.id ? { ...p, pinned: updated.pinned } : p)));
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const updateSearch = useCallback(
+    (patch: Partial<RestorePointsSearch>) => {
+      void navigate({
+        search: (prev) => cleanSearchPatch(prev, patch),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
 
-  async function remove(point: api.RestorePoint) {
-    if (!confirm(t("restore.deleteConfirm", { date: formatDateTime(point.createdAt) }))) {
-      return;
-    }
-    setBusyId(point.id);
-    setError(null);
-    try {
-      await api.deleteRestorePoint(point.id);
-      await load();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const pinMutation = useMutation({
+    mutationKey: ["restorePoints", "pin"],
+    mutationFn: (point: api.RestorePoint) => api.setRestorePointPinned(point.id, !point.pinned),
+    onMutate: async (point) => {
+      const sessionGen = getSessionGeneration();
+      markBusy(point.id, true);
+      await queryClient.cancelQueries({ queryKey: queryKeys.restorePoints });
+      queryClient.setQueryData<api.RestorePoint[]>(queryKeys.restorePoints, (cur) =>
+        cur?.map((p) => (p.id === point.id ? { ...p, pinned: !point.pinned } : p)),
+      );
+      return { sessionGen, pointId: point.id, previousPinned: point.pinned };
+    },
+    onSuccess: (updated, _point, context) => {
+      if (!context || !isCurrentSession(context.sessionGen)) return;
+      queryClient.setQueryData<api.RestorePoint[]>(queryKeys.restorePoints, (cur) =>
+        cur?.map((p) => (p.id === updated.id ? { ...p, pinned: updated.pinned } : p)),
+      );
+      toast.success(updated.pinned ? t("restore.pinned") : t("restore.unpinned"));
+    },
+    onError: (err, _point, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (context) {
+        queryClient.setQueryData<api.RestorePoint[]>(queryKeys.restorePoints, (cur) =>
+          cur?.map((p) => (p.id === context.pointId ? { ...p, pinned: context.previousPinned } : p)),
+        );
+      }
+      toast.error(errorText(err));
+    },
+    onSettled: (_data, _err, point, context) => {
+      markBusy(point.id, false);
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (queryClient.isMutating({ mutationKey: ["restorePoints", "pin"] }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.restorePoints });
+      }
+    },
+  });
 
-  async function setAutomatic(enabled: boolean) {
-    if (!settings) return;
-    setError(null);
-    setSettings({ ...settings, restorePointsAutomatic: enabled });
-    try {
-      setSettings(await api.updateSettings({ restorePointsAutomatic: enabled }));
-    } catch (e) {
-      setSettings(settings);
-      setError(errorText(e));
-    }
-  }
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deleteRestorePoint(id),
+    onMutate: (id) => {
+      markBusy(id, true);
+      return { sessionGen: getSessionGeneration() };
+    },
+    onSuccess: async (_data, _id, context) => {
+      if (!context || !isCurrentSession(context.sessionGen)) return;
+      setPendingDelete(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.restorePoints }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.syncStats }),
+      ]);
+      toast.success(t("restore.deleted"));
+    },
+    onError: (err, _id, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      toast.error(errorText(err));
+    },
+    onSettled: (_data, _err, id) => {
+      markBusy(id, false);
+    },
+  });
 
-  if (loading) return <p className="text-sm text-slate-500">{t("common.loading")}</p>;
+  const automaticMutation = useMutation({
+    mutationKey: ["settings", "restorePointsAutomatic"],
+    mutationFn: (enabled: boolean) => api.updateSettings({ restorePointsAutomatic: enabled }),
+    onMutate: async (enabled) => {
+      const sessionGen = getSessionGeneration();
+      await queryClient.cancelQueries({ queryKey: queryKeys.settings });
+      const current = queryClient.getQueryData<api.UserSettings>(queryKeys.settings);
+      const previousValue = current?.restorePointsAutomatic;
+      if (current) {
+        queryClient.setQueryData<api.UserSettings>(queryKeys.settings, {
+          ...current,
+          restorePointsAutomatic: enabled,
+        });
+      }
+      return { sessionGen, previousValue };
+    },
+    onSuccess: (saved, _enabled, context) => {
+      if (!context || !isCurrentSession(context.sessionGen)) return;
+      queryClient.setQueryData<api.UserSettings>(queryKeys.settings, (cur) =>
+        cur ? { ...cur, restorePointsAutomatic: saved.restorePointsAutomatic } : saved,
+      );
+      toast.success(t("sync.saved"));
+    },
+    onError: (err, _enabled, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (context) {
+        queryClient.setQueryData<api.UserSettings>(queryKeys.settings, (cur) =>
+          cur ? { ...cur, restorePointsAutomatic: context.previousValue } : cur,
+        );
+      }
+      toast.error(errorText(err));
+    },
+    onSettled: (_data, _err, _enabled, context) => {
+      if (context && !isCurrentSession(context.sessionGen)) return;
+      if (queryClient.isMutating({ mutationKey: ["settings", "restorePointsAutomatic"] }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      }
+    },
+  });
 
-  if (!supported) {
+  const kinds = useMemo(() => [...new Set(points.map((p) => p.kind))].sort(), [points]);
+
+  const filteredPoints = useMemo(() => {
+    const q = search.q?.trim().toLowerCase() ?? "";
+    return points.filter((p) => {
+      if (search.kind && p.kind !== search.kind) return false;
+      if (search.pinned === "pinned" && !p.pinned) return false;
+      if (search.pinned === "unpinned" && p.pinned) return false;
+      if (q) {
+        const hay = `${p.deviceName ?? ""} ${p.kind}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [points, search.kind, search.pinned, search.q]);
+
+  const { sorting, onSortingChange } = useUrlSorting(search.sort, search.dir, updateSearch);
+
+  const columns = useMemo<DataTableColumnDef<api.RestorePoint>[]>(
+    () => [
+      {
+        id: "createdAt",
+        accessorKey: "createdAt",
+        header: () => t("restore.created"),
+        cell: ({ row }) => {
+          const p = row.original;
+          return (
+            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+              <span>{formatDateTime(p.createdAt)}</span>
+              {p.pinned && <Badge tone="info">{t("restore.pinned")}</Badge>}
+            </div>
+          );
+        },
+      },
+      {
+        id: "kind",
+        accessorKey: "kind",
+        header: () => t("restore.kindColumn"),
+        cell: ({ row }) => (
+          <span className="text-xn-text-muted">
+            {t(`restore.kind.${row.original.kind}`, { defaultValue: row.original.kind })}
+          </span>
+        ),
+      },
+      {
+        id: "deviceName",
+        accessorFn: (p) => p.deviceName ?? "",
+        header: () => t("restore.device"),
+        cell: ({ row }) => (
+          <span className="text-xn-text-muted">{row.original.deviceName ?? t("restore.removedDevice")}</span>
+        ),
+      },
+      {
+        id: "bookmarkCount",
+        accessorKey: "bookmarkCount",
+        header: () => t("restore.bookmarks"),
+        cell: ({ row }) => (
+          <span className="tabular-nums text-xn-text-muted">{formatNumber(row.original.bookmarkCount)}</span>
+        ),
+      },
+      {
+        id: "sizeBytes",
+        accessorKey: "sizeBytes",
+        header: () => t("restore.size"),
+        cell: ({ row }) => (
+          <span className="tabular-nums text-xn-text-muted">{formatBytes(row.original.sizeBytes)}</span>
+        ),
+      },
+      {
+        id: "lastRestoredAt",
+        accessorFn: (p) => p.lastRestoredAt ?? "",
+        header: () => t("restore.lastRestored"),
+        cell: ({ row }) => (
+          <span className="tabular-nums text-xn-text-muted">
+            {row.original.lastRestoredAt ? formatDateTime(row.original.lastRestoredAt) : t("common.never")}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        enableSorting: false,
+        header: () => <span className="sr-only">{t("common.actions")}</span>,
+        cell: ({ row }) => {
+          const p = row.original;
+          const pinLabel = p.pinned ? t("restore.unpin") : t("restore.pin");
+          const isBusy = busyIds.has(p.id);
+          return (
+            <div data-xn-row-actions="">
+              <IconActionButton label={pinLabel} size="icon-sm" disabled={isBusy} onClick={() => pinMutation.mutate(p)}>
+                {p.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+              </IconActionButton>
+              <IconActionButton
+                label={t("common.delete")}
+                tone="danger"
+                size="icon-sm"
+                tooltipAlign="end"
+                disabled={isBusy}
+                onClick={() => setPendingDelete(p)}
+              >
+                <Trash2 aria-hidden="true" />
+              </IconActionButton>
+            </div>
+          );
+        },
+      },
+    ],
+    [busyIds, pinMutation, t],
+  );
+
+  if (loading) {
     return (
-      <div>
-        <h1 className="text-2xl font-semibold mb-6">{t("restore.title")}</h1>
-        <p className="text-sm text-slate-500">{t("restore.unsupported")}</p>
-      </div>
+      <section data-xn-section="">
+        <PageHeader title={t("restore.title")} />
+        {showSpinner && <LoadingSkeleton label={t("common.loading")} rows={4} />}
+      </section>
     );
   }
 
+  if (supported === false) {
+    return (
+      <section data-xn-section="">
+        <PageHeader title={t("restore.title")} />
+        <Alert tone="info">{t("restore.unsupported")}</Alert>
+      </section>
+    );
+  }
+
+  const queryError = versionQuery.error ?? pointsQuery.error;
   const used = stats?.restorePointBytes ?? points.reduce((sum, p) => sum + p.sizeBytes, 0);
   const limit = stats?.restorePointLimitBytes;
   const fraction = limit && limit > 0 ? Math.min(used / limit, 1) : 0;
+  const barTone = fraction >= 0.9 ? "danger" : fraction >= 0.7 ? "warning" : "default";
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold mb-2">{t("restore.title")}</h1>
-      <p className="text-sm text-slate-500 mb-6">{t("restore.intro")}</p>
-
-      {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
-
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 p-5 mb-6">
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={settings?.restorePointsAutomatic !== false}
-            onChange={(e) => void setAutomatic(e.target.checked)}
-          />
-          {t("restore.automatic")}
-        </label>
-        <p className="text-xs text-slate-400 mt-1">{t("restore.automaticHelp")}</p>
-        <div className="mt-4 text-xs uppercase tracking-wide text-slate-500">{t("restore.spaceUsed")}</div>
-        <div className="text-sm mt-1">
-          {formatBytes(used)}
-          {limit ? <span className="text-slate-400"> / {formatBytes(limit)}</span> : null}
-        </div>
-        {limit ? (
-          <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
-            <div
-              className={`h-full rounded-full ${fraction >= 0.9 ? "bg-red-500" : fraction >= 0.7 ? "bg-amber-500" : "bg-blue-500"}`}
-              style={{ width: `${Math.round(fraction * 100)}%` }}
-            />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="bg-white rounded-lg shadow-xs border border-slate-200 overflow-x-auto">
-        {points.length === 0 ? (
-          <p className="p-5 text-sm text-slate-500">{t("restore.none")}</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-start text-slate-500">
-              <tr>
-                <th className="px-4 py-2 font-normal">{t("restore.created")}</th>
-                <th className="px-4 py-2 font-normal">{t("restore.kindColumn")}</th>
-                <th className="px-4 py-2 font-normal">{t("restore.device")}</th>
-                <th className="px-4 py-2 font-normal">{t("restore.bookmarks")}</th>
-                <th className="px-4 py-2 font-normal">{t("restore.size")}</th>
-                <th className="px-4 py-2 font-normal">{t("restore.lastRestored")}</th>
-                <th scope="col" className="relative px-4 py-2 font-normal">
-                  <span className="sr-only">{t("common.actions")}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {points.map((p) => (
-                <tr key={p.id} className="border-t border-slate-100">
-                  <td className="px-4 py-3">
-                    {formatDateTime(p.createdAt)}
-                    {p.pinned && <span className="ms-2 text-xs text-blue-600">{t("restore.pinned")}</span>}
-                  </td>
-                  <td className="px-4 py-3 text-slate-500">{t(`restore.kind.${p.kind}`, { defaultValue: p.kind })}</td>
-                  <td className="px-4 py-3 text-slate-500">{p.deviceName ?? t("restore.removedDevice")}</td>
-                  <td className="px-4 py-3 text-slate-500">{formatNumber(p.bookmarkCount)}</td>
-                  <td className="px-4 py-3 text-slate-500">{formatBytes(p.sizeBytes)}</td>
-                  <td className="px-4 py-3 text-slate-500">
-                    {p.lastRestoredAt ? formatDateTime(p.lastRestoredAt) : t("common.never")}
-                  </td>
-                  <td className="px-4 py-3 text-end whitespace-nowrap">
-                    <button
-                      className="text-slate-700 hover:underline me-4 disabled:opacity-50"
-                      disabled={busyId === p.id}
-                      onClick={() => void togglePin(p)}
-                    >
-                      {p.pinned ? t("restore.unpin") : t("restore.pin")}
-                    </button>
-                    <button
-                      className="text-red-600 hover:underline disabled:opacity-50"
-                      disabled={busyId === p.id}
-                      onClick={() => void remove(p)}
-                    >
-                      {t("common.delete")}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <section data-xn-section="">
+        <PageHeader title={t("restore.title")} description={t("restore.intro")} />
+        {queryError && (
+          <Alert role="alert" tone="error">
+            {errorText(queryError)}
+          </Alert>
         )}
-      </div>
+      </section>
+
+      <section data-xn-section="">
+        <div className="xn-glass-panel max-w-2xl divide-y divide-xn-border-subtle">
+          <div className="p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <Label htmlFor="restore-automatic" className="cursor-pointer">
+                  {t("restore.automatic")}
+                </Label>
+                <p className="m-0 mt-1 text-xs text-xn-text-muted">{t("restore.automaticHelp")}</p>
+              </div>
+              <Switch
+                id="restore-automatic"
+                checked={settings?.restorePointsAutomatic !== false}
+                onCheckedChange={(checked) => automaticMutation.mutate(checked)}
+              />
+            </div>
+          </div>
+          <div className="p-5 sm:p-6">
+            <div className="text-xs font-medium uppercase tracking-wider text-xn-text-muted">
+              {t("restore.spaceUsed")}
+            </div>
+            <div data-xn-font="display" className="mt-1.5 text-lg font-medium tabular-nums text-xn-text">
+              {formatBytes(used)}
+              {limit ? (
+                <span className="font-sans text-xs font-normal text-xn-text-muted"> / {formatBytes(limit)}</span>
+              ) : null}
+            </div>
+            {limit ? (
+              <Progress value={Math.round(fraction * 100)} tone={barTone} aria-hidden="true" className="mt-2.5" />
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      <section data-xn-section="">
+        {points.length === 0 ? (
+          <Empty>
+            <EmptyMedia>
+              <History aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyDescription>{t("restore.none")}</EmptyDescription>
+          </Empty>
+        ) : (
+          <DataTable
+            data={filteredPoints}
+            columns={columns}
+            getRowId={(p) => p.id}
+            sorting={sorting}
+            onSortingChange={onSortingChange}
+            filterConfig={{
+              search: search.q ?? "",
+              onSearchChange: (q) => updateSearch({ q: q || undefined }),
+              facets: [
+                {
+                  id: "pinned",
+                  label: t("restore.pinned"),
+                  value: search.pinned ?? "",
+                  options: [
+                    { value: "pinned", label: t("restore.pinned") },
+                    { value: "unpinned", label: t("restore.notPinned") },
+                  ],
+                  onChange: (val) => updateSearch({ pinned: (val || undefined) as RestorePointsSearch["pinned"] }),
+                },
+                ...(kinds.length > 0
+                  ? [
+                      {
+                        id: "kind",
+                        label: t("restore.kindColumn"),
+                        value: search.kind ?? "",
+                        options: kinds.map((k) => ({ value: k, label: t(`restore.kind.${k}`, { defaultValue: k }) })),
+                        onChange: (val: string) => updateSearch({ kind: val || undefined }),
+                      },
+                    ]
+                  : []),
+              ],
+              onClearAll: () => updateSearch({ q: undefined, kind: undefined, pinned: undefined }),
+            }}
+          />
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={t("common.delete")}
+        message={pendingDelete ? t("restore.deleteConfirm", { date: formatDateTime(pendingDelete.createdAt) }) : ""}
+        confirmLabel={t("common.delete")}
+        busy={pendingDelete !== null && deleteMutation.isPending}
+        onConfirm={() => {
+          if (pendingDelete) deleteMutation.mutate(pendingDelete.id);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

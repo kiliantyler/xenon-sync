@@ -1,0 +1,957 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchPinnedBrowser, runDesignChecks, VIEWPORT_MATRIX } from "@xenonbrowser/design/check";
+import designCheckConfig from "../design-check.config.mjs";
+import { buildDesignStatic } from "./build-design-static.mjs";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = resolve(__dirname, "..");
+const STATIC_ROOT = join(WEB_DIR, "dist-design-static");
+const REPORT_ROOT = join(WEB_DIR, "dist-design-check");
+const SCREENSHOT_DIR = join(REPORT_ROOT, "screenshots");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".png": "image/png",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+};
+
+const SYNTHETIC_USER = {
+  id: "00000000-0000-4000-8000-000000000001",
+  email: "alex.synthetic@example.test",
+  recoveryCodeConfirmed: false,
+};
+
+const SYNTHETIC_DEVICES = [
+  {
+    id: "dev-1",
+    name: "MacBook Pro — Work",
+    browser: "Xenon",
+    platform: "macOS",
+    extensionVersion: "1.4.0",
+    lastSeenAt: "2026-01-15T11:52:00.000Z",
+    createdAt: "2025-11-02T09:00:00.000Z",
+    revokedAt: null,
+  },
+  {
+    id: "dev-2",
+    name: "iPhone Duo — Travel",
+    browser: "Xenon",
+    platform: "iOS",
+    extensionVersion: "1.4.0",
+    lastSeenAt: "2026-01-15T10:15:00.000Z",
+    createdAt: "2025-12-10T14:30:00.000Z",
+    revokedAt: null,
+  },
+  {
+    id: "dev-3",
+    name: "Retired Linux Laptop",
+    browser: "Firefox",
+    platform: "Linux",
+    extensionVersion: "1.2.1",
+    lastSeenAt: "2025-10-01T08:00:00.000Z",
+    createdAt: "2025-08-19T12:00:00.000Z",
+    revokedAt: "2025-10-05T16:00:00.000Z",
+  },
+];
+
+const SYNTHETIC_STATS = {
+  bookmarks: 1428,
+  historyVisits: 9632,
+  tabs: 24,
+  storageBytes: 42 * 1024 * 1024,
+  storageLimitBytes: 100 * 1024 * 1024,
+  restorePointBytes: 6 * 1024 * 1024,
+  restorePointLimitBytes: 50 * 1024 * 1024,
+};
+
+const SYNTHETIC_SETTINGS = {
+  syncBookmarks: true,
+  syncHistory: true,
+  syncTabs: true,
+  syncTabGroups: true,
+  syncExtensions: false,
+  tabRestorePolicy: "ask",
+  historyRetention: "90d",
+  requireEncryption: true,
+  restorePointsAutomatic: true,
+};
+
+const SYNTHETIC_SESSIONS = [
+  {
+    id: "sess-1",
+    userAgent: "Xenon Browser 1.4 on macOS",
+    ipAddress: "198.51.100.14",
+    createdAt: "2026-01-15T08:00:00.000Z",
+    current: true,
+  },
+  {
+    id: "sess-2",
+    userAgent: "Firefox 136 on Linux",
+    ipAddress: "203.0.113.42",
+    createdAt: "2026-01-10T19:20:00.000Z",
+    current: false,
+  },
+];
+
+const SYNTHETIC_RESTORE_POINTS = [
+  {
+    id: "rp-1",
+    kind: "scheduled",
+    createdAt: "2026-01-15T09:00:00.000Z",
+    deviceId: "dev-1",
+    deviceName: "MacBook Pro — Work",
+    bookmarkCount: 1428,
+    sizeBytes: 3.1 * 1024 * 1024,
+    pinned: true,
+    lastRestoredAt: null,
+  },
+  {
+    id: "rp-2",
+    kind: "manual",
+    createdAt: "2026-01-12T18:30:00.000Z",
+    deviceId: "dev-2",
+    deviceName: "iPhone Duo — Travel",
+    bookmarkCount: 1410,
+    sizeBytes: 2.9 * 1024 * 1024,
+    pinned: false,
+    lastRestoredAt: "2026-01-14T11:00:00.000Z",
+  },
+];
+
+const SYNTHETIC_BACKUPS = {
+  enabled: true,
+  cron: "0 3 * * *",
+  nextRunAt: "2026-01-16T03:00:00.000Z",
+  keepLast: 7,
+  files: [
+    {
+      name: "xenon-sync-2026-01-15T030000Z.db.enc",
+      kind: "scheduled",
+      createdAt: "2026-01-15T03:00:00.000Z",
+      sizeBytes: 18.4 * 1024 * 1024,
+    },
+  ],
+  history: [
+    {
+      at: "2026-01-15T03:00:00.000Z",
+      event: "completed",
+      kind: "scheduled",
+      bytes: 18.4 * 1024 * 1024,
+    },
+  ],
+};
+
+function loadProductionSecurityHeaders() {
+  const conf = readFileSync(join(WEB_DIR, "security-headers.conf"), "utf8");
+  const headers = {};
+  for (const line of conf.split("\n")) {
+    const match = line.match(/^\s*add_header\s+([A-Za-z0-9-]+)\s+"([^"]+)"\s+always;/);
+    if (match) {
+      headers[match[1].toLowerCase()] = match[2];
+    }
+  }
+  if (!headers["content-security-policy"]) {
+    throw new Error("Failed to parse Content-Security-Policy from web/security-headers.conf");
+  }
+  return headers;
+}
+
+const PRODUCTION_SECURITY_HEADERS = loadProductionSecurityHeaders();
+
+function startDashboardServer(distDir, basePath = "/") {
+  const rootAbs = resolve(distDir);
+  const normalizedBase = basePath === "/" ? "/" : `${basePath.replace(/\/+$/, "")}/`;
+
+  const server = createServer((req, res) => {
+    const rawPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    if (normalizedBase !== "/" && !rawPath.startsWith(normalizedBase)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", ...PRODUCTION_SECURITY_HEADERS });
+      res.end("Not found");
+      return;
+    }
+
+    const relPath = (normalizedBase === "/" ? rawPath : rawPath.slice(normalizedBase.length)).replace(/^\/+/, "");
+    const candidate = relPath ? resolve(rootAbs, relPath) : join(rootAbs, "index.html");
+    const insideRoot = candidate === rootAbs || candidate.startsWith(`${rootAbs}${sep}`);
+
+    const filePath =
+      insideRoot && existsSync(candidate) && statSync(candidate).isFile() ? candidate : join(rootAbs, "index.html");
+
+    const ext = extname(filePath).toLowerCase();
+    const mime =
+      filePath.endsWith(`${sep}LICENSE`) || filePath.endsWith(`${sep}NOTICE.md`)
+        ? "text/plain; charset=utf-8"
+        : (MIME_TYPES[ext] ?? "application/octet-stream");
+    res.writeHead(200, { "content-type": mime, "cache-control": "no-store", ...PRODUCTION_SECURITY_HEADERS });
+    res.end(readFileSync(filePath));
+  });
+
+  return new Promise((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        rejectListen(new Error("Failed to bind local dashboard server"));
+        return;
+      }
+      resolveListen({
+        port: addr.port,
+        origin: `http://127.0.0.1:${addr.port}`,
+        baseUrl: `http://127.0.0.1:${addr.port}${normalizedBase}`,
+        close: () =>
+          new Promise((resolveClose, rejectClose) => {
+            server.close((err) => (err ? rejectClose(err) : resolveClose(undefined)));
+          }),
+      });
+    });
+  });
+}
+
+async function attachOfflineAndSyntheticApi(context, serverPort, mode, blockedRequests) {
+  await context.route("**/*", async (route) => {
+    const reqUrl = route.request().url();
+    if (reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
+      await route.continue();
+      return;
+    }
+    let parsed;
+    try {
+      parsed = new URL(reqUrl);
+    } catch {
+      blockedRequests.push(reqUrl);
+      await route.abort("blockedbyclient");
+      return;
+    }
+    const isLoopback =
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && Number(parsed.port) === serverPort;
+    if (!isLoopback) {
+      blockedRequests.push(reqUrl);
+      await route.abort("blockedbyclient");
+      return;
+    }
+
+    if (parsed.pathname.startsWith("/api/xenon/v1/")) {
+      const apiPath = parsed.pathname.slice("/api/xenon/v1".length);
+      const json = (status, body) =>
+        route.fulfill({
+          status,
+          contentType: "application/json",
+          body: JSON.stringify(body),
+        });
+
+      if (apiPath === "/version") {
+        await json(200, {
+          protocolVersion: 1,
+          registrationEnabled: true,
+          restorePoints: true,
+          backups: true,
+        });
+        return;
+      }
+
+      if (mode.signedIn) {
+        if (apiPath === "/auth/me") {
+          await json(200, {
+            id: SYNTHETIC_USER.id,
+            email: SYNTHETIC_USER.email,
+            recoveryCodeConfirmed: mode.recoveryConfirmed ?? false,
+          });
+          return;
+        }
+        if (apiPath === "/devices") {
+          if (mode.apiError) {
+            await json(503, { error: "busy", message: "The server is busy. Try again in a moment." });
+            return;
+          }
+          await json(200, SYNTHETIC_DEVICES);
+          return;
+        }
+        if (apiPath === "/sync/stats") {
+          if (mode.apiError) {
+            await json(503, { error: "busy", message: "The server is busy. Try again in a moment." });
+            return;
+          }
+          await json(200, SYNTHETIC_STATS);
+          return;
+        }
+        if (apiPath === "/sync/settings") {
+          if (route.request().method() === "PATCH") {
+            const patch = JSON.parse(route.request().postData() ?? "{}");
+            await json(200, { ...SYNTHETIC_SETTINGS, ...patch });
+            return;
+          }
+          await json(200, SYNTHETIC_SETTINGS);
+          return;
+        }
+        if (apiPath === "/auth/sessions") {
+          await json(200, SYNTHETIC_SESSIONS);
+          return;
+        }
+        if (apiPath === "/restore-points") {
+          await json(200, { points: SYNTHETIC_RESTORE_POINTS });
+          return;
+        }
+        if (apiPath === "/backups") {
+          await json(200, SYNTHETIC_BACKUPS);
+          return;
+        }
+      } else {
+        if (apiPath === "/auth/me") {
+          await json(401, { error: "unauthorized", message: "Not authenticated" });
+          return;
+        }
+        if (apiPath === "/auth/prelogin") {
+          await json(200, {
+            kdfSalt: "AAAAAAAAAAAAAAAAAAAAAA==",
+            kdfParams: { algorithm: "argon2id", memoryKiB: 19456, iterations: 2, parallelism: 1 },
+          });
+          return;
+        }
+        if (apiPath === "/auth/login") {
+          await json(401, { error: "unauthorized", message: "Invalid credentials" });
+          return;
+        }
+        if (apiPath === "/auth/register") {
+          await json(201, {
+            user: { id: SYNTHETIC_USER.id, email: SYNTHETIC_USER.email },
+            csrfToken: "synthetic-csrf-token",
+            wrappedAk: "synthetic",
+            kdfSalt: "AAAAAAAAAAAAAAAAAAAAAA==",
+            kdfParams: { algorithm: "argon2id", memoryKiB: 19456, iterations: 2, parallelism: 1 },
+            accountKeyVersion: 1,
+          });
+          return;
+        }
+      }
+
+      await json(404, { error: "not_found", message: "Not found" });
+      return;
+    }
+
+    await route.continue();
+  });
+}
+
+async function verifyPageRuntime(page, { expectedPathPrefix = "/", expectNotice = true, checkTouch = false } = {}) {
+  const issues = await page.evaluate(
+    async ({ prefix, verifyNotice, touch }) => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const errs = [];
+      const overflow = document.documentElement.scrollWidth - window.innerWidth;
+      if (overflow > 1) {
+        errs.push(
+          `Horizontal overflow of ${overflow}px (scrollWidth=${document.documentElement.scrollWidth}, innerWidth=${window.innerWidth})`,
+        );
+      }
+      const pane = document.querySelector(".xn-content-pane");
+      if (pane) {
+        const paneOverflow = pane.scrollWidth - pane.clientWidth;
+        if (paneOverflow > 1) {
+          errs.push(
+            `Content pane horizontal overflow of ${paneOverflow}px (scrollWidth=${pane.scrollWidth}, clientWidth=${pane.clientWidth})`,
+          );
+        }
+      }
+
+      let unboundedLoaded = false;
+      for (const face of document.fonts) {
+        if (face.family.replaceAll('"', "").toLowerCase() === "unbounded" && face.status === "loaded") {
+          unboundedLoaded = true;
+          break;
+        }
+      }
+      if (!unboundedLoaded) {
+        errs.push("Bundled Unbounded font did not load in document.fonts");
+      }
+
+      for (const img of document.querySelectorAll("img")) {
+        const cs = getComputedStyle(img);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        if (!img.complete || img.naturalWidth === 0) {
+          errs.push(`Broken image: ${img.getAttribute("src")}`);
+        }
+      }
+
+      if (touch) {
+        for (const btn of document.querySelectorAll("button, [data-xn-button]")) {
+          const rect = btn.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const beforeCs = getComputedStyle(btn, "::before");
+          const hitW = Math.max(rect.width, Number.parseFloat(beforeCs.width) || 0);
+          const hitH = Math.max(rect.height, Number.parseFloat(beforeCs.height) || 0);
+          if (hitW < 43.5 || hitH < 43.5) {
+            errs.push(
+              `Touch target below 44px: ${btn.textContent?.trim() || btn.getAttribute("aria-label")} (${Math.round(hitW)}x${Math.round(hitH)}px)`,
+            );
+          }
+        }
+      }
+
+      if (verifyNotice) {
+        const footer = document.querySelector("footer[data-xn-footer]");
+        if (!footer) {
+          errs.push("Missing shared LegalFooter in Layout");
+        } else {
+          const text = footer.textContent ?? "";
+          if (!text.includes("Copyright © 2026 Xenon Sync contributors.")) {
+            errs.push("Footer missing copyright notice");
+          }
+          const licenseLink = footer.querySelector(`a[href="${prefix}LICENSE"]`);
+          const noticesLink = footer.querySelector(`a[href="${prefix}NOTICE.md"]`);
+          const sourceLink = footer.querySelector('a[href="https://github.com/xenonbrowser/sync"]');
+          if (!licenseLink) errs.push(`Footer missing License link for ${prefix}LICENSE`);
+          if (!noticesLink) errs.push(`Footer missing Notices link for ${prefix}NOTICE.md`);
+          if (!sourceLink) errs.push("Footer missing Source code link");
+        }
+      }
+
+      return errs;
+    },
+    { prefix: expectedPathPrefix, verifyNotice: expectNotice, touch: checkTouch },
+  );
+  return issues;
+}
+
+async function verifyLicenseAndNoticeFetch(page, origin, prefix = "/") {
+  const result = await page.evaluate(
+    async ({ baseOrigin, pathPrefix }) => {
+      const licRes = await fetch(`${baseOrigin}${pathPrefix}LICENSE`);
+      const licText = await licRes.text();
+      const noticeRes = await fetch(`${baseOrigin}${pathPrefix}NOTICE.md`);
+      const noticeText = await noticeRes.text();
+      return {
+        licStatus: licRes.status,
+        licHead: licText.slice(0, 200),
+        noticeStatus: noticeRes.status,
+        noticeHasUnbounded: noticeText.includes("Unbounded") && noticeText.includes("Xenon Sync"),
+      };
+    },
+    { baseOrigin: origin, pathPrefix: prefix },
+  );
+
+  const errs = [];
+  if (result.licStatus !== 200) errs.push(`${prefix}LICENSE returned HTTP ${result.licStatus}`);
+  if (!result.licHead.includes("GNU GENERAL PUBLIC LICENSE") || !result.licHead.includes("Version 3, 29 June 2007")) {
+    errs.push(`${prefix}LICENSE missing GPLv3 header`);
+  }
+  if (result.noticeStatus !== 200) errs.push(`${prefix}NOTICE.md returned HTTP ${result.noticeStatus}`);
+  if (!result.noticeHasUnbounded) errs.push(`${prefix}NOTICE.md missing Xenon Sync or Unbounded attribution`);
+  return errs;
+}
+
+async function run() {
+  rmSync(SCREENSHOT_DIR, { recursive: true, force: true });
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
+
+  // 1. Build static design asset entry + status fixture for @xenonbrowser/design/check
+  rmSync(STATIC_ROOT, { recursive: true, force: true });
+  buildDesignStatic({ outDir: join(STATIC_ROOT, "vendor", "xenon-design") });
+  mkdirSync(join(STATIC_ROOT, "status"), { recursive: true });
+  cpSync(join(WEB_DIR, "design-check", "status-fixture", "index.html"), join(STATIC_ROOT, "status", "index.html"));
+  cpSync(join(WEB_DIR, "design-check", "status-fixture", "status.css"), join(STATIC_ROOT, "status", "status.css"));
+
+  const sharedBrowser = await launchPinnedBrowser({ cwd: WEB_DIR });
+  const failures = [];
+
+  try {
+    // 2. Run @xenonbrowser/design/check on static status entry + web/src source audit
+    const designReport = await runDesignChecks(designCheckConfig, {
+      cwd: WEB_DIR,
+      sharedBrowser: { browser: sharedBrowser.browser, info: sharedBrowser.info },
+    });
+    if (!designReport.ok) {
+      failures.push(
+        ...designReport.sourceAudit.findings.map((f) => `[source-audit] ${f.rule}: ${f.file ?? ""} ${f.message}`),
+        ...(designReport.browserAudit?.findings ?? []).map(
+          (f) => `[design-audit] ${f.rule} (${f.target}/${f.viewport}/${f.mode}): ${f.message}`,
+        ),
+      );
+    }
+
+    // Capture static status fixture screenshots (desktop dark + iPhone Duo cover portrait)
+    const staticServer = await startDashboardServer(STATIC_ROOT, "/");
+    try {
+      for (const [label, vpId, colorScheme] of [
+        ["status-static-desktop-dark", "desktop", "dark"],
+        ["status-static-duo-cover-portrait", "duo-cover-portrait", "light"],
+      ]) {
+        const vp = VIEWPORT_MATRIX.find((v) => v.id === vpId);
+        const ctx = await sharedBrowser.browser.newContext({
+          viewport: { width: vp.width, height: vp.height },
+          deviceScaleFactor: vp.deviceScaleFactor,
+          hasTouch: vp.hasTouch,
+          isMobile: vp.isMobile,
+          colorScheme,
+        });
+        const page = await ctx.newPage();
+        await page.goto(`${staticServer.origin}/status/index.html`, { waitUntil: "networkidle" });
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: join(SCREENSHOT_DIR, `${label}.png`), fullPage: true });
+        await ctx.close();
+      }
+    } finally {
+      await staticServer.close();
+    }
+
+    // 3. Always build current dashboard source into an isolated temp directory, then audit under production CSP at `/`
+    const rootTmp = mkdtempSync(join(tmpdir(), "xenon-sync-root-"));
+    try {
+      execFileSync("pnpm", ["exec", "vite", "build", "--outDir", rootTmp], {
+        cwd: WEB_DIR,
+        stdio: "pipe",
+      });
+
+      const rootServer = await startDashboardServer(rootTmp, "/");
+      try {
+        const checkScenario = async ({
+          name,
+          path,
+          signedIn,
+          apiError = false,
+          colorScheme = "light",
+          lang = "en",
+          viewportId = "desktop",
+          reducedMotion = "no-preference",
+          largeText = false,
+          afterLoad,
+          screenshot = true,
+        }) => {
+          const vp = VIEWPORT_MATRIX.find((v) => v.id === viewportId);
+          const blocked = [];
+          const ctx = await sharedBrowser.browser.newContext({
+            viewport: { width: vp.width, height: vp.height },
+            deviceScaleFactor: vp.deviceScaleFactor,
+            hasTouch: vp.hasTouch,
+            isMobile: vp.isMobile,
+            colorScheme,
+            reducedMotion,
+            locale: lang,
+          });
+          await ctx.addInitScript(
+            ({ selectedLang, selectedTheme, isLarge }) => {
+              try {
+                localStorage.setItem("xenonsync.language", selectedLang);
+                localStorage.setItem("xenonsync.theme", selectedTheme);
+              } catch {
+                // ignore
+              }
+              if (isLarge) {
+                // Use CSSOM (allowed by strict `style-src 'self'` CSP) instead of injecting a <style> tag.
+                const applyLarge = () => {
+                  if (document.documentElement) {
+                    document.documentElement.style.fontSize = "200%";
+                  }
+                };
+                applyLarge();
+                document.addEventListener("DOMContentLoaded", applyLarge, { once: true });
+              }
+            },
+            { selectedLang: lang, selectedTheme: colorScheme, isLarge: largeText },
+          );
+          await attachOfflineAndSyntheticApi(ctx, rootServer.port, { signedIn, apiError }, blocked);
+          const page = await ctx.newPage();
+          const pageErrors = [];
+          page.on("pageerror", (e) => {
+            console.error(`[${name}] pageerror:`, e.message);
+            pageErrors.push(e.message);
+          });
+          page.on("console", (msg) => {
+            if (msg.type() === "error") console.error(`[${name}] console.error:`, msg.text());
+          });
+
+          await page.goto(`${rootServer.origin}${path}`, { waitUntil: "networkidle" });
+          await page.waitForSelector("footer[data-xn-footer]", { timeout: 10_000 });
+          if (lang !== "en") {
+            await page.waitForFunction((l) => document.documentElement.lang === l, lang, { timeout: 10_000 });
+          }
+          if (afterLoad) {
+            await afterLoad(page);
+          }
+
+          const runtimeIssues = await verifyPageRuntime(page, {
+            expectedPathPrefix: "/",
+            expectNotice: true,
+            checkTouch: vp.hasTouch,
+          });
+          const legalIssues = await verifyLicenseAndNoticeFetch(page, rootServer.origin, "/");
+
+          if (blocked.length > 0) {
+            failures.push(`[${name}] Blocked external requests: ${blocked.join(", ")}`);
+          }
+          if (pageErrors.length > 0) {
+            failures.push(`[${name}] Page errors: ${pageErrors.join("; ")}`);
+          }
+          for (const msg of [...runtimeIssues, ...legalIssues]) {
+            failures.push(`[${name}] ${msg}`);
+          }
+
+          if (screenshot) {
+            await page.screenshot({ path: join(SCREENSHOT_DIR, `${name}.png`), fullPage: true });
+          }
+          await ctx.close();
+        };
+
+        // Representative signed-out states (light, dark, error, RTL, long German, recover, reset)
+        await checkScenario({ name: "login-desktop-light", path: "/login", signedIn: false, colorScheme: "light" });
+        await checkScenario({ name: "login-desktop-dark", path: "/login", signedIn: false, colorScheme: "dark" });
+        await checkScenario({
+          name: "login-error-desktop-light",
+          path: "/login",
+          signedIn: false,
+          afterLoad: async (page) => {
+            await page.fill("#login-email", "alex.synthetic@example.test");
+            await page.fill("#login-password", "wrong-synthetic-pass");
+            await page.click('button[type="submit"]');
+            await page.waitForSelector('[data-xn-tone="error"]', { timeout: 10_000 });
+          },
+        });
+        await checkScenario({ name: "login-rtl-ar-desktop-light", path: "/login", signedIn: false, lang: "ar" });
+        await checkScenario({ name: "login-long-de-desktop-light", path: "/login", signedIn: false, lang: "de" });
+        await checkScenario({ name: "recover-desktop-dark", path: "/recover", signedIn: false, colorScheme: "dark" });
+        await checkScenario({ name: "reset-desktop-light", path: "/reset", signedIn: false, screenshot: false });
+
+        // Representative authenticated states (dashboard, devices, sync settings, security, error, RTL, German)
+        await checkScenario({ name: "dashboard-desktop-light", path: "/", signedIn: true, colorScheme: "light" });
+        await checkScenario({
+          name: "dashboard-desktop-dark",
+          path: "/",
+          signedIn: true,
+          colorScheme: "dark",
+          afterLoad: async (page) => {
+            const initialTheme = await page.evaluate(() => document.documentElement.dataset.xnTheme);
+            if (initialTheme !== "dark") {
+              failures.push(`[theme-toggle] Expected initial theme "dark", got "${initialTheme}"`);
+            }
+            await page.getByRole("button", { name: "Switch to light theme" }).click();
+            const switchedTheme = await page.evaluate(() => document.documentElement.dataset.xnTheme);
+            if (switchedTheme !== "light") {
+              failures.push(`[theme-toggle] Expected switched theme "light", got "${switchedTheme}"`);
+            }
+            await page.getByRole("button", { name: "Switch to dark theme" }).click();
+            const restoredTheme = await page.evaluate(() => {
+              if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+              return document.documentElement.dataset.xnTheme;
+            });
+            await page.mouse.move(0, 0);
+            if (restoredTheme !== "dark") {
+              failures.push(`[theme-toggle] Expected restored theme "dark", got "${restoredTheme}"`);
+            }
+            const sidebarText = await page.locator("aside[data-sidebar='sidebar']").textContent();
+            if (sidebarText?.includes(SYNTHETIC_USER.email)) {
+              failures.push("[sidebar-privacy] Sidebar must not display the user's raw email address");
+            }
+          },
+        });
+        await checkScenario({
+          name: "dashboard-account-menu-desktop-dark",
+          path: "/",
+          signedIn: true,
+          colorScheme: "dark",
+          afterLoad: async (page) => {
+            await page.getByRole("button", { name: "Account" }).click();
+            await page.waitForSelector('[role="menu"]', { timeout: 5_000 });
+          },
+        });
+        await checkScenario({ name: "dashboard-error-desktop-light", path: "/", signedIn: true, apiError: true });
+        await checkScenario({
+          name: "dashboard-rtl-ar-desktop-dark",
+          path: "/",
+          signedIn: true,
+          colorScheme: "dark",
+          lang: "ar",
+          afterLoad: async (page) => {
+            // Verify RTL account menu opens inside the viewport (logical end = left in RTL).
+            await page.getByRole("button", { name: "الحساب" }).click();
+            await page.waitForSelector('[role="menu"]', { timeout: 5_000 });
+            const menuCheck = await page.evaluate(() => {
+              const menu = document.querySelector('[role="menu"]');
+              if (!menu) return { ok: false, reason: "missing menu" };
+              const rect = menu.getBoundingClientRect();
+              return {
+                ok: rect.left >= -1 && rect.right <= window.innerWidth + 1 && rect.width > 50,
+                left: Math.round(rect.left),
+                right: Math.round(rect.right),
+                innerWidth: window.innerWidth,
+              };
+            });
+            if (!menuCheck.ok) {
+              failures.push(`[rtl-account-menu] RTL account menu overflowed viewport: ${JSON.stringify(menuCheck)}`);
+            }
+            await page.keyboard.press("Escape");
+          },
+        });
+        await checkScenario({
+          name: "dashboard-long-de-desktop-light",
+          path: "/",
+          signedIn: true,
+          colorScheme: "light",
+          lang: "de",
+        });
+        await checkScenario({ name: "devices-desktop-light", path: "/devices", signedIn: true, colorScheme: "light" });
+        await checkScenario({ name: "devices-desktop-dark", path: "/devices", signedIn: true, colorScheme: "dark" });
+        await checkScenario({
+          name: "sync-settings-desktop-light",
+          path: "/sync",
+          signedIn: true,
+          colorScheme: "light",
+        });
+        await checkScenario({
+          name: "sync-settings-desktop-dark",
+          path: "/sync",
+          signedIn: true,
+          colorScheme: "dark",
+          afterLoad: async (page) => {
+            // Trigger a real Sonner toast under production `style-src 'self'` CSP and assert external CSS positioning.
+            await page.getByRole("switch", { name: "Extensions" }).click();
+            await page.waitForSelector("[data-sonner-toast]", { timeout: 5_000 });
+            const toastCheck = await page.evaluate(() => {
+              const toaster = document.querySelector("[data-sonner-toaster]");
+              const toastEl = document.querySelector("[data-sonner-toast]");
+              if (!toaster || !toastEl) return { ok: false, reason: "missing toaster or toast" };
+              const toasterCs = getComputedStyle(toaster);
+              const rect = toastEl.getBoundingClientRect();
+              return {
+                ok: toasterCs.position === "fixed" && rect.width > 40 && rect.height > 20,
+                position: toasterCs.position,
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+              };
+            });
+            if (!toastCheck.ok) {
+              failures.push(
+                `[csp-sonner] Toast failed to render with external styles under production CSP: ${JSON.stringify(toastCheck)}`,
+              );
+            }
+            await page.getByRole("combobox", { name: "History retention" }).click();
+            await page.waitForSelector('[role="listbox"]', { timeout: 5_000 });
+          },
+        });
+        await checkScenario({
+          name: "restore-points-desktop-dark",
+          path: "/restore-points",
+          signedIn: true,
+          colorScheme: "dark",
+        });
+        await checkScenario({ name: "backups-desktop-dark", path: "/backups", signedIn: true, colorScheme: "dark" });
+        await checkScenario({
+          name: "security-settings-desktop-light",
+          path: "/security",
+          signedIn: true,
+          colorScheme: "light",
+        });
+
+        // Reduced motion + 200% large text + keyboard focus verification on Dashboard
+        await checkScenario({
+          name: "dashboard-reduced-motion-large-text",
+          path: "/",
+          signedIn: true,
+          colorScheme: "light",
+          reducedMotion: "reduce",
+          largeText: true,
+          afterLoad: async (page) => {
+            const fast = await page.evaluate(() =>
+              getComputedStyle(document.documentElement).getPropertyValue("--xn-duration-fast").trim(),
+            );
+            if (!/^0(?:m?s)?$/.test(fast)) {
+              failures.push(`[reduced-motion] Expected --xn-duration-fast 0ms, got "${fast}"`);
+            }
+            await page.keyboard.press("Tab");
+            const focusShadow = await page.evaluate(() => {
+              const el = document.activeElement;
+              return el ? getComputedStyle(el).boxShadow : "none";
+            });
+            if (!focusShadow || focusShadow === "none") {
+              failures.push("[keyboard-focus] First Tab target lacks visible focus ring");
+            }
+          },
+        });
+
+        // Full phone + iPhone Duo viewport matrix on Dashboard (dark indigo default) and key Duo poses on Login
+        for (const vp of VIEWPORT_MATRIX) {
+          if (vp.id === "desktop") continue;
+          await checkScenario({
+            name: `dashboard-${vp.id}-dark`,
+            path: "/",
+            signedIn: true,
+            colorScheme: "dark",
+            viewportId: vp.id,
+          });
+        }
+        for (const vpId of ["phone-portrait", "duo-cover-portrait", "duo-unfolded-portrait"]) {
+          await checkScenario({
+            name: `login-${vpId}-light`,
+            path: "/login",
+            signedIn: false,
+            colorScheme: "light",
+            viewportId: vpId,
+          });
+        }
+
+        // Print isolation fixture: register synthetic account in default dark theme to show RecoveryCodeNotice, then emulate print media
+        {
+          const blocked = [];
+          const ctx = await sharedBrowser.browser.newContext({
+            viewport: { width: 1280, height: 900 },
+            colorScheme: "dark",
+          });
+          await attachOfflineAndSyntheticApi(ctx, rootServer.port, { signedIn: false }, blocked);
+          const page = await ctx.newPage();
+          await page.goto(`${rootServer.origin}/login?mode=register`, { waitUntil: "networkidle" });
+          await page.fill("#login-email", SYNTHETIC_USER.email);
+          await page.fill("#login-password", "synthetic-passphrase-1234");
+          await page.fill("#login-confirm-password", "synthetic-passphrase-1234");
+          await page.check("#login-understood");
+          await page.click('button[type="submit"]');
+          await page.waitForSelector(".recovery-kit-print", { state: "attached", timeout: 15_000 });
+          await page.screenshot({ path: join(SCREENSHOT_DIR, "recovery-kit-screen-desktop-dark.png"), fullPage: true });
+
+          await page.emulateMedia({ media: "print" });
+          const printCheck = await page.evaluate(() => {
+            const kit = document.querySelector(".recovery-kit-print");
+            const footer = document.querySelector("footer[data-xn-footer]");
+            const header = document.querySelector("header[data-xn-header]");
+            const codeBlock = document.querySelector("[data-xn-code-block]");
+            if (!kit) return { ok: false, reason: "Missing .recovery-kit-print" };
+            const kitCs = getComputedStyle(kit);
+            const kitRect = kit.getBoundingClientRect();
+            const footerVis = footer ? getComputedStyle(footer).visibility : "none";
+            const headerVis = header ? getComputedStyle(header).visibility : "none";
+            const codeVis = codeBlock ? getComputedStyle(codeBlock).visibility : "none";
+            return {
+              ok:
+                kitCs.display !== "none" &&
+                kitCs.visibility === "visible" &&
+                kitRect.width > 100 &&
+                kitRect.height > 100 &&
+                footerVis === "hidden" &&
+                headerVis === "hidden" &&
+                codeVis === "hidden",
+              kitDisplay: kitCs.display,
+              kitVisibility: kitCs.visibility,
+              footerVis,
+              headerVis,
+              codeVis,
+            };
+          });
+          if (!printCheck.ok) {
+            failures.push(`[print-isolation] Recovery kit print isolation failed: ${JSON.stringify(printCheck)}`);
+          }
+          await page.screenshot({ path: join(SCREENSHOT_DIR, "recovery-kit-print-isolation.png"), fullPage: true });
+          await ctx.close();
+        }
+      } finally {
+        await rootServer.close();
+      }
+    } finally {
+      rmSync(rootTmp, { recursive: true, force: true });
+    }
+
+    // 4. Subpath build & verification (/sync/) with network disabled
+    const subpathTmp = mkdtempSync(join(tmpdir(), "xenon-sync-subpath-"));
+    try {
+      execFileSync("pnpm", ["exec", "vite", "build", "--outDir", subpathTmp], {
+        cwd: WEB_DIR,
+        env: { ...process.env, VITE_BASE_PATH: "/sync/" },
+        stdio: "pipe",
+      });
+      const subpathServer = await startDashboardServer(subpathTmp, "/sync/");
+      try {
+        for (const [label, path, signedIn] of [
+          ["subpath-login", "/sync/login", false],
+          ["subpath-dashboard", "/sync/", true],
+        ]) {
+          const blocked = [];
+          const ctx = await sharedBrowser.browser.newContext({
+            viewport: { width: 1280, height: 800 },
+            colorScheme: "light",
+          });
+          await attachOfflineAndSyntheticApi(ctx, subpathServer.port, { signedIn }, blocked);
+          const page = await ctx.newPage();
+          const failedResponses = [];
+          page.on("response", (res) => {
+            if (res.status() >= 400 && !res.url().includes("/api/xenon/v1/")) {
+              failedResponses.push(`${res.status()} ${res.url()}`);
+            }
+          });
+          await page.goto(`${subpathServer.origin}${path}`, { waitUntil: "networkidle" });
+          await page.waitForSelector("footer[data-xn-footer]", { timeout: 10_000 });
+          const issues = await verifyPageRuntime(page, { expectedPathPrefix: "/sync/", expectNotice: true });
+          const legalIssues = await verifyLicenseAndNoticeFetch(page, subpathServer.origin, "/sync/");
+          const manifestIssues = await page.evaluate(async () => {
+            const errs = [];
+            const link = document.querySelector('link[rel="manifest"]');
+            if (!link) return ["Missing <link rel=manifest>"];
+            const manifestUrl = new URL(link.getAttribute("href") ?? "", window.location.href);
+            if (!manifestUrl.pathname.startsWith("/sync/")) {
+              errs.push(`Manifest URL escaped subpath: ${manifestUrl.pathname}`);
+            }
+            const res = await fetch(manifestUrl.href);
+            if (res.status !== 200) return [...errs, `Manifest returned HTTP ${res.status}`];
+            const manifest = await res.json();
+            for (const field of ["id", "start_url", "scope"]) {
+              const resolved = new URL(manifest[field], manifestUrl);
+              if (!resolved.pathname.startsWith("/sync/")) {
+                errs.push(`Manifest ${field} escaped subpath: ${resolved.pathname}`);
+              }
+            }
+            for (const icon of manifest.icons ?? []) {
+              const iconUrl = new URL(icon.src, manifestUrl);
+              if (!iconUrl.pathname.startsWith("/sync/")) {
+                errs.push(`Manifest icon escaped subpath: ${iconUrl.pathname}`);
+              } else {
+                const iconRes = await fetch(iconUrl.href);
+                if (iconRes.status !== 200)
+                  errs.push(`Manifest icon ${iconUrl.pathname} returned HTTP ${iconRes.status}`);
+              }
+            }
+            return errs;
+          });
+          if (blocked.length > 0) failures.push(`[${label}] Blocked external requests: ${blocked.join(", ")}`);
+          if (failedResponses.length > 0) failures.push(`[${label}] Failed responses: ${failedResponses.join(", ")}`);
+          for (const msg of [...issues, ...legalIssues, ...manifestIssues]) failures.push(`[${label}] ${msg}`);
+          await ctx.close();
+        }
+      } finally {
+        await subpathServer.close();
+      }
+    } finally {
+      rmSync(subpathTmp, { recursive: true, force: true });
+    }
+
+    const summary = {
+      ok: failures.length === 0,
+      designAuditOk: designReport.ok,
+      browser: sharedBrowser.info,
+      screenshotDir: SCREENSHOT_DIR,
+      failures,
+    };
+    writeFileSync(join(REPORT_ROOT, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
+
+    if (failures.length > 0) {
+      console.error(`Design checks failed (${failures.length}):`);
+      for (const f of failures) console.error(`  - ${f}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    console.log(`All Xenon Design checks passed (screenshots saved to ${SCREENSHOT_DIR})`);
+  } finally {
+    await sharedBrowser.close();
+  }
+}
+
+await run();

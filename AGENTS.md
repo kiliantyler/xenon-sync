@@ -26,3 +26,25 @@ sync behavior, and update them in the same change as the code.
 **Validation.** [`CONTRIBUTING.md`](CONTRIBUTING.md) holds the setup and the exact commands CI runs for each directory.
 [`docs/testing.md`](docs/testing.md) says where each suite lives: server integration tests on a disposable PostgreSQL,
 the extension and dashboard checks, and the cross-client crypto fixtures.
+
+**Shared design system.** The React dashboard (`web/`) and independent static builds consume `@xenonbrowser/design`
+from the single workspace `catalog:` pin in [`pnpm-workspace.yaml`](pnpm-workspace.yaml).
+- Import `@xenonbrowser/design/styles/index.css` only through [`web/src/index.css`](web/src/index.css) with cascade
+  layers declared in order (`@layer theme, base, xenon.tokens, xenon.base, xenon.controls, components, utilities;`),
+  and bind UI styling to semantic `--xn-*` tokens or their `@theme inline` Tailwind utilities (`bg-xn-*`, `text-xn-*`,
+  `border-xn-*`). Never duplicate Xenon brand hex values, `Unbounded` `@font-face` rules, or `@xenonbrowser/design`
+  assets outside the package.
+- Reuse [`web/src/components/Layout.tsx`](web/src/components/Layout.tsx) (`variant="app"` and `variant="auth"`) so
+  every signed-out and authenticated page inherits the atmospheric Xenon surface (`data-xn-surface="marketing"`,
+  with `data-xn-burst="subpage"` reserved for the signed-out `auth` shell, dark indigo default with pale-ice
+  `data-xn-theme="light"` toggle), Xenon brand mark, language selector, skip link, and localized GPLv3 legal notices
+  (`/LICENSE`, `/NOTICE.md`, and source repository link) from one place. Preserve `.recovery-kit-print` print
+  isolation.
+- For independent static consumers (such as the status page), export the pinned static asset bundle via
+  `pnpm --dir web run design:static -- --out <dir>` instead of adding a second design dependency or requiring the
+  dashboard API/auth runtime.
+- Keep authentication, recovery, encryption, and application state local to Sync.
+- Run `pnpm --dir web test` (which runs `@xenonbrowser/design/check` source drift checks alongside Vitest) and
+  `pnpm --dir web run design:check` (offline browser audit across light/dark, RTL, reduced motion, 200% text, subpath
+  builds, print isolation, and the full phone and iPhone Duo viewport matrix) whenever changing dashboard styling,
+  layout, or design pins.

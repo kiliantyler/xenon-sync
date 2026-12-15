@@ -51,6 +51,41 @@ function call(index: number): Call {
   };
 }
 
+const DEVICE_FIXTURE = {
+  id: "d-1",
+  name: "Laptop",
+  browser: null,
+  browserVersion: null,
+  platform: null,
+  extensionVersion: null,
+  lastSeenAt: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  revokedAt: null,
+};
+
+const SETTINGS_FIXTURE = {
+  syncBookmarks: true,
+  syncHistory: true,
+  syncTabs: false,
+  syncTabGroups: true,
+  syncExtensions: false,
+  tabRestorePolicy: "ask" as const,
+  historyRetention: "90d" as const,
+  requireEncryption: true,
+};
+
+const RESTORE_POINT_FIXTURE = {
+  id: "p1",
+  kind: "scheduled" as const,
+  bookmarkCount: 42,
+  sizeBytes: 2048,
+  pinned: false,
+  createdAt: "2026-01-15T00:00:00.000Z",
+  lastRestoredAt: null,
+  deviceId: null,
+  deviceName: null,
+};
+
 const client = () => import("./client");
 
 describe("CSRF header", () => {
@@ -66,13 +101,13 @@ describe("CSRF header", () => {
   });
 
   it.each([
-    ["POST", (c: Awaited<ReturnType<typeof client>>) => c.revokeDevice("d-1")],
-    ["PATCH", (c: Awaited<ReturnType<typeof client>>) => c.renameDevice("d-1", "Laptop")],
-    ["PATCH", (c: Awaited<ReturnType<typeof client>>) => c.updateSettings({ syncTabs: false })],
-  ])("is sent on %s", async (method, run) => {
+    ["POST", (c: Awaited<ReturnType<typeof client>>) => c.revokeDevice("d-1"), DEVICE_FIXTURE],
+    ["PATCH", (c: Awaited<ReturnType<typeof client>>) => c.renameDevice("d-1", "Laptop"), DEVICE_FIXTURE],
+    ["PATCH", (c: Awaited<ReturnType<typeof client>>) => c.updateSettings({ syncTabs: false }), SETTINGS_FIXTURE],
+  ])("is sent on %s", async (method, run, responseBody) => {
     const c = await client();
     c.setCsrfToken("tok-123");
-    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    fetchMock.mockResolvedValueOnce(jsonResponse(responseBody));
 
     await run(c);
 
@@ -94,7 +129,7 @@ describe("CSRF header", () => {
 
   it("is left off when no token is held yet (e.g. the first login)", async () => {
     const { revokeDevice } = await client();
-    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    fetchMock.mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await revokeDevice("d-1");
 
@@ -104,7 +139,7 @@ describe("CSRF header", () => {
   it("is dropped after logout, so the next mutation doesn't present a dead token", async () => {
     const c = await client();
     c.setCsrfToken("tok");
-    fetchMock.mockResolvedValueOnce(noContent()).mockResolvedValueOnce(jsonResponse({}));
+    fetchMock.mockResolvedValueOnce(noContent()).mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await c.logout();
     await c.revokeDevice("d-1");
@@ -117,7 +152,7 @@ describe("CSRF header", () => {
 describe("request shape", () => {
   it("sends the session cookie with every request", async () => {
     const { listDevices, revokeDevice } = await client();
-    fetchMock.mockImplementation(async () => jsonResponse([]));
+    fetchMock.mockResolvedValueOnce(jsonResponse([])).mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await listDevices();
     await revokeDevice("d-1");
@@ -128,7 +163,7 @@ describe("request shape", () => {
 
   it("sets Content-Type only when there is a body", async () => {
     const { listDevices, renameDevice } = await client();
-    fetchMock.mockImplementation(async () => jsonResponse({}));
+    fetchMock.mockResolvedValueOnce(jsonResponse([])).mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await listDevices();
     await renameDevice("d-1", "Laptop");
@@ -230,7 +265,7 @@ describe("password handling (SEC-01)", () => {
       .mockResolvedValueOnce(
         jsonResponse({ user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-from-login" }),
       )
-      .mockResolvedValueOnce(jsonResponse({}));
+      .mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await login("a@example.com", PASSWORD);
     await revokeDevice("d-1");
@@ -388,7 +423,7 @@ describe("login with device", () => {
       .mockResolvedValueOnce(
         jsonResponse({ status: "approved", user: { id: "u-1", email: "a@example.com" }, csrfToken: "csrf-device" }),
       )
-      .mockResolvedValueOnce(jsonResponse({}));
+      .mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await c.createAuthRequest("a@example.com", "pk");
     expect(call(0).url).toBe("/api/xenon/v1/auth/requests");
@@ -438,7 +473,7 @@ describe("deleteAccount", () => {
     fetchMock
       .mockResolvedValueOnce(meResponse())
       .mockResolvedValueOnce(noContent())
-      .mockResolvedValueOnce(jsonResponse({}));
+      .mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await c.deleteAccount(PASSWORD);
     await c.revokeDevice("d-1");
@@ -452,7 +487,7 @@ describe("deleteAccount", () => {
     fetchMock
       .mockResolvedValueOnce(meResponse())
       .mockResolvedValueOnce(jsonResponse({ error: "unauthorized", message: "unauthorized" }, 401))
-      .mockResolvedValueOnce(jsonResponse({}));
+      .mockResolvedValueOnce(jsonResponse(DEVICE_FIXTURE));
 
     await expect(c.deleteAccount("wrong password entirely")).rejects.toMatchObject({ status: 401 });
     await c.revokeDevice("d-1");
@@ -509,16 +544,17 @@ describe("backups", () => {
 describe("restore points", () => {
   it("lists the account's points", async () => {
     const { listRestorePoints } = await client();
-    fetchMock.mockResolvedValueOnce(jsonResponse({ points: [{ id: "p1", pinned: false }] }));
-    expect(await listRestorePoints()).toEqual([{ id: "p1", pinned: false }]);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ points: [RESTORE_POINT_FIXTURE] }));
+    expect(await listRestorePoints()).toEqual([RESTORE_POINT_FIXTURE]);
     expect(call(0)).toMatchObject({ url: "/api/xenon/v1/restore-points", method: "GET", credentials: "include" });
   });
 
   it("pins with the CSRF token and the protocol version", async () => {
     const { setCsrfToken, setRestorePointPinned } = await client();
     setCsrfToken("tok");
-    fetchMock.mockResolvedValueOnce(jsonResponse({ id: "p1", pinned: true }));
-    expect(await setRestorePointPinned("p1", true)).toEqual({ id: "p1", pinned: true });
+    const pinned = { ...RESTORE_POINT_FIXTURE, pinned: true };
+    fetchMock.mockResolvedValueOnce(jsonResponse(pinned));
+    expect(await setRestorePointPinned("p1", true)).toEqual(pinned);
     expect(call(0)).toMatchObject({
       url: "/api/xenon/v1/restore-points/p1",
       method: "PATCH",

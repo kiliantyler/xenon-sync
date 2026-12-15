@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import * as api from "../api/client";
+import { isCurrentSession, getSessionGeneration, resetSessionQueries } from "../lib/query";
 import { lockVault } from "../vault/keyring";
 
 interface AuthState {
@@ -21,16 +23,18 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 
 /** Fills in what login responses leave out (the recovery-code flag). A failure
- * keeps the signed-in user as is. */
-async function refreshUser(setUser: (user: api.UserPublic) => void): Promise<void> {
+ * keeps the signed-in user as is, and stale responses from a previous session are ignored. */
+async function refreshUser(gen: number, setUser: (user: api.UserPublic) => void): Promise<void> {
   try {
-    setUser(await api.me());
+    const fresh = await api.me();
+    if (isCurrentSession(gen)) setUser(fresh);
   } catch {
     // The flag stays unknown and no banner shows.
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<api.UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -52,39 +56,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await api.login(email, password);
-    setUser(result.user);
-    void refreshUser(setUser);
-  }, []);
-
-  const register = useCallback(async (email: string, password: string) => {
-    const result = await api.register(email, password);
-    lockVault(); // never carry a previous account's key into this one
-    setUser({ ...result.user, recoveryCodeConfirmed: false });
-    return result.recoveryCode;
-  }, []);
-
-  const pollDeviceLogin = useCallback(async (id: string, secret: string) => {
-    const result = await api.pollAuthRequest(id, secret);
-    if (result.status === "approved") {
-      // An approved device login brings no account key; drop any earlier one.
-      lockVault();
+  const login = useCallback(
+    async (email: string, password: string) => {
+      resetSessionQueries(queryClient);
+      const gen = getSessionGeneration();
+      const result = await api.login(email, password);
+      if (!isCurrentSession(gen)) return;
       setUser(result.user);
-      void refreshUser(setUser);
-    }
-    return result;
-  }, []);
+      void refreshUser(gen, setUser);
+    },
+    [queryClient],
+  );
+
+  const register = useCallback(
+    async (email: string, password: string) => {
+      resetSessionQueries(queryClient);
+      const gen = getSessionGeneration();
+      const result = await api.register(email, password);
+      lockVault(); // never carry a previous account's key into this one
+      if (isCurrentSession(gen)) {
+        setUser({ ...result.user, recoveryCodeConfirmed: false });
+      }
+      return result.recoveryCode;
+    },
+    [queryClient],
+  );
+
+  const pollDeviceLogin = useCallback(
+    async (id: string, secret: string) => {
+      const result = await api.pollAuthRequest(id, secret);
+      if (result.status === "approved") {
+        // An approved device login brings no account key; drop any earlier one.
+        resetSessionQueries(queryClient);
+        const gen = getSessionGeneration();
+        lockVault();
+        setUser(result.user);
+        void refreshUser(gen, setUser);
+      }
+      return result;
+    },
+    [queryClient],
+  );
 
   const logout = useCallback(async () => {
     await api.logout();
+    resetSessionQueries(queryClient);
     setUser(null);
-  }, []);
+  }, [queryClient]);
 
-  const deleteAccount = useCallback(async (password: string) => {
-    await api.deleteAccount(password);
-    setUser(null);
-  }, []);
+  const deleteAccount = useCallback(
+    async (password: string) => {
+      await api.deleteAccount(password);
+      resetSessionQueries(queryClient);
+      setUser(null);
+    },
+    [queryClient],
+  );
 
   const markRecoveryCodeConfirmed = useCallback(() => {
     setUser((u) => (u ? { ...u, recoveryCodeConfirmed: true } : u));

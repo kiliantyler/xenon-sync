@@ -8,7 +8,11 @@
     "cancel": "إلغاء الأمر",
     "name": "الاسم",
     "browser": "المتصفح",
-    "language": "اللغة"
+    "language": "اللغة",
+    "showPassword": "إظهار كلمة المرور",
+    "hidePassword": "إخفاء كلمة المرور",
+    "clear": "مسح",
+    "close": "إغلاق"
   },
   "nav": {
     "dashboard": "لوحة التحكم",
@@ -23,7 +27,34 @@
   "layout": {
     "logOut": "تسجيل الخروج",
     "recoveryBanner": "لم تؤكد رمز الاسترداد الخاص بك. بدونه، سيعني نسيان كلمة المرور فقدان بياناتك.",
-    "recoveryBannerLink": "أكّده أو أنشئ رمزًا جديدًا"
+    "recoveryBannerLink": "أكّده أو أنشئ رمزًا جديدًا",
+    "skipToContent": "انتقل إلى المحتوى الرئيسي",
+    "navigation": "التنقل في لوحة التحكم",
+    "legalNavigation": "الإشعارات القانونية",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "Xenon Sync برنامج حر مرخّص بموجب رخصة جنو العمومية الإصدار 3 (GPLv3) ويأتي دون أي ضمان.",
+    "licenseLink": "الترخيص",
+    "noticesLink": "الإشعارات",
+    "sourceCodeLink": "الشيفرة المصدرية",
+    "switchToLight": "التبديل إلى المظهر الفاتح",
+    "switchToDark": "التبديل إلى المظهر الداكن",
+    "toggleSidebar": "تبديل الشريط الجانبي",
+    "account": "الحساب",
+    "groupSync": "المزامنة",
+    "groupRecovery": "الاسترداد",
+    "errorTitle": "حدث خطأ ما",
+    "filter": "تصفية",
+    "clearFilters": "مسح الفلاتر",
+    "search": "بحث",
+    "all": "الكل",
+    "noMatches": "لا توجد عناصر مطابقة.",
+    "commandMenu": "قائمة الأوامر",
+    "commandPlaceholder": "انتقل إلى صفحة أو إجراء…",
+    "actions": "الإجراءات",
+    "lockVault": "قفل الخزنة",
+    "vaultLocked": "تم قفل الخزنة",
+    "navigationDescription": "التنقل الرئيسي للوحة التحكم",
+    "removeFilter": "إزالة الفلتر: {{filter}}"
   },
   "vault": {
     "title": "الخزنة",
@@ -82,7 +113,9 @@
     "logInWithDevice": "تسجيل الدخول بجهاز",
     "forgot": "هل نسيت كلمة المرور؟",
     "needAccount": "تحتاج إلى حساب؟ سجّل",
-    "haveAccount": "لديك حساب بالفعل؟ سجّل الدخول"
+    "haveAccount": "لديك حساب بالفعل؟ سجّل الدخول",
+    "invalidEmail": "أدخل عنوان بريد إلكتروني صالحاً.",
+    "passwordTooShort": "يجب أن تتكون كلمة المرور من 12 حرفاً على الأقل."
   },
   "recover": {
     "subtitle": "أعد تعيين كلمة المرور باستخدام رمز الاسترداد",
@@ -203,7 +236,8 @@
     "typeToConfirm": "اكتب {{word}} للتأكيد",
     "deleting": "جارٍ الحذف…",
     "deleteButton": "حذف حسابي",
-    "wrongPasswordDelete": "كلمة المرور غير صحيحة. لم يُحذف شيء."
+    "wrongPasswordDelete": "كلمة المرور غير صحيحة. لم يُحذف شيء.",
+    "sessionRevoked": "تم إبطال الجلسة."
   },
   "sync": {
     "title": "المزامنة",
@@ -223,7 +257,6 @@
     "d90": "90 يومًا",
     "y1": "سنة واحدة",
     "unlimited": "غير محدودة",
-    "saving": "جارٍ الحفظ…",
     "saved": "تم الحفظ"
   },
   "dashboard": {
@@ -283,7 +316,10 @@
     "removedDevice": "جهاز محذوف",
     "pin": "تثبيت",
     "unpin": "إلغاء التثبيت",
-    "deleteConfirm": "حذف نقطة الاستعادة بتاريخ {{date}}؟ لا يمكن التراجع عن ذلك."
+    "deleteConfirm": "حذف نقطة الاستعادة بتاريخ {{date}}؟ لا يمكن التراجع عن ذلك.",
+    "unpinned": "تم إلغاء تثبيت نقطة الاستعادة.",
+    "deleted": "تم حذف نقطة الاستعادة.",
+    "notPinned": "غير مثبتة"
   },
   "backups": {
     "title": "النسخ الاحتياطية",
@@ -346,7 +382,8 @@
     "codeLength": "يتكون رمز الاسترداد من 32 حرفًا.",
     "codeChar": "لا يمكن أن يظهر «{{char}}» في رمز الاسترداد.",
     "unsupportedKey": "مفتاح حساب مشفّر غير مدعوم",
-    "unsupportedSeal": "رمز استرداد محكم القفل غير مدعوم"
+    "unsupportedSeal": "رمز استرداد محكم القفل غير مدعوم",
+    "unexpectedResponse": "استجابة غير متوقعة من الخادم."
   },
   "rulesets": {
     "title": "مجموعات القواعد",
@@ -403,7 +440,6 @@
     "devicesSave": "حفظ الأجهزة",
     "devicesSaved": "تم حفظ الأجهزة.",
     "noDevices": "لا توجد أجهزة بعد.",
-    "refineSearch": "تتطابق أجهزة أخرى: ضيّق البحث.",
     "tooOld": "يتجاهل مجموعات القواعد",
     "tooOldNote": "إضافة هذا الجهاز أقدم من أن تطبّق مجموعات القواعد (أو إصدارها غير معروف). حدّث الإضافة على هذا الجهاز.",
     "pickDevice": "اختر جهازًا لرؤية مجموعات قواعده واختبار عنوان.",

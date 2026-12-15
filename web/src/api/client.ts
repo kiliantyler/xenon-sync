@@ -1,6 +1,7 @@
 // REST client for the web dashboard. Uses cookie-based sessions
 // (docs/security.md §1.1) with a double-submit CSRF token on mutating
 // requests, unlike the extension, which uses device bearer tokens.
+import type { z } from "zod";
 import {
   DEFAULT_KDF_PARAMS,
   decryptAccountKeyFromApproval,
@@ -18,6 +19,44 @@ import {
   type KdfParams,
 } from "../crypto";
 import { lockVault, setAccountKey } from "../vault/keyring";
+import {
+  backupStatusSchema,
+  deviceListSchema,
+  devicePublicSchema,
+  restorePointSchema,
+  restorePointsResponseSchema,
+  serverVersionSchema,
+  syncStatsSchema,
+  userSettingsSchema,
+  webSessionListSchema,
+  type BackupEvent,
+  type BackupFile,
+  type BackupKind,
+  type BackupOffReason,
+  type BackupStatus,
+  type DevicePublic,
+  type RestorePoint,
+  type RestorePointKind,
+  type ServerVersion,
+  type SyncStats,
+  type UserSettings,
+  type WebSession,
+} from "./schemas";
+
+export type {
+  BackupEvent,
+  BackupFile,
+  BackupKind,
+  BackupOffReason,
+  BackupStatus,
+  DevicePublic,
+  RestorePoint,
+  RestorePointKind,
+  ServerVersion,
+  SyncStats,
+  UserSettings,
+  WebSession,
+};
 
 export const API_BASE = `${import.meta.env.VITE_API_BASE_URL ?? ""}/api/xenon/v1`;
 
@@ -37,7 +76,7 @@ export function setCsrfToken(token: string): void {
   csrfToken = token;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, schema?: z.ZodType<T>): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined),
@@ -58,7 +97,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (res.status === 204) return undefined as T;
-  return res.json();
+  const json: unknown = await res.json();
+  return schema ? schema.parse(json) : (json as T);
 }
 
 export interface UserPublic {
@@ -337,133 +377,50 @@ async function currentKeyMaterial(): Promise<MeResponse> {
   return request<MeResponse>("/auth/me");
 }
 
-export interface DevicePublic {
-  id: string;
-  name: string;
-  browser: string | null;
-  browserVersion: string | null;
-  platform: string | null;
-  extensionVersion: string | null;
-  lastSeenAt: string | null;
-  createdAt: string;
-  revokedAt: string | null;
-}
-
 export async function listDevices(): Promise<DevicePublic[]> {
-  return request("/devices");
+  return request("/devices", {}, deviceListSchema);
 }
 
 export async function renameDevice(id: string, name: string): Promise<DevicePublic> {
-  return request(`/devices/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ name }),
-  });
+  return request(
+    `/devices/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    },
+    devicePublicSchema,
+  );
 }
 
 export async function revokeDevice(id: string): Promise<DevicePublic> {
-  return request(`/devices/${id}/revoke`, { method: "POST" });
-}
-
-export interface UserSettings {
-  syncBookmarks: boolean;
-  syncHistory: boolean;
-  syncTabs: boolean;
-  syncTabGroups: boolean;
-  syncExtensions: boolean;
-  tabRestorePolicy: "disabled" | "ask" | "automatic";
-  historyRetention: "7d" | "30d" | "90d" | "1y" | "unlimited";
-  requireEncryption: boolean;
-  /** Missing on a server from before restore points; read as on. */
-  restorePointsAutomatic?: boolean;
+  return request(`/devices/${id}/revoke`, { method: "POST" }, devicePublicSchema);
 }
 
 export async function getSettings(): Promise<UserSettings> {
-  return request("/sync/settings");
+  return request("/sync/settings", {}, userSettingsSchema);
 }
 
 export async function updateSettings(patch: Partial<UserSettings>): Promise<UserSettings> {
-  return request("/sync/settings", {
-    method: "PATCH",
-    body: JSON.stringify(patch),
-  });
-}
-
-export interface ServerVersion {
-  apiVersion: string;
-  protocolVersion: number;
-  minimumSupportedProtocolVersion: number;
-  /** True once the server has bookmark restore points. Missing on an older
-   * server; read as false. */
-  restorePoints?: boolean;
-  /** True once the server has the read-only Backups page. Missing on an
-   * older server; read as false. */
-  backups?: boolean;
-  /** True once the server has rulesets. Missing on an older server; read as
-   * false. */
-  rulesets?: boolean;
-  /** False when the operator has set `ALLOW_REGISTRATION=false`. Optional
-   * because servers from before the switch existed don't send it; treat a
-   * missing value as "registration open". */
-  registrationEnabled?: boolean;
+  return request(
+    "/sync/settings",
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    },
+    userSettingsSchema,
+  );
 }
 
 export async function getServerVersion(): Promise<ServerVersion> {
-  return request("/version");
-}
-
-export type BackupKind = "scheduled" | "manual" | "prerestore";
-
-export interface BackupFile {
-  name: string;
-  kind: BackupKind;
-  createdAt: string;
-  sizeBytes: number;
-}
-
-export interface BackupEvent {
-  event: "completed" | "failed" | "restored";
-  at: string;
-  kind: "scheduled" | "manual" | null;
-  file: string | null;
-  bytes: number | null;
-  rows: number | null;
-}
-
-/** What the server's backups are doing. Read-only, and the same for every
- * account: the server has no admin role. */
-export type BackupOffReason = "disabled" | "missingKey" | "invalidKey";
-
-export interface BackupStatus {
-  enabled: boolean;
-  /** Why backups are off. Only when not `enabled`. */
-  offReason: BackupOffReason | null;
-  /** Five-field cron expression, UTC. Only when `enabled`. */
-  cron: string | null;
-  keepLast: number | null;
-  nextRunAt: string | null;
-  files: BackupFile[];
-  history: BackupEvent[];
+  return request("/version", {}, serverVersionSchema);
 }
 
 export async function getBackupStatus(): Promise<BackupStatus> {
-  return request("/backups");
-}
-
-export interface SyncStats {
-  bookmarks: number;
-  historyVisits: number;
-  tabs: number;
-  storageBytes: number;
-  storageLimitBytes: number;
-  /** Restore points have their own budget, separate from `storageBytes`.
-   * Missing on an older server. */
-  restorePointCount?: number;
-  restorePointBytes?: number;
-  restorePointLimitBytes?: number;
+  return request("/backups", {}, backupStatusSchema);
 }
 
 export async function getSyncStats(): Promise<SyncStats> {
-  return request("/sync/stats");
+  return request("/sync/stats", {}, syncStatsSchema);
 }
 
 /** Rewraps the account key under a freshly-derived KEK (docs/encryption.md
@@ -562,17 +519,8 @@ export async function deleteAccount(password: string): Promise<void> {
   lockVault();
 }
 
-export interface WebSession {
-  id: string;
-  createdAt: string;
-  expiresAt: string;
-  userAgent: string | null;
-  ipAddress: string | null;
-  current: boolean;
-}
-
 export async function listSessions(): Promise<WebSession[]> {
-  return request("/auth/sessions");
+  return request("/auth/sessions", {}, webSessionListSchema);
 }
 
 export async function revokeSession(id: string): Promise<void> {
@@ -583,34 +531,24 @@ export async function revokeSession(id: string): Promise<void> {
 // The dashboard lists, pins and deletes them. It can't restore one: that
 // needs the account key to decrypt, and only the extension holds it.
 
-export type RestorePointKind = "manual" | "scheduled" | "pre_restore" | "pre_import" | "pre_resync" | "mass_delete";
-
-export interface RestorePoint {
-  id: string;
-  kind: RestorePointKind;
-  bookmarkCount: number;
-  sizeBytes: number;
-  pinned: boolean;
-  createdAt: string;
-  lastRestoredAt: string | null;
-  deviceId: string | null;
-  deviceName: string | null;
-}
-
 /** Writes to this API name the protocol version they speak, like the
  * extension's (docs/protocol.md §13). */
 const PROTOCOL_VERSION_HEADERS = { "X-Protocol-Version": "1" };
 
 export async function listRestorePoints(): Promise<RestorePoint[]> {
-  return (await request<{ points: RestorePoint[] }>("/restore-points")).points;
+  return (await request("/restore-points", {}, restorePointsResponseSchema)).points;
 }
 
 export async function setRestorePointPinned(id: string, pinned: boolean): Promise<RestorePoint> {
-  return request(`/restore-points/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: PROTOCOL_VERSION_HEADERS,
-    body: JSON.stringify({ pinned }),
-  });
+  return request(
+    `/restore-points/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: PROTOCOL_VERSION_HEADERS,
+      body: JSON.stringify({ pinned }),
+    },
+    restorePointSchema,
+  );
 }
 
 export async function deleteRestorePoint(id: string): Promise<void> {

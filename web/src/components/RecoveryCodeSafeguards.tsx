@@ -10,8 +10,12 @@ import {
   sealWithNewPasskey,
   unsealWithPasskey,
 } from "../passkey";
-
 import { errorText as describe } from "../i18n/errors";
+import { Download } from "lucide-react";
+import { Alert } from "./ui/alert";
+import { Button, IconActionButton } from "./ui/button";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
 
 /** Typing the current recovery code back (docs/encryption.md §9.1): the
  * server compares only its derived key and sets the "confirmed" flag. */
@@ -41,32 +45,40 @@ export function ConfirmRecoveryCodeForm() {
   }
 
   if (confirmed) {
-    return <p className="text-sm text-emerald-600 mb-4">{t("safeguards.confirmed")}</p>;
+    return (
+      <Alert aria-live="polite" tone="success" className="mb-4 max-w-md">
+        {t("safeguards.confirmed")}
+      </Alert>
+    );
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-3 max-w-sm mb-6">
-      <label className="flex flex-col gap-1 text-sm">
-        {t("safeguards.confirmLabel")}
-        <input
-          type="text"
+    <form onSubmit={onSubmit} data-xn-form="" className="mb-6 max-w-sm">
+      <div data-xn-field="">
+        <Label htmlFor="confirm-recovery-code">{t("safeguards.confirmLabel")}</Label>
+        <Input
+          id="confirm-recovery-code"
+          variant="code"
           required
           autoComplete="off"
           spellCheck={false}
           placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+          aria-invalid={error ? "true" : undefined}
+          aria-describedby={error ? "confirm-recovery-code-error" : undefined}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          className="border border-slate-300 rounded px-3 py-2 font-mono"
         />
-      </label>
-      {error && <p className="text-sm text-red-600">{error}</p>}
-      <button
-        type="submit"
-        disabled={working}
-        className="self-start rounded bg-slate-900 text-white px-4 py-2 text-sm disabled:opacity-50"
-      >
-        {working ? t("safeguards.checking") : t("safeguards.confirmButton")}
-      </button>
+        {error && (
+          <p id="confirm-recovery-code-error" data-xn-field-error="" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+      <div data-xn-form-actions="">
+        <Button type="submit" variant="primary" disabled={working} aria-busy={working || undefined}>
+          {working ? t("safeguards.checking") : t("safeguards.confirmButton")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -97,7 +109,7 @@ export function PasskeySection() {
 
   if (supported === null) return null;
   if (!supported) {
-    return <p className="text-sm text-slate-500">{t("safeguards.noPasskeySupport")}</p>;
+    return <p className="m-0 text-sm text-xn-text-muted">{t("safeguards.noPasskeySupport")}</p>;
   }
 
   async function enrol(e: React.FormEvent) {
@@ -139,52 +151,51 @@ export function PasskeySection() {
   }
 
   return (
-    <div className="flex flex-col gap-3 max-w-sm">
+    <div className="flex max-w-sm flex-col gap-4">
       {record && (
         <div className="flex flex-col gap-2 text-sm">
-          <p className="text-slate-700">{t("safeguards.protects")}</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={check}
-              className="rounded border border-slate-300 px-3 py-2 disabled:opacity-50"
-            >
+          <p className="m-0 text-xn-text-secondary">{t("safeguards.protects")}</p>
+          <div data-xn-actions="">
+            <Button variant="secondary" disabled={busy} aria-busy={busy || undefined} onClick={check}>
               {t("safeguards.checkWorks")}
-            </button>
-            <button
-              type="button"
-              onClick={() => downloadRescueFile(record)}
-              className="rounded border border-slate-300 px-3 py-2"
-            >
-              {t("safeguards.downloadRescue")}
-            </button>
+            </Button>
+            <IconActionButton label={t("safeguards.downloadRescue")} onClick={() => downloadRescueFile(record)}>
+              <Download aria-hidden="true" />
+            </IconActionButton>
           </div>
         </div>
       )}
-      <form onSubmit={enrol} className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          {record ? t("safeguards.replaceLabel") : t("safeguards.typeCurrent")}
-          <input
-            type="text"
+      <form onSubmit={enrol} data-xn-form="">
+        <div data-xn-field="">
+          <Label htmlFor="passkey-current-code">
+            {record ? t("safeguards.replaceLabel") : t("safeguards.typeCurrent")}
+          </Label>
+          <Input
+            id="passkey-current-code"
+            variant="code"
             required
             autoComplete="off"
             spellCheck={false}
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
-            className="border border-slate-300 rounded px-3 py-2 font-mono"
           />
-        </label>
-        <button
-          type="submit"
-          disabled={busy}
-          className="self-start rounded bg-slate-900 text-white px-4 py-2 text-sm disabled:opacity-50"
-        >
-          {busy ? t("safeguards.waitingPasskey") : t("safeguards.addPasskey")}
-        </button>
+        </div>
+        <div data-xn-form-actions="">
+          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? t("safeguards.waitingPasskey") : t("safeguards.addPasskey")}
+          </Button>
+        </div>
       </form>
-      {status && <p className="text-sm text-emerald-600">{status}</p>}
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {status && (
+        <Alert aria-live="polite" tone="success">
+          {status}
+        </Alert>
+      )}
+      {error && (
+        <Alert role="alert" tone="error">
+          {error}
+        </Alert>
+      )}
     </div>
   );
 }

@@ -8,7 +8,11 @@
     "cancel": "Mégse",
     "name": "Név",
     "browser": "Böngésző",
-    "language": "Nyelv"
+    "language": "Nyelv",
+    "showPassword": "Jelszó megjelenítése",
+    "hidePassword": "Jelszó elrejtése",
+    "clear": "Törlés",
+    "close": "Bezárás"
   },
   "nav": {
     "dashboard": "Irányítópult",
@@ -23,7 +27,34 @@
   "layout": {
     "logOut": "Kijelentkezés",
     "recoveryBanner": "Még nem erősítetted meg a helyreállítási kódodat. Enélkül egy elfelejtett jelszó az adataid elvesztését jelenti.",
-    "recoveryBannerLink": "Erősítsd meg, vagy hozz létre újat"
+    "recoveryBannerLink": "Erősítsd meg, vagy hozz létre újat",
+    "skipToContent": "Ugrás a fő tartalomhoz",
+    "navigation": "Irányítópult navigáció",
+    "legalNavigation": "Jogi közlemények",
+    "copyright": "Copyright © 2026 Xenon Sync contributors.",
+    "gplStatement": "A Xenon Sync a GNU General Public License v3 alatt licencelt szabad szoftver, és semmilyen garanciát nem tartalmaz.",
+    "licenseLink": "Licenc",
+    "noticesLink": "Közlemények",
+    "sourceCodeLink": "Forráskód",
+    "switchToLight": "Váltás világos témára",
+    "switchToDark": "Váltás sötét témára",
+    "toggleSidebar": "Oldalsáv váltása",
+    "account": "Fiók",
+    "groupSync": "Szinkronizálás",
+    "groupRecovery": "Helyreállítás",
+    "errorTitle": "Hiba történt",
+    "filter": "Szűrés",
+    "clearFilters": "Szűrők törlése",
+    "search": "Keresés",
+    "all": "Összes",
+    "noMatches": "Nincs találat.",
+    "commandMenu": "Parancsmenü",
+    "commandPlaceholder": "Ugrás oldalra vagy műveletre…",
+    "actions": "Műveletek",
+    "lockVault": "Széf zárolása",
+    "vaultLocked": "Széf zárolva",
+    "navigationDescription": "Fő vezérlőpult-navigáció",
+    "removeFilter": "Szűrő eltávolítása: {{filter}}"
   },
   "vault": {
     "title": "Széf",
@@ -82,7 +113,9 @@
     "logInWithDevice": "Bejelentkezés eszközzel",
     "forgot": "Elfelejtetted a jelszavad?",
     "needAccount": "Nincs fiókod? Regisztrálj",
-    "haveAccount": "Már van fiókod? Jelentkezz be"
+    "haveAccount": "Már van fiókod? Jelentkezz be",
+    "invalidEmail": "Adj meg egy érvényes e-mail-címet.",
+    "passwordTooShort": "A jelszónak legalább 12 karakter hosszúnak kell lennie."
   },
   "recover": {
     "subtitle": "Jelszó visszaállítása a helyreállítási kóddal",
@@ -203,7 +236,8 @@
     "typeToConfirm": "A megerősítéshez írd be: {{word}}",
     "deleting": "Törlés…",
     "deleteButton": "Fiókom törlése",
-    "wrongPasswordDelete": "Hibás jelszó. Semmi nem lett törölve."
+    "wrongPasswordDelete": "Hibás jelszó. Semmi nem lett törölve.",
+    "sessionRevoked": "Munkamenet visszavonva."
   },
   "sync": {
     "title": "Szinkronizálás",
@@ -223,7 +257,6 @@
     "d90": "90 nap",
     "y1": "1 év",
     "unlimited": "Korlátlan",
-    "saving": "Mentés…",
     "saved": "Mentve"
   },
   "dashboard": {
@@ -283,7 +316,10 @@
     "removedDevice": "egy eltávolított eszköz",
     "pin": "Rögzítés",
     "unpin": "Rögzítés feloldása",
-    "deleteConfirm": "Törlöd a(z) {{date}} időpontú visszaállítási pontot? Ez nem vonható vissza."
+    "deleteConfirm": "Törlöd a(z) {{date}} időpontú visszaállítási pontot? Ez nem vonható vissza.",
+    "unpinned": "Visszaállítási pont rögzítése feloldva.",
+    "deleted": "Visszaállítási pont törölve.",
+    "notPinned": "Nincs rögzítve"
   },
   "backups": {
     "title": "Biztonsági mentések",
@@ -346,7 +382,8 @@
     "codeLength": "A helyreállítási kód 32 karakterből áll.",
     "codeChar": "A(z) „{{char}}” nem szerepelhet a helyreállítási kódban.",
     "unsupportedKey": "nem támogatott titkosított fiókkulcs",
-    "unsupportedSeal": "nem támogatott lezárt helyreállítási kód"
+    "unsupportedSeal": "nem támogatott lezárt helyreállítási kód",
+    "unexpectedResponse": "Váratlan válasz a szervertől."
   },
   "rulesets": {
     "title": "Szabálykészletek",
@@ -403,7 +440,6 @@
     "devicesSave": "Eszközök mentése",
     "devicesSaved": "Az eszközök mentve.",
     "noDevices": "Még nincs eszköz.",
-    "refineSearch": "Több eszköz is egyezik: szűkítsd a keresést.",
     "tooOld": "Figyelmen kívül hagyja a szabálykészleteket",
     "tooOldNote": "Ennek az eszköznek a bővítménye túl régi a szabálykészletek alkalmazásához (vagy ismeretlen a verziója). Frissítsd rajta a bővítményt.",
     "pickDevice": "Válassz egy eszközt a szabálykészletei megtekintéséhez és egy cím teszteléséhez.",

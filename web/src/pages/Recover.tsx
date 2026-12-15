@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
 import { ApiError, recoverAccount } from "../api/client";
+import Layout from "../components/Layout";
 import RecoveryCodeNotice from "../components/RecoveryCodeNotice";
-import LanguageSelect from "../components/LanguageSelect";
+import { Alert } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Input, PasswordInput } from "../components/ui/input";
+import { Label } from "../components/ui/label";
 import { errorText } from "../i18n/errors";
 import {
   loadPasskeyRecord,
@@ -98,120 +102,121 @@ export default function Recover() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50">
-      <div className="w-full max-w-sm bg-white rounded-lg shadow-sm p-8">
-        <h1 className="text-xl font-semibold mb-1">Xenon Sync</h1>
-        {newCode ? (
-          <>
-            <p className="text-sm text-slate-500 mb-6">{t("recover.done")}</p>
-            <p className="text-sm text-slate-700 mb-4">{t("recover.doneBody")}</p>
-            <RecoveryCodeNotice
-              code={newCode}
-              email={email}
-              continueLabel={t("recover.continue")}
-              confirmOnServer={false}
-              onContinue={() => navigate("/login", { replace: true })}
-            />
-          </>
-        ) : (
-          <>
-            <p className="text-sm text-slate-500 mb-6">{t("recover.subtitle")}</p>
-            <form onSubmit={onSubmit} className="flex flex-col gap-4">
-              <label className="flex flex-col gap-1 text-sm">
-                {t("login.email")}
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="rounded border border-slate-300 px-3 py-2"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                {t("recover.code")}
-                <input
-                  type="text"
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  className="rounded border border-slate-300 px-3 py-2 font-mono"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                {t("recover.newPassword")}
-                <input
-                  type="password"
-                  required
-                  minLength={12}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="rounded border border-slate-300 px-3 py-2"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                {t("recover.confirmNewPassword")}
-                <input
-                  type="password"
-                  required
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="rounded border border-slate-300 px-3 py-2"
-                />
-              </label>
-              {error && <p className="text-sm text-red-600">{error}</p>}
-              <button
-                type="submit"
-                disabled={submitting}
-                className="rounded bg-slate-900 text-white py-2 text-sm font-medium disabled:opacity-50"
-              >
-                {submitting ? t("recover.submitting") : t("recover.submit")}
-              </button>
-            </form>
-            {passkeyOk && (
-              <div className="mt-4 flex flex-col gap-2 border-t border-slate-200 pt-4">
-                <p className="text-sm text-slate-500">{t("recover.passkeyQuestion")}</p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={passkeyBusy}
-                    onClick={usePasskey}
-                    className="flex-1 rounded border border-slate-300 py-2 text-sm disabled:opacity-50"
-                  >
-                    {passkeyBusy ? t("recover.waiting") : t("recover.usePasskey")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInput.current?.click()}
-                    className="flex-1 rounded border border-slate-300 py-2 text-sm"
-                  >
-                    {rescue ? t("recover.rescueLoaded") : t("recover.chooseRescue")}
-                  </button>
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept="application/json,.json"
-                    className="hidden"
-                    onChange={(e) => onRescueFile(e.target.files?.[0])}
-                  />
-                </div>
-              </div>
+    <Layout variant="auth" title={newCode ? t("recover.done") : t("recover.subtitle")}>
+      {newCode ? (
+        <div className="flex flex-col gap-4">
+          <p className="m-0 text-sm text-xn-text-secondary">{t("recover.doneBody")}</p>
+          <RecoveryCodeNotice
+            code={newCode}
+            email={email}
+            continueLabel={t("recover.continue")}
+            confirmOnServer={false}
+            onContinue={() => void navigate({ to: "/login", replace: true })}
+          />
+        </div>
+      ) : (
+        <>
+          <form onSubmit={onSubmit} data-xn-form="">
+            <div data-xn-field="">
+              <Label htmlFor="recover-email">{t("login.email")}</Label>
+              <Input
+                id="recover-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div data-xn-field="">
+              <Label htmlFor="recover-code">{t("recover.code")}</Label>
+              <Input
+                id="recover-code"
+                variant="code"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </div>
+            <div data-xn-field="">
+              <Label htmlFor="recover-new-password">{t("recover.newPassword")}</Label>
+              <PasswordInput
+                id="recover-new-password"
+                required
+                minLength={12}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div data-xn-field="">
+              <Label htmlFor="recover-confirm-password">{t("recover.confirmNewPassword")}</Label>
+              <PasswordInput
+                id="recover-confirm-password"
+                required
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            {error && (
+              <Alert role="alert" tone="error">
+                {error}
+              </Alert>
             )}
-            <p className="mt-4 text-sm text-slate-500">
-              <Trans i18nKey="recover.forgotBoth" components={{ anchor: <Link to="/reset" className="underline" /> }} />
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={submitting}
+              aria-busy={submitting || undefined}
+              className="w-full"
+            >
+              {submitting ? t("recover.submitting") : t("recover.submit")}
+            </Button>
+          </form>
+          {passkeyOk && (
+            <div className="mt-6 flex flex-col gap-3 border-t border-xn-border-subtle pt-4">
+              <p className="m-0 text-sm text-xn-text-muted">{t("recover.passkeyQuestion")}</p>
+              <div data-xn-actions="">
+                <Button
+                  variant="secondary"
+                  disabled={passkeyBusy}
+                  aria-busy={passkeyBusy || undefined}
+                  onClick={usePasskey}
+                >
+                  {passkeyBusy ? t("recover.waiting") : t("recover.usePasskey")}
+                </Button>
+                <Button variant="secondary" onClick={() => fileInput.current?.click()}>
+                  {rescue ? t("recover.rescueLoaded") : t("recover.chooseRescue")}
+                </Button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="application/json,.json"
+                  tabIndex={-1}
+                  aria-label={t("recover.chooseRescue")}
+                  className="hidden"
+                  onChange={(e) => onRescueFile(e.target.files?.[0])}
+                />
+              </div>
+            </div>
+          )}
+          <div className="mt-6 flex flex-col gap-3 border-t border-xn-border-subtle pt-4 text-sm text-xn-text-muted">
+            <p className="m-0">
+              <Trans i18nKey="recover.forgotBoth" components={{ anchor: <Link to="/reset" data-xn-link="" /> }} />
             </p>
-            <p className="mt-4 text-sm text-slate-500">{t("recover.lostBoth")}</p>
-            <Link to="/login" className="mt-4 inline-block text-sm text-slate-500 underline">
-              {t("recover.back")}
-            </Link>
-          </>
-        )}
-      </div>
-      <LanguageSelect />
-    </div>
+            <p className="m-0">{t("recover.lostBoth")}</p>
+            <div>
+              <Link to="/login" data-xn-link="muted">
+                {t("recover.back")}
+              </Link>
+            </div>
+          </div>
+        </>
+      )}
+    </Layout>
   );
 }
