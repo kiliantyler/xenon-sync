@@ -1,5 +1,6 @@
 import { v, type Infer, type ObjectType } from "convex/values";
 import { internalMutation, mutation, query, type DatabaseReader } from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
   digest,
@@ -69,6 +70,13 @@ function invalid(op: ObjectType<typeof operation>) {
   if (op.objectType === "ruleset" ? !positive(op.revision ?? 0) : op.revision !== undefined) return "invalid_revision";
   if (op.encryptionVersion !== 1 || !validEnvelope(op.payload)) return "invalid_envelope";
   return null;
+}
+
+function ownerFor(db: DatabaseReader, accountId: string, objectId: string) {
+  return db
+    .query("objects")
+    .withIndex("by_object", (q) => q.eq("accountId", accountId).eq("objectId", objectId))
+    .unique();
 }
 
 export const append = mutation({
@@ -147,10 +155,7 @@ export const append = mutation({
         reject("sequence_out_of_order");
         continue;
       }
-      const owner = await db
-        .query("objects")
-        .withIndex("by_object", (q) => q.eq("accountId", accountId).eq("objectId", objectId))
-        .unique();
+      const owner = await ownerFor(db, accountId, objectId);
       if (
         owner
           ? owner.objectType !== objectType ||
@@ -181,14 +186,19 @@ export const append = mutation({
       };
       const prior = owner?.winner;
       const winner = prior && !supersedes(candidate, prior, objectType) ? prior : candidate;
+      if (owner?.retired && operationType !== "delete" && (operationType !== "restore" || winner !== candidate)) {
+        reject("restore_required");
+        continue;
+      }
       const reserve = (terminal(winner) ? 0 : cleanupBytes) - (prior && !terminal(prior) ? cleanupBytes : 0);
       if (!(await adjustUsage(db, accountId, bytes(op), reserve))) {
         blocked = true;
         reject("storage_quota_exceeded");
         continue;
       }
-      if (!owner) await db.insert("objects", { accountId, objectId, objectType, owner: deviceId, winner });
-      else if (winner !== prior) await db.patch(owner._id, { winner });
+      const state = { winner, lastCursor: head + 1, retired: !!owner?.retired && terminal(winner) };
+      if (!owner) await db.insert("objects", { accountId, objectId, objectType, owner: deviceId, ...state });
+      else await db.patch(owner._id, state);
       await db.insert("receipts", { accountId, identity, fingerprint });
       sequence = deviceSequence;
       await db.insert("operations", { accountId, entry: { ...op, deviceId, generation, serverCursor: ++head } });
@@ -299,7 +309,13 @@ function supersedes(next: Order, previous: Order, type: string) {
   return compare(next, previous) > 0;
 }
 
-function fold(previous: Entry[], entry: Entry) {
+// A decisive deletion fences every prior spill, including moves whose
+// Lamport keys sort after it. A restore can start a fresh chain immediately.
+function layerKey(epoch: number, op?: Order) {
+  return String(epoch).padStart(16, "0") + "/" + (op ? position(op) : "");
+}
+
+function fold(previous: Entry[], entry: Entry, caughtUp: boolean) {
   const all = [...previous, entry].sort(compare).reverse();
   const end = all.find(terminal);
   const content = all.find((op) => !terminal(op) && contentOrder(op));
@@ -308,6 +324,7 @@ function fold(previous: Entry[], entry: Entry) {
   // retires the old ciphertext, while the tombstone itself remains.
   const retire =
     deleted &&
+    caughtUp &&
     (group(entry.objectType) === "tabs" ||
       !content ||
       end.lamportTimestamp > content.lamportTimestamp ||
@@ -318,14 +335,7 @@ function fold(previous: Entry[], entry: Entry) {
   // partials instead of guessing which fields the newer ones replace.
   const layers = all.filter((op, i) => (terminal(op) ? op === end : !retire && (start < 0 || i <= start))).reverse();
   const spill = layers.length > 18 ? layers.find((op) => !full(op) && !terminal(op) && op !== content) : undefined;
-  const cutoff = retire
-    ? group(entry.objectType) === "tabs"
-      ? "~"
-      : position(end)
-    : start >= 0
-      ? position(all[start])
-      : "";
-  return { layers, deleted, spill, cutoff };
+  return { layers, deleted, spill, retire, base: all[start] };
 }
 
 function snapshotFor(db: DatabaseReader, accountId: string, objectId: string) {
@@ -356,18 +366,26 @@ export const compact = mutation({
       const { objectId, objectType } = entry;
       const old = await snapshotFor(db, accountId, objectId);
       const previous = old?.layers ?? [];
-      const { layers, deleted, spill, cutoff: boundary } = fold(previous, entry);
+      // Later accepted edits may depend on the base even when they fall
+      // beyond this page or the current acknowledgement boundary.
+      const owner = await ownerFor(db, accountId, objectId);
+      if (!owner) throw Error("Missing object ledger");
+      const { layers, deleted, spill, retire, base } = fold(previous, entry, owner.lastCursor === entry.serverCursor);
+      if (retire && group(objectType) === "bookmarks") await db.patch(owner._id, { retired: true });
       const prior = old?.cutoff ?? "";
+      const layerEpoch = retire ? entry.serverCursor : (old?.layerEpoch ?? 0);
+      const boundary = layerKey(layerEpoch, retire ? undefined : base);
       const cutoff = boundary > prior ? boundary : prior;
       for (const op of [...previous, entry]) if (!layers.includes(op)) freed += bytes(op);
       if (spill) {
-        if (position(spill) > cutoff)
-          await db.insert("earlierLayers", { accountId, objectId, position: position(spill), entry: spill });
+        const key = layerKey(layerEpoch, spill);
+        if (key > cutoff) await db.insert("earlierLayers", { accountId, objectId, position: key, entry: spill });
         else freed += bytes(spill);
       }
       const state = {
         layers: layers.filter((op) => op !== spill),
         deleted,
+        layerEpoch,
         cutoff,
         hasEarlier: !!old?.hasEarlier || !!spill,
         sweeping: !!old?.sweeping || (!!old?.hasEarlier && cutoff > prior),
@@ -444,11 +462,9 @@ export const earlier = query({
 export const sweep = internalMutation({
   args: {},
   returns: v.null(),
-  handler: async ({ db }) => {
-    const objects = await db
-      .query("snapshots")
-      .withIndex("by_sweep", (q) => q.eq("sweeping", true))
-      .take(4);
+  handler: async ({ db, scheduler }): Promise<null> => {
+    const backlog = () => db.query("snapshots").withIndex("by_sweep", (q) => q.eq("sweeping", true));
+    const objects = await backlog().take(4);
     for (const object of objects) {
       const { accountId, objectId, cutoff } = object;
       const rows = await db
@@ -465,6 +481,7 @@ export const sweep = internalMutation({
       const remaining = rows.some((row) => row.position > cutoff);
       if (remaining || rows.length < pageSize) await db.patch(object._id, { sweeping: false, hasEarlier: remaining });
     }
+    if (await backlog().first()) await scheduler.runAfter(0, internal.sync.sweep, {});
     return null;
   },
 });

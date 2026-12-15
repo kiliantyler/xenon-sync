@@ -1710,8 +1710,13 @@ The public functions never issue grants.
   floor. Repeat while the floor advances. The transaction retires the
   corresponding log entries, keeps the ownership and sequence ledgers
   and charges each surviving encrypted layer once. A winning delete
-  retires superseded ciphertext at compaction. Preserve unresolved
-  bookmark edits on a Lamport tie along with the deletion candidate.
+  retires superseded ciphertext only when compaction reaches the last
+  accepted operation for that object. Keep the base for any pending
+  partial edit across page and acknowledgement boundaries. Preserve
+  unresolved bookmark edits on a Lamport tie with the deletion candidate.
+  After a decisive bookmark deletion retires its base, a late partial
+  write returns `restore_required`. Keep the local candidate and require
+  an explicit, higher-order full restore before editing again.
 - `sync:usage` returns `used` (compact JSON envelope bytes), `reserved`,
   account `limit`, `remaining` under both caps, `pageSize` and `batchSize`.
   Each live object reserves 256 bytes under both limits for its next
@@ -1731,7 +1736,10 @@ The public functions never issue grants.
   as `after`. Restart the snapshot on a floor change. Combine all layers
   by §8.1 before application. An encrypted update may own a field even
   after many subsequent updates. A full replacement fences superseded
-  pages immediately. Charge them until the bounded sweep removes them.
+  pages immediately. Retiring a deletion starts a new layer epoch, so
+  even a move with a larger Lamport value cannot survive the deletion.
+  Charge obsolete layers until the bounded sweep removes them. Each
+  sweep schedules another pass while work remains.
   Preserve the latest deletion candidate, including after compaction.
   Moves cannot defeat deletes. Closed device objects stay closed. A
   ruleset's authenticated revision orders its writes.

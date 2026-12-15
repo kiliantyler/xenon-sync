@@ -63,8 +63,10 @@ export default defineSchema({
     objectType: v.string(),
     owner: v.string(),
     winner: v.object(ordering),
+    lastCursor: v.number(),
+    retired: v.boolean(),
   }).index("by_object", ["accountId", "objectId"]),
-  snapshots: defineTable({ ...account, ...snapshot, cutoff: v.string(), sweeping: v.boolean() })
+  snapshots: defineTable({ ...account, ...snapshot, layerEpoch: v.number(), cutoff: v.string(), sweeping: v.boolean() })
     .index("by_object", ["accountId", "objectId"])
     .index("by_sweep", ["sweeping"]),
   earlierLayers: defineTable({ ...account, objectId: v.string(), position: v.string(), entry: record }).index(

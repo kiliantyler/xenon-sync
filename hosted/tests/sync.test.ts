@@ -549,6 +549,7 @@ test("snapshot recovery keeps the only encrypted URL update after eight unrelate
 });
 
 test("long opaque histories page without gaps and release their charge on replacement", async () => {
+  vi.useFakeTimers();
   const { t, a, b } = await replicas();
   const first = operation();
   const ops = [first, ...Array.from({ length: 26 }, (_, i) => operation(i + 2, "bookmark", "update", first.objectId))];
@@ -574,6 +575,73 @@ test("long opaque histories page without gaps and release their charge on replac
   expect(await t.query(api.sync.earlier, lookup)).toBeNull();
   expect((await t.query(api.sync.earlier, { ...lookup, floor: 28 }))?.layers).toEqual([]);
   await t.mutation(internal.sync.sweep, {});
-  await t.mutation(internal.sync.sweep, {});
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await t.query(api.sync.usage, b))?.used).toBe(JSON.stringify(replacement.payload).length);
+});
+
+test.each(["delete first", "edit first"])(
+  "a winning bookmark edit keeps the full base across compaction pages: %s",
+  async (order) => {
+    const { t, a, b } = await replicas();
+    const base = operation();
+    const filler = Array.from({ length: 6 }, (_, i) => operation(i + 2));
+    const remove = { ...operation(8, "bookmark", "delete", base.objectId), lamportTimestamp: 100 };
+    const edit = { ...operation(1, "bookmark", "update", base.objectId), lamportTimestamp: 100 };
+    const writes = [
+      { ...a, operations: [remove] },
+      { ...b, operations: [edit] },
+    ];
+    if (order === "edit first") writes.reverse();
+    await t.mutation(api.sync.append, { ...a, operations: [base, ...filler] });
+    for (const request of writes) expect((await t.mutation(api.sync.append, request))?.accepted).toHaveLength(1);
+    expect(await compact({ t, a, b }, 9)).toBe(8);
+    expect(await t.mutation(api.sync.compact, a)).toBe(9);
+    const first = (await t.query(api.sync.readSnapshot, b))!;
+    const last = (await t.query(api.sync.readSnapshot, { ...b, afterId: first.nextId!, floor: 9 }))!;
+    const item = [...first.objects, ...last.objects].find((row) => row.objectId === base.objectId)!;
+    expect(item.deleted).toBe(false);
+    expect(item.layers.map((op) => op.payload)).toEqual([base.payload, remove.payload, edit.payload]);
+  },
+);
+
+test("a decisive bookmark delete fences higher ordered spilled moves before sweeping", async () => {
+  const { t, a, b } = await replicas();
+  const create = operation();
+  const moves = Array.from({ length: 19 }, (_, i) => ({
+    ...operation(i + 2, "bookmark", "move", create.objectId),
+    lamportTimestamp: 100 + i,
+  }));
+  const ops = [create, ...moves];
+  for (const batch of [ops.slice(0, 16), ops.slice(16)]) await t.mutation(api.sync.append, { ...a, operations: batch });
+  await compact({ t, a, b }, 20);
+  await t.mutation(api.sync.compact, a);
+  await t.mutation(api.sync.compact, a);
+  const lookup = { ...b, objectId: create.objectId };
+  expect((await t.query(api.sync.earlier, { ...lookup, floor: 20 }))?.layers).toHaveLength(2);
+  const remove = { ...operation(1, "bookmark", "delete", create.objectId), lamportTimestamp: 2 };
+  await t.mutation(api.sync.append, { ...b, operations: [remove] });
+  expect(await compact({ t, a, b }, 21)).toBe(21);
+  expect((await t.query(api.sync.earlier, { ...lookup, floor: 21 }))?.layers).toEqual([]);
+  const size = JSON.stringify(remove.payload).length;
+  expect((await t.query(api.sync.usage, a))?.used).toBe(3 * size);
+  await t.mutation(internal.sync.sweep, {});
+  expect((await t.query(api.sync.usage, a))?.used).toBe(size);
+});
+
+test("a partial update cannot revive a retired base without an explicit restore", async () => {
+  const { t, a, b } = await replicas();
+  const create = operation();
+  const remove = operation(2, "bookmark", "delete", create.objectId);
+  await t.mutation(api.sync.append, { ...a, operations: [create, remove] });
+  expect(await compact({ t, a, b }, 2)).toBe(2);
+  const late = operation(3, "bookmark", "update", create.objectId);
+  expect((await t.mutation(api.sync.append, { ...a, operations: [late] }))?.rejected).toEqual([
+    { operationId: late.operationId, reason: "restore_required" },
+  ]);
+  const restore = operation(4, "bookmark", "restore", create.objectId);
+  const edit = operation(5, "bookmark", "update", create.objectId);
+  expect((await t.mutation(api.sync.append, { ...a, operations: [restore, edit] }))?.accepted).toEqual([
+    restore.operationId,
+    edit.operationId,
+  ]);
 });
