@@ -84,7 +84,19 @@ impl Database {
         .await?;
         tx.commit().await?;
 
-        store.stage(file_id, bytes).await?;
+        let staged = store.stage(file_id, bytes).await;
+        // A transfer that outlasted its reservation may have written after
+        // the sweep cleared the record, so put the cleanup obligation back.
+        // This changes nothing while the reservation is still there.
+        sqlx::query!(
+            "INSERT INTO unreferenced_files (file_id, user_id, expires_at) VALUES ($1, $2, now()) \
+             ON CONFLICT (file_id) DO NOTHING",
+            file_id,
+            user_id
+        )
+        .execute(&self.pool)
+        .await?;
+        staged?;
         Ok(Staged {
             file_id: Some(file_id),
             sha256,

@@ -65,7 +65,8 @@ struct MemoryStore {
     files: Mutex<HashMap<Uuid, Vec<u8>>>,
     fail_stage: AtomicBool,
     fail_remove: AtomicBool,
-    /// Set to make every transfer outlast its reservation.
+    /// Set to make every transfer outlast its reservation: cleanup clears
+    /// the record before the bytes arrive.
     slow: Mutex<Option<PgPool>>,
 }
 
@@ -80,6 +81,12 @@ async fn expire_records(pool: &PgPool) {
 impl FileStore for MemoryStore {
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            let slow = self.slow.lock().unwrap().clone();
+            if let Some(pool) = slow {
+                sqlx::query!("DELETE FROM unreferenced_files WHERE file_id = $1", id)
+                    .execute(&pool)
+                    .await?;
+            }
             {
                 let mut files = self.files.lock().unwrap();
                 if self.fail_stage.load(Ordering::SeqCst) {
@@ -90,10 +97,6 @@ impl FileStore for MemoryStore {
                     anyhow::bail!("other bytes are already staged under this id");
                 }
                 files.insert(id, bytes.to_vec());
-            }
-            let slow = self.slow.lock().unwrap().clone();
-            if let Some(pool) = slow {
-                expire_records(&pool).await;
             }
             Ok(())
         })
@@ -561,8 +564,9 @@ async fn a_cleanup_record_for_a_referenced_file_removes_nothing(pool: PgPool) {
     assert_eq!(adapter.run(&read).await, "file");
 }
 
-/// The transfer finishes after the reservation ran out: the complete bytes
-/// are in the store, and the reference still must not commit.
+/// The transfer finishes after the reservation ran out and cleanup already
+/// cleared it. The complete bytes are in the store, the reference still
+/// must not commit, and the late bytes are queued for cleanup again.
 #[sqlx::test(migrations = "./migrations")]
 async fn an_upload_that_outlives_its_reservation_is_not_published(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
