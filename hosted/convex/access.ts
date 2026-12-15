@@ -65,32 +65,40 @@ export async function authorizeDevice(db: DatabaseReader, proof: Grant) {
   return account?.generation === proof.generation ? { account, device } : null;
 }
 
+export async function digest(value: string) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 // Public callers prove possession. The stored verifier is never a bearer credential.
 export async function authenticate(db: DatabaseReader, { token, ...identity }: ObjectType<typeof proof>) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token) || identity.accountId.length > 64 || identity.deviceId.length > 64)
     return null;
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
-  const verifier = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+  const verifier = await digest(token);
   return authorizeDevice(db, { ...identity, verifier });
 }
 
 export const globalBytes = () => limit("GLOBAL_BYTES", 1024 ** 3);
 
-export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: number) {
+export function available(row: Doc<"accounts"> | Doc<"capacity">, limit: number) {
+  return Math.max(0, limit - row.usedBytes - (row.reservedBytes ?? 0));
+}
+
+export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: number, reserve = 0) {
   const account = await findAccount(db, accountId);
   const capacity = await db.query("capacity").unique();
-  if (
-    !account ||
-    !capacity ||
-    !Number.isSafeInteger(delta) ||
-    account.usedBytes + delta < 0 ||
-    capacity.usedBytes + delta < 0
-  )
-    throw Error("Invalid usage");
-  if (delta > 0 && (delta > accountBytes() - account.usedBytes || delta > globalBytes() - capacity.usedBytes))
-    return false;
-  await db.patch(account._id, { usedBytes: account.usedBytes + delta });
-  await db.patch(capacity._id, { usedBytes: capacity.usedBytes + delta });
+  if (!account || !capacity) throw Error("Missing usage");
+  const change = (row: typeof account | typeof capacity) => {
+    const usedBytes = row.usedBytes + delta,
+      reservedBytes = (row.reservedBytes ?? 0) + reserve;
+    if (!Number.isSafeInteger(usedBytes) || !Number.isSafeInteger(reservedBytes) || usedBytes < 0 || reservedBytes < 0)
+      throw Error("Invalid usage");
+    return { usedBytes, reservedBytes };
+  };
+  const required = delta + reserve;
+  if (required > available(account, accountBytes()) || required > available(capacity, globalBytes())) return false;
+  await db.patch(account._id, change(account));
+  await db.patch(capacity._id, change(capacity));
   return true;
 }
 

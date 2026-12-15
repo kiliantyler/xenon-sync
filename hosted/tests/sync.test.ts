@@ -223,7 +223,7 @@ test.each(["ACCOUNT_BYTES", "GLOBAL_BYTES"])("concurrent writers share the last 
   const { t, a, b } = await replicas();
   const left = operation(),
     right = operation();
-  vi.stubEnv("XENON_" + key, String(JSON.stringify(left.payload).length));
+  vi.stubEnv("XENON_" + key, String(JSON.stringify(left.payload).length + 256));
   const results = await Promise.all(
     [a, b].map((device, i) => t.mutation(api.sync.append, { ...device, operations: [i ? right : left] })),
   );
@@ -456,7 +456,7 @@ test("an over-quota operation can retry before a smaller batch suffix", async ()
   const { t, a } = await replicas();
   const small = operation(2);
   const large = { ...operation(), payload: envelope(1024) };
-  vi.stubEnv("XENON_ACCOUNT_BYTES", String(JSON.stringify(small.payload).length));
+  vi.stubEnv("XENON_ACCOUNT_BYTES", String(JSON.stringify(small.payload).length + 256));
   const args = { ...a, operations: [large, small] };
   const refused = await t.mutation(api.sync.append, args);
   expect(refused?.serverCursor).toBe(0);
@@ -477,4 +477,103 @@ test("a concurrent ruleset change must rebase on the committed revision", async 
   ]);
   const update = { ...stale, revision: 2, payload: envelope() };
   expect((await t.mutation(api.sync.append, { ...b, operations: [update] }))?.accepted).toEqual([update.operationId]);
+});
+
+test.each([
+  ["ACCOUNT_BYTES", "tabs", "tab", "close"],
+  ["GLOBAL_BYTES", "bookmarks", "bookmark", "delete"],
+] as const)("cleanup can reclaim a compacted object at the %s ceiling", async (key, collection, type, verb) => {
+  const { t, a, b } = await setup();
+  await t.mutation(api.sync.select, { ...a, collections: [collection] });
+  const create = { ...operation(1, type), payload: envelope(1024) };
+  const cleanup = operation(2, type, verb, create.objectId);
+  expect((await t.mutation(api.sync.append, { ...a, operations: [create] }))?.accepted).toEqual([create.operationId]);
+  expect(await compact({ t, a, b }, 1)).toBe(1);
+  const current = (await t.query(api.sync.usage, a))!;
+  const ceiling = current.limit - current.remaining;
+  vi.stubEnv("XENON_" + key, String(ceiling));
+  expect((await t.query(api.sync.usage, a))?.remaining).toBe(0);
+  const retry = { ...a, operations: [cleanup] };
+  expect((await t.mutation(api.sync.append, retry))?.accepted).toEqual([cleanup.operationId]);
+  expect((await t.mutation(api.sync.append, retry))?.duplicate).toEqual([cleanup.operationId]);
+  const size = JSON.stringify(cleanup.payload).length;
+  expect((await t.query(api.sync.usage, a))?.used).toBe(current.used + size);
+  expect(current.used + size).toBeLessThanOrEqual(ceiling);
+  expect(await compact({ t, a, b }, 2)).toBe(2);
+  expect((await t.query(api.sync.readSnapshot, a))?.objects[0].deleted).toBe(true);
+  expect(await t.query(api.sync.usage, a)).toMatchObject({ used: size, remaining: ceiling - size });
+  const next = operation(3, type);
+  expect((await t.mutation(api.sync.append, { ...a, operations: [next] }))?.accepted).toEqual([next.operationId]);
+});
+
+test("replay survives deselection while new writes remain disabled", async () => {
+  const { t, a, b } = await replicas();
+  const first = operation();
+  const write = { ...a, operations: [first] };
+  expect((await t.mutation(api.sync.append, write))?.accepted).toEqual([first.operationId]);
+  await t.mutation(api.sync.select, { ...a, collections: ["tabs"] });
+  expect((await t.mutation(api.sync.append, write))?.duplicate).toEqual([first.operationId]);
+  expect(await compact({ t, a, b }, 1)).toBe(1);
+  const next = operation(2);
+  expect(await t.mutation(api.sync.append, { ...a, operations: [first, next] })).toMatchObject({
+    duplicate: [first.operationId],
+    rejected: [{ operationId: next.operationId, reason: "unsupported_collection" }],
+    serverCursor: 1,
+  });
+});
+
+test("a higher accepted sequence never acknowledges an ownership refusal", async () => {
+  const { t, a, b } = await replicas();
+  const refused = operation(1, "bookmark", "update");
+  const accepted = operation(2);
+  const args = { ...a, operations: [refused, accepted] };
+  const result = await t.mutation(api.sync.append, args);
+  expect(result?.rejected).toEqual([{ operationId: refused.operationId, reason: "invalid_owner" }]);
+  expect(result?.accepted).toEqual([accepted.operationId]);
+  expect(await compact({ t, a, b }, 1)).toBe(1);
+  const replay = await t.mutation(api.sync.append, args);
+  expect(replay?.duplicate).toEqual([accepted.operationId]);
+  expect(replay?.rejected).toEqual([{ operationId: refused.operationId, reason: "sequence_retired" }]);
+});
+
+test("snapshot recovery keeps the only encrypted URL update after eight unrelated edits", async () => {
+  const { t, a, b } = await replicas();
+  const create = operation();
+  const edits = Array.from({ length: 9 }, (_, i) => operation(i + 2, "bookmark", "update", create.objectId));
+  const ops = [create, ...edits];
+  expect((await t.mutation(api.sync.append, { ...a, operations: ops }))?.accepted).toHaveLength(ops.length);
+  expect(await compact({ t, a, b }, 10)).toBe(8);
+  expect(await t.mutation(api.sync.compact, a)).toBe(10);
+  const snapshot = await t.query(api.sync.readSnapshot, b);
+  expect(snapshot?.objects[0].layers.map((row) => row.payload)).toEqual(ops.map((op) => op.payload));
+});
+
+test("long opaque histories page without gaps and release their charge on replacement", async () => {
+  const { t, a, b } = await replicas();
+  const first = operation();
+  const ops = [first, ...Array.from({ length: 26 }, (_, i) => operation(i + 2, "bookmark", "update", first.objectId))];
+  for (const batch of [ops.slice(0, 16), ops.slice(16)])
+    expect((await t.mutation(api.sync.append, { ...a, operations: batch }))?.accepted).toHaveLength(batch.length);
+  await compact({ t, a, b }, ops.length);
+  for (const floor of [16, 24, 27]) expect(await t.mutation(api.sync.compact, a)).toBe(floor);
+  const page = (await t.query(api.sync.readSnapshot, b))!;
+  const object = page.objects[0];
+  expect(object.hasEarlier).toBe(true);
+  const lookup = { ...b, objectId: first.objectId, floor: 27 };
+  const before = (await t.query(api.sync.earlier, lookup))!;
+  expect(before.layers).toHaveLength(8);
+  const rest = (await t.query(api.sync.earlier, { ...lookup, after: before.next! }))!;
+  expect(rest.next).toBeNull();
+  const all = [...object.layers, ...before.layers, ...rest.layers].sort(
+    (l, r) => l.lamportTimestamp - r.lamportTimestamp,
+  );
+  expect(all.map((op) => op.operationId)).toEqual(ops.map((op) => op.operationId));
+  const replacement = operation(28, "bookmark", "restore", first.objectId);
+  await t.mutation(api.sync.append, { ...a, operations: [replacement] });
+  expect(await compact({ t, a, b }, 28)).toBe(28);
+  expect(await t.query(api.sync.earlier, lookup)).toBeNull();
+  expect((await t.query(api.sync.earlier, { ...lookup, floor: 28 }))?.layers).toEqual([]);
+  await t.mutation(internal.sync.sweep, {});
+  await t.mutation(internal.sync.sweep, {});
+  expect((await t.query(api.sync.usage, b))?.used).toBe(JSON.stringify(replacement.payload).length);
 });

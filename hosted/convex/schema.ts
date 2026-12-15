@@ -20,14 +20,18 @@ export const envelope = v.object({
   nonce: v.string(),
   ciphertext: v.string(),
 });
-export const operation = {
+const orderFields = {
   operationId: v.string(),
-  revision: v.optional(v.number()),
-  deviceSequence: v.number(),
+  operationType: v.string(),
   lamportTimestamp: v.number(),
+  revision: v.optional(v.number()),
+};
+export const ordering = { ...orderFields, deviceId: v.string() };
+export const operation = {
+  ...orderFields,
+  deviceSequence: v.number(),
   objectType: v.string(),
   objectId: v.string(),
-  operationType: v.string(),
   encryptionVersion: v.number(),
   payload: envelope,
 };
@@ -43,20 +47,30 @@ export const snapshot = {
   objectId: v.string(),
   objectType: v.string(),
   deleted: v.boolean(),
+  hasEarlier: v.boolean(),
   layers: v.array(record),
 };
+const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()) };
 export default defineSchema({
-  operations: defineTable({ ...account, entry: record })
-    .index("by_cursor", ["accountId", "entry.serverCursor"])
-    .index("by_operation", ["accountId", "entry.operationId"]),
+  operations: defineTable({ ...account, entry: record }).index("by_cursor", ["accountId", "entry.serverCursor"]),
+  receipts: defineTable({ ...account, identity: v.string(), fingerprint: v.string() }).index("by_operation", [
+    "accountId",
+    "identity",
+  ]),
   objects: defineTable({
     ...account,
     objectId: v.string(),
     objectType: v.string(),
     owner: v.string(),
-    revision: v.optional(v.number()),
+    winner: v.object(ordering),
   }).index("by_object", ["accountId", "objectId"]),
-  snapshots: defineTable({ ...account, ...snapshot }).index("by_object", ["accountId", "objectId"]),
+  snapshots: defineTable({ ...account, ...snapshot, cutoff: v.string(), sweeping: v.boolean() })
+    .index("by_object", ["accountId", "objectId"])
+    .index("by_sweep", ["sweeping"]),
+  earlierLayers: defineTable({ ...account, objectId: v.string(), position: v.string(), entry: record }).index(
+    "by_position",
+    ["accountId", "objectId", "position"],
+  ),
   listeners: defineTable({
     ...account,
     deviceId: v.string(),
@@ -73,7 +87,7 @@ export default defineSchema({
   accounts: defineTable({
     ...account,
     generation: v.number(),
-    usedBytes: v.number(),
+    ...usage,
     head: v.optional(v.number()),
     floor: v.optional(v.number()),
   }).index("by_account", ["accountId"]),
@@ -92,7 +106,7 @@ export default defineSchema({
     .index("by_expiry", ["expiresAt"])
     .index("by_account_expiry", ["accountId", "expiresAt"]),
   windows: defineTable({ count: v.number(), ...expiry }),
-  capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), usedBytes: v.number() }),
+  capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), ...usage }),
   charges: defineTable({ ...account, resourceId: v.string(), bytes: v.number(), deviceId: v.string() }).index(
     "by_account_resource",
     ["accountId", "resourceId"],

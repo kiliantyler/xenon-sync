@@ -943,7 +943,10 @@ reader that needs the whole state decrypts each layer (its AAD uses the layer's
 own `operationType`) and applies them in order, then the object's own payload,
 each field coming from the last operation that set it. `layers` is absent when
 empty, and from objects folded into a stored snapshot before it existed (their
-earlier operations are gone). Readers that don't know it ignore it. After downloading and applying a
+earlier operations are gone). When an encrypted move is latest, compare
+the tombstone against the last content layer. With no such layer in a
+legacy snapshot, retain the stored ordering key. A new move alone cannot
+recreate a bookmark without a base. Readers that don't know it ignore it. After downloading and applying a
 snapshot, the client resumes incremental sync via §10.1 from
 `cursor=snapshotCursor`.
 
@@ -1666,7 +1669,7 @@ can enforce visible types and shape. Only the client can check plaintext.
 
 Use the selected Convex deployment for the entire connection. Each call
 takes `accountId`, `deviceId`, `generation` and a secret device `token`
-([encryption §10](encryption.md#hosted-key-custody)). A management token
+([encryption §10](encryption.md#10-hosted-key-custody)). A management token
 cannot authorize these calls. Denial returns null, false for a boolean
 mutation, or `denied` for live send. Stop the connection on lost access.
 The public functions never issue grants.
@@ -1684,7 +1687,11 @@ The public functions never issue grants.
   request shape fails validation before the batch runs. A quota or
   revision conflict blocks the remaining new writes in that batch so
   a retry cannot be mistaken for an old sequence. Reconcile the refused
-  prefix before sending later work. Retain the device ID and sequence
+  prefix before sending later work. An authenticated identical replay
+  returns `duplicate` even after deselection or compaction. A conflicting
+  reuse of the ID returns `operation_conflict`. An old sequence without a
+  matching receipt returns `sequence_retired`. Retain the pending edit
+  and reconcile it against current state before issuing a new write. Retain the device ID and sequence
   ceiling across key rotation. Never assign a retired ID to a new device.
 - Use §6 verbs for bookmarks, folders, tabs, windows and groups. Only the
   originating device writes a tab, window or group. Settings and rules
@@ -1702,19 +1709,32 @@ The public functions never issue grants.
   grant acknowledgement into the snapshot. It returns the new retained
   floor. Repeat while the floor advances. The transaction retires the
   corresponding log entries, keeps the ownership and sequence ledgers
-  and charges each surviving encrypted layer once. `sync:usage` returns
-  `used` (compact JSON envelope bytes), account `limit`, `remaining`
-  under both caps, `pageSize` and `batchSize`.
+  and charges each surviving encrypted layer once. A winning delete
+  retires superseded ciphertext at compaction. Preserve unresolved
+  bookmark edits on a Lamport tie along with the deletion candidate.
+- `sync:usage` returns `used` (compact JSON envelope bytes), `reserved`,
+  account `limit`, `remaining` under both caps, `pageSize` and `batchSize`.
+  Each live object reserves 256 bytes under both limits for its next
+  winning `delete` or `close`. Keep the entire encrypted cleanup envelope
+  within 256 encoded bytes to guarantee admission at quota. Only the
+  winning transition spends that reservation. A restore reserves again.
+  Retained tombstones still count against usage.
 - Start `sync:readSnapshot` without a page key. Each page scans four
   objects. For each non-null `nextId`, continue with that `afterId` and
   the original `snapshotCursor` as `floor`. If the floor changes, discard
   the partial result and restart. Stage all pages before replacing local
   state, then pull after the snapshot cursor. Each object carries
   `objectType`, `objectId`, `deleted` and ordered encrypted `layers`.
-  As in §10.3, retain the latest full state and up to eight partial
-  layers per verb. Preserve the latest deletion candidate, including
-  after compaction. Moves cannot defeat deletes. Closed device objects
-  stay closed. A ruleset's authenticated revision orders its writes.
+  The latest full state and the content winner stay inline. If
+  `hasEarlier` is true, call `sync:earlier` with the same `floor` and
+  `objectId`. Read eight layers at a time, passing each non-null `next`
+  as `after`. Restart the snapshot on a floor change. Combine all layers
+  by §8.1 before application. An encrypted update may own a field even
+  after many subsequent updates. A full replacement fences superseded
+  pages immediately. Charge them until the bounded sweep removes them.
+  Preserve the latest deletion candidate, including after compaction.
+  Moves cannot defeat deletes. Closed device objects stay closed. A
+  ruleset's authenticated revision orders its writes.
 
 ### 18.4 File publication
 

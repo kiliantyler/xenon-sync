@@ -34,7 +34,7 @@ of the web build, tests and repository.
 | `XENON_SIGNUP_ALLOWANCE` | 100 cumulative public enrollments. Keep below account capacity to reserve headroom. |
 | `XENON_MAX_DEVICES` | 8 enrolled devices per account, maximum 100. Grant expiry stops access. Removing the enrollment releases the slot. |
 | `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
-| `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These exclude provider overhead. |
+| `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These include the 256-byte cleanup reservation per live replicated object and exclude provider overhead. |
 
 Use positive decimal integers for limits. Lowering capacity prevents new
 admissions above it and preserves existing records. Monitor the shared

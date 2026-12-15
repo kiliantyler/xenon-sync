@@ -1,12 +1,22 @@
 import { v, type Infer, type ObjectType } from "convex/values";
-import { mutation, query, type DatabaseReader } from "./_generated/server";
+import { internalMutation, mutation, query, type DatabaseReader } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
-import { activeGrant, maxDevices, accountBytes, adjustUsage, authenticate, globalBytes } from "./access";
+import {
+  digest,
+  available,
+  activeGrant,
+  maxDevices,
+  accountBytes,
+  adjustUsage,
+  authenticate,
+  globalBytes,
+} from "./access";
 import { positive, uuid, validEnvelope } from "./policy";
-import { collection, operation, proof, record, snapshot } from "./schema";
+import { ordering, collection, operation, proof, record, snapshot } from "./schema";
 
 const pageSize = 8;
 const batchSize = 16;
+const cleanupBytes = 256;
 const bookmark = ["create", "update", "move", "delete", "restore"];
 const vocabulary = new Map<string, string[]>([
   ["bookmark", bookmark],
@@ -42,12 +52,12 @@ export const select = mutation({
 
 type Entry = Infer<typeof record>;
 const bytes = (entry: ObjectType<typeof operation>) => JSON.stringify(entry.payload).length;
-const terminal = (entry: Entry) => entry.operationType === "delete" || entry.operationType === "close";
+type Order = ObjectType<typeof ordering>;
+const terminal = (entry: Order) => entry.operationType === "delete" || entry.operationType === "close";
 const full = (entry: Entry) => ["create", "restore", "set"].includes(entry.operationType);
 
-function invalid(op: ObjectType<typeof operation>, device: Doc<"devices">) {
-  if (!vocabulary.get(op.objectType)?.includes(op.operationType) || !selected(device, op.objectType))
-    return "unsupported_collection";
+function invalid(op: ObjectType<typeof operation>) {
+  if (!vocabulary.get(op.objectType)?.includes(op.operationType)) return "unsupported_collection";
   if (
     !uuid.test(op.operationId) ||
     !uuid.test(op.objectId) ||
@@ -89,23 +99,44 @@ export const append = mutation({
       const { operationId, objectId, objectType, operationType, deviceSequence } = op;
       const reject = (reason: string) =>
         rejected.push({ operationId: uuid.test(operationId) ? operationId : "", reason });
-      const error = invalid(op, device);
+      const error = invalid(op);
       if (error) {
         reject(error);
         continue;
       }
+      // Only a committed receipt proves acceptance. A sequence ceiling
+      // prevents replay but can include gaps and refused operations.
+      const identity = await digest(operationId);
+      const { payload } = op;
+      const fingerprint = await digest(
+        JSON.stringify([
+          deviceId,
+          deviceSequence,
+          op.lamportTimestamp,
+          objectType,
+          objectId,
+          operationType,
+          op.revision ?? null,
+          payload.keyVersion,
+          payload.nonce,
+          payload.ciphertext,
+        ]),
+      );
       const found = await db
-        .query("operations")
-        .withIndex("by_operation", (q) => q.eq("accountId", accountId).eq("entry.operationId", operationId))
+        .query("receipts")
+        .withIndex("by_operation", (q) => q.eq("accountId", accountId).eq("identity", identity))
         .unique();
       if (found) {
-        if (found.entry.deviceId === deviceId && found.entry.deviceSequence === deviceSequence)
-          duplicate.push(operationId);
+        if (found.fingerprint === fingerprint) duplicate.push(operationId);
         else reject("operation_conflict");
         continue;
       }
+      if (!selected(device, objectType)) {
+        reject("unsupported_collection");
+        continue;
+      }
       if (deviceSequence <= (device.sequence ?? 0)) {
-        duplicate.push(operationId);
+        reject("sequence_retired");
         continue;
       }
       if (blocked) {
@@ -130,7 +161,7 @@ export const append = mutation({
         reject("invalid_owner");
         continue;
       }
-      if (op.revision !== undefined && op.revision !== (owner?.revision ?? 0) + 1) {
+      if (op.revision !== undefined && op.revision !== (owner?.winner.revision ?? 0) + 1) {
         blocked = true;
         reject("revision_conflict");
         continue;
@@ -139,14 +170,26 @@ export const append = mutation({
         reject("cursor_exhausted");
         continue;
       }
-      if (!(await adjustUsage(db, accountId, bytes(op)))) {
+      // Only a winning terminal write spends the reservation. A stale
+      // delete, a second close or a move must never claim it again.
+      const candidate = {
+        operationId,
+        deviceId,
+        operationType,
+        lamportTimestamp: op.lamportTimestamp,
+        revision: op.revision,
+      };
+      const prior = owner?.winner;
+      const winner = prior && !supersedes(candidate, prior, objectType) ? prior : candidate;
+      const reserve = (terminal(winner) ? 0 : cleanupBytes) - (prior && !terminal(prior) ? cleanupBytes : 0);
+      if (!(await adjustUsage(db, accountId, bytes(op), reserve))) {
         blocked = true;
         reject("storage_quota_exceeded");
         continue;
       }
-      if (!owner)
-        await db.insert("objects", { accountId, objectId, objectType, owner: deviceId, revision: op.revision });
-      else if (op.revision !== undefined) await db.patch(owner._id, { revision: op.revision });
+      if (!owner) await db.insert("objects", { accountId, objectId, objectType, owner: deviceId, winner });
+      else if (winner !== prior) await db.patch(owner._id, { winner });
+      await db.insert("receipts", { accountId, identity, fingerprint });
       sequence = deviceSequence;
       await db.insert("operations", { accountId, entry: { ...op, deviceId, generation, serverCursor: ++head } });
       accepted.push(operationId);
@@ -217,6 +260,7 @@ export const usage = query({
     v.object({
       limit: v.number(),
       used: v.number(),
+      reserved: v.number(),
       remaining: v.number(),
       batchSize: v.number(),
       pageSize: v.number(),
@@ -228,40 +272,67 @@ export const usage = query({
     const capacity = await db.query("capacity").unique();
     const limit = accountBytes(),
       used = auth.account.usedBytes;
-    const remaining = capacity ? Math.max(0, Math.min(limit - used, globalBytes() - capacity.usedBytes)) : 0;
-    return { limit, used, remaining, batchSize, pageSize };
+    const remaining = capacity ? Math.min(available(auth.account, limit), available(capacity, globalBytes())) : 0;
+    return { limit, used, reserved: auth.account.reservedBytes ?? 0, remaining, batchSize, pageSize };
   },
 });
 
 // Ascending protocol §8.1 order. Move changes position only. Neither arrival
 // order nor cursor can override the last content edit or terminal marker.
-function compare(a: Entry, b: Entry) {
+function position(op: Order) {
+  return String(op.lamportTimestamp).padStart(16, "0") + ":" + op.deviceId + ":" + op.operationId;
+}
+function compare(a: Order, b: Order) {
   if (a.revision !== undefined && b.revision !== undefined) return a.revision - b.revision;
-  if (a.lamportTimestamp !== b.lamportTimestamp) return a.lamportTimestamp - b.lamportTimestamp;
-  const left = a.deviceId + a.operationId,
-    right = b.deviceId + b.operationId;
+  const left = position(a),
+    right = position(b);
   return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function contentOrder(op: Order) {
+  return op.operationType !== "move" && op.operationType !== "activate";
+}
+
+function supersedes(next: Order, previous: Order, type: string) {
+  if (!contentOrder(next)) return false;
+  if (group(type) === "tabs" && terminal(next) !== terminal(previous)) return terminal(next);
+  return compare(next, previous) > 0;
 }
 
 function fold(previous: Entry[], entry: Entry) {
   const all = [...previous, entry].sort(compare).reverse();
   const end = all.find(terminal);
-  const content = all.find((op) => !terminal(op) && op.operationType !== "move" && op.operationType !== "activate");
-  const deleted = !!end && (group(entry.objectType) === "tabs" || !content || compare(end, content) > 0);
+  const content = all.find((op) => !terminal(op) && contentOrder(op));
+  const deleted = !!end && (!content || supersedes(end, content, entry.objectType));
+  // Keep the competing state on a Lamport tie. A decisive deletion
+  // retires the old ciphertext, while the tombstone itself remains.
+  const retire =
+    deleted &&
+    (group(entry.objectType) === "tabs" ||
+      !content ||
+      end.lamportTimestamp > content.lamportTimestamp ||
+      end.revision !== undefined);
   const start = all.findIndex(full);
-  const counts = new Map<string, number>();
-  // As in §10.3, retain each partial verb independently. Preserve the
-  // last deletion candidate even when a concurrent edit wins.
-  const layers = all
-    .filter((op, i) => {
-      if (terminal(op)) return op === end;
-      if ((start >= 0 && i > start) || (deleted && group(entry.objectType) === "tabs")) return false;
-      const n = counts.get(op.operationType) ?? 0;
-      counts.set(op.operationType, n + 1);
-      return n < 8;
-    })
-    .reverse();
-  return { layers, deleted };
+  // An opaque partial update can still own a field after any number of
+  // later edits. Keep the content winner inline and page out older
+  // partials instead of guessing which fields the newer ones replace.
+  const layers = all.filter((op, i) => (terminal(op) ? op === end : !retire && (start < 0 || i <= start))).reverse();
+  const spill = layers.length > 18 ? layers.find((op) => !full(op) && !terminal(op) && op !== content) : undefined;
+  const cutoff = retire
+    ? group(entry.objectType) === "tabs"
+      ? "~"
+      : position(end)
+    : start >= 0
+      ? position(all[start])
+      : "";
+  return { layers, deleted, spill, cutoff };
+}
+
+function snapshotFor(db: DatabaseReader, accountId: string, objectId: string) {
+  return db
+    .query("snapshots")
+    .withIndex("by_object", (q) => q.eq("accountId", accountId).eq("objectId", objectId))
+    .unique();
 }
 
 export const compact = mutation({
@@ -283,13 +354,24 @@ export const compact = mutation({
       const { entry } = row;
       if (entry.serverCursor > through) break;
       const { objectId, objectType } = entry;
-      const old = await db
-        .query("snapshots")
-        .withIndex("by_object", (q) => q.eq("accountId", accountId).eq("objectId", objectId))
-        .unique();
+      const old = await snapshotFor(db, accountId, objectId);
       const previous = old?.layers ?? [];
-      const state = fold(previous, entry);
-      for (const op of [...previous, entry]) if (!state.layers.includes(op)) freed += bytes(op);
+      const { layers, deleted, spill, cutoff: boundary } = fold(previous, entry);
+      const prior = old?.cutoff ?? "";
+      const cutoff = boundary > prior ? boundary : prior;
+      for (const op of [...previous, entry]) if (!layers.includes(op)) freed += bytes(op);
+      if (spill) {
+        if (position(spill) > cutoff)
+          await db.insert("earlierLayers", { accountId, objectId, position: position(spill), entry: spill });
+        else freed += bytes(spill);
+      }
+      const state = {
+        layers: layers.filter((op) => op !== spill),
+        deleted,
+        cutoff,
+        hasEarlier: !!old?.hasEarlier || !!spill,
+        sweeping: !!old?.sweeping || (!!old?.hasEarlier && cutoff > prior),
+      };
       if (old) await db.patch(old._id, state);
       else await db.insert("snapshots", { accountId, objectId, objectType, ...state });
       await db.delete(row._id);
@@ -326,7 +408,63 @@ export const readSnapshot = query({
       .take(4);
     const objects = rows
       .filter((row) => selected(auth.device, row.objectType))
-      .map(({ objectId, objectType, deleted, layers }) => ({ objectId, objectType, deleted, layers }));
+      .map(({ objectId, objectType, deleted, layers, hasEarlier }) => ({
+        objectId,
+        objectType,
+        deleted,
+        layers,
+        hasEarlier,
+      }));
     return { snapshotCursor, objects, nextId: rows.length === 4 ? rows[3].objectId : null };
+  },
+});
+
+export const earlier = query({
+  args: { ...proof, objectId: v.string(), floor: v.number(), after: v.optional(v.string()) },
+  returns: v.union(v.null(), v.object({ layers: v.array(record), next: v.union(v.string(), v.null()) })),
+  handler: async ({ db }, { objectId, floor, after, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (!auth || !uuid.test(objectId) || floor !== (auth.account.floor ?? 0) || (after?.length ?? 0) > 160) return null;
+    const object = await snapshotFor(db, args.accountId, objectId);
+    if (!object || !selected(auth.device, object.objectType)) return null;
+    const start = after && after > object.cutoff ? after : object.cutoff;
+    const rows = await db
+      .query("earlierLayers")
+      .withIndex("by_position", (q) => q.eq("accountId", args.accountId).eq("objectId", objectId).gt("position", start))
+      .take(pageSize);
+    return {
+      layers: rows.map((row) => row.entry),
+      next: rows.length === pageSize ? rows[pageSize - 1].position : null,
+    };
+  },
+});
+
+// Full replacements fence obsolete layers immediately. Credit the
+// physical bytes only as the bounded sweep removes them.
+export const sweep = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async ({ db }) => {
+    const objects = await db
+      .query("snapshots")
+      .withIndex("by_sweep", (q) => q.eq("sweeping", true))
+      .take(4);
+    for (const object of objects) {
+      const { accountId, objectId, cutoff } = object;
+      const rows = await db
+        .query("earlierLayers")
+        .withIndex("by_position", (q) => q.eq("accountId", accountId).eq("objectId", objectId))
+        .take(pageSize);
+      let freed = 0;
+      for (const row of rows) {
+        if (row.position > cutoff) break;
+        freed += bytes(row.entry);
+        await db.delete(row._id);
+      }
+      if (freed) await adjustUsage(db, accountId, -freed);
+      const remaining = rows.some((row) => row.position > cutoff);
+      if (remaining || rows.length < pageSize) await db.patch(object._id, { sweeping: false, hasEarlier: remaining });
+    }
+    return null;
   },
 });
