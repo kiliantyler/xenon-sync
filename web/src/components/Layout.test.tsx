@@ -90,8 +90,15 @@ describe("Layout shell and route error boundary", () => {
         expect(screen.queryByRole("button", { name: "Lock vault" })).not.toBeInTheDocument();
       });
 
-      await user.click(screen.getByRole("button", { name: "Command menu" }));
+      const commandBtn = screen.getByRole("button", { name: "Command menu" });
+      await user.click(commandBtn);
       expect(await screen.findByPlaceholderText("Jump to a page or action…")).toBeInTheDocument();
+
+      // Closing the triggerless CommandDialog with Escape restores focus to the opener button.
+      await user.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(commandBtn).toHaveFocus();
+      });
     } finally {
       lockVault();
     }

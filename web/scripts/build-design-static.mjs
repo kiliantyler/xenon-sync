@@ -86,7 +86,11 @@ export function buildDesignStatic({ outDir = DEFAULT_OUT_DIR } = {}) {
   cpSync(join(pkgRoot, "src", "assets"), join(targetDir, "assets"), { recursive: true });
   cpSync(join(pkgRoot, "NOTICE.md"), join(targetDir, "NOTICE.md"));
 
-  const copied = walkFiles(targetDir);
+  const copied = [
+    ...walkFiles(join(targetDir, "styles"), "styles"),
+    ...walkFiles(join(targetDir, "assets"), "assets"),
+    "NOTICE.md",
+  ];
   const files = {};
   for (const rel of copied) {
     const digest = createHash("sha256")

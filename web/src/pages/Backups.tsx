@@ -196,6 +196,19 @@ export default function Backups() {
 
   const queryError = versionQuery.error ?? backupsQuery.error;
 
+  const isRefreshing = versionQuery.isFetching || backupsQuery.isFetching;
+
+  async function handleRefresh() {
+    if (versionQuery.error || !versionQuery.data) {
+      const next = await versionQuery.refetch();
+      if (next.data?.backups === true) {
+        await backupsQuery.refetch();
+      }
+      return;
+    }
+    await backupsQuery.refetch();
+  }
+
   return (
     <div>
       <section data-xn-section="">
@@ -206,11 +219,11 @@ export default function Backups() {
             <IconActionButton
               label={t("backups.refresh")}
               tooltipAlign="end"
-              disabled={backupsQuery.isFetching}
-              aria-busy={backupsQuery.isFetching || undefined}
-              onClick={() => void backupsQuery.refetch()}
+              disabled={isRefreshing}
+              aria-busy={isRefreshing || undefined}
+              onClick={() => void handleRefresh()}
             >
-              <RefreshCw aria-hidden="true" className={backupsQuery.isFetching ? "animate-spin" : undefined} />
+              <RefreshCw aria-hidden="true" className={isRefreshing ? "animate-spin" : undefined} />
             </IconActionButton>
           }
         />

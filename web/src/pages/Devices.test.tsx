@@ -83,8 +83,9 @@ describe("Devices page table, URL filters, rename, and revoke flow", () => {
     });
   });
 
-  it("keeps focus while typing character-by-character during inline device rename", async () => {
+  it("keeps focus and preserves the rename draft across typing and failed-mutation re-renders", async () => {
     const user = userEvent.setup();
+    vi.mocked(api.renameDevice).mockRejectedValueOnce(new api.ApiError("busy", 503, "busy"));
     renderApp("/devices");
 
     await user.click(await screen.findByRole("button", { name: "MacBook Pro" }));
@@ -98,10 +99,17 @@ describe("Devices page table, URL filters, rename, and revoke flow", () => {
     }
     expect(input).toHaveValue("Work Studio");
 
+    // Failed submit triggers a re-render while keeping the input open with the typed draft intact.
     await user.keyboard("{Enter}");
-
     await waitFor(() => {
       expect(api.renameDevice).toHaveBeenCalledWith("dev-1", "Work Studio");
+    });
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Work Studio");
+
+    // Second Enter succeeds with the preserved draft.
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(api.renameDevice).toHaveBeenCalledTimes(2);
     });
   });
 

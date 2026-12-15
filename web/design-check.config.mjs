@@ -10,7 +10,7 @@ export default defineDesignCheckConfig({
     {
       id: "status-static-entry",
       kind: "static",
-      rootDir: join(__dirname, "dist-design-static"),
+      rootDir: join(__dirname, "dist-design-check", "static-fixture"),
       entryPath: "status/index.html",
       profiles: ["marketing"],
       viewports: VIEWPORT_MATRIX.map((v) => v.id),

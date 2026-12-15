@@ -54,7 +54,8 @@
     "lockVault": "Verrouiller le coffre",
     "vaultLocked": "Coffre verrouillé",
     "navigationDescription": "Navigation principale du tableau de bord",
-    "removeFilter": "Supprimer le filtre : {{filter}}"
+    "removeFilter": "Supprimer le filtre : {{filter}}",
+    "breadcrumb": "Fil d’Ariane"
   },
   "vault": {
     "title": "Coffre",
@@ -276,7 +277,8 @@
     "percentOfLimit": "{{percent}} % de la limite du compte",
     "recentDevices": "Appareils récents",
     "noneRegistered": "Aucun appareil enregistré pour l'instant. Installez l'extension Xenon Sync dans Helium et connectez-la à ce serveur pour commencer.",
-    "lastSeen": "Dernière activité"
+    "lastSeen": "Dernière activité",
+    "disconnected": "Indisponible"
   },
   "devices": {
     "title": "Appareils",

@@ -1,7 +1,7 @@
 import * as React from "react";
 
-const MOBILE_BREAKPOINT = 768;
-const MOBILE_QUERY = `(max-width: ${MOBILE_BREAKPOINT - 1}px)`;
+// Exact complement of Tailwind's `md:` (`48rem`) desktop sidebar breakpoint across all root font sizes.
+const MOBILE_QUERY = "(width < 48rem)";
 
 function subscribe(callback: () => void) {
   const mql = window.matchMedia(MOBILE_QUERY);

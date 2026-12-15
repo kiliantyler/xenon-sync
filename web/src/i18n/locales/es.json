@@ -54,7 +54,8 @@
     "lockVault": "Bloquear bóveda",
     "vaultLocked": "Bóveda bloqueada",
     "navigationDescription": "Navegación principal del panel",
-    "removeFilter": "Quitar filtro: {{filter}}"
+    "removeFilter": "Quitar filtro: {{filter}}",
+    "breadcrumb": "Ruta de navegación"
   },
   "vault": {
     "title": "Bóveda",
@@ -276,7 +277,8 @@
     "percentOfLimit": "{{percent}} % del límite de la cuenta",
     "recentDevices": "Dispositivos recientes",
     "noneRegistered": "Aún no hay dispositivos registrados. Instala la extensión de Xenon Sync en Helium y conéctala a este servidor para empezar.",
-    "lastSeen": "Última actividad"
+    "lastSeen": "Última actividad",
+    "disconnected": "No disponible"
   },
   "devices": {
     "title": "Dispositivos",

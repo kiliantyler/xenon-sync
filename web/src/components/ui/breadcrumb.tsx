@@ -1,10 +1,12 @@
 import * as React from "react";
 import { Slot } from "radix-ui";
+import { useTranslation } from "react-i18next";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function Breadcrumb({ ...props }: React.ComponentProps<"nav">) {
-  return <nav aria-label="Breadcrumb" data-slot="breadcrumb" {...props} />;
+export function Breadcrumb({ "aria-label": ariaLabel, ...props }: React.ComponentProps<"nav">) {
+  const { t } = useTranslation();
+  return <nav aria-label={ariaLabel ?? t("layout.breadcrumb")} data-slot="breadcrumb" {...props} />;
 }
 
 export function BreadcrumbList({ className, ...props }: React.ComponentProps<"ol">) {

@@ -312,7 +312,7 @@ export default function RestorePoints() {
     );
   }
 
-  const queryError = versionQuery.error ?? pointsQuery.error;
+  const queryError = versionQuery.error ?? pointsQuery.error ?? settingsQuery.error;
   const used = stats?.restorePointBytes ?? points.reduce((sum, p) => sum + p.sizeBytes, 0);
   const limit = stats?.restorePointLimitBytes;
   const fraction = limit && limit > 0 ? Math.min(used / limit, 1) : 0;
@@ -341,7 +341,8 @@ export default function RestorePoints() {
               </div>
               <Switch
                 id="restore-automatic"
-                checked={settings?.restorePointsAutomatic !== false}
+                disabled={settingsQuery.isPending || !settings}
+                checked={settings ? settings.restorePointsAutomatic !== false : false}
                 onCheckedChange={(checked) => automaticMutation.mutate(checked)}
               />
             </div>

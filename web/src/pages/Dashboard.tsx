@@ -122,9 +122,9 @@ export default function Dashboard() {
           <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(11rem,100%),1fr))] gap-x-6 gap-y-5 p-5 sm:p-6">
             <MetricItem
               label={t("dashboard.connection")}
-              value={version ? t("dashboard.connected") : "…"}
+              value={versionQuery.error ? t("dashboard.disconnected") : version ? t("dashboard.connected") : "…"}
               sub={version ? t("dashboard.protocol", { version: version.protocolVersion }) : undefined}
-              statusDot={version ? "success" : "muted"}
+              statusDot={!versionQuery.error && version ? "success" : "muted"}
             />
             <MetricItem label={t("dashboard.lastSync")} value={mostRecentSync ? timeAgo(mostRecentSync) : "—"} />
             <MetricItem label={t("dashboard.devices")} value={formatNumber(activeDevices.length)} />

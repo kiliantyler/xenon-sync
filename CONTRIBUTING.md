@@ -195,6 +195,7 @@ pnpm run typecheck
 pnpm test
 pnpm run build
 pnpm run design:static  # export pinned @xenonbrowser/design static assets
+pnpm exec playwright-core install --with-deps chromium  # one-time browser install before offline audit
 pnpm run design:check   # offline browser audit (CSP, light/dark, RTL, 200% text, subpath, phone/Duo viewports)
 pnpm run dev            # Vite dev server on :5173; needs the server on :8080
 ```

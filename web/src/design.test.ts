@@ -55,7 +55,7 @@ describe("design package integration", () => {
     const manifest = JSON.parse(readFileSync(join(WEB_DIR, "public", "manifest.webmanifest"), "utf8"));
     expect(manifest.theme_color.toLowerCase()).toBe(indigo900);
     expect(manifest.background_color.toLowerCase()).toBe(indigo900);
-    expect(manifest.id).toBe("./");
+    expect(manifest.id).toBeUndefined();
     expect(manifest.start_url).toBe("./");
     expect(manifest.scope).toBe("./");
   });
@@ -91,9 +91,15 @@ describe("design package integration", () => {
       const fontBytes = readFileSync(join(outDir, "assets/fonts/Unbounded.woff2"));
       expect(fontBytes.subarray(0, 4).toString("ascii")).toBe("wOF2");
 
-      // Re-exporting over a previous export succeeds cleanly.
+      // Re-exporting over a previous export succeeds cleanly and never adopts or deletes user-added files.
+      writeFileSync(join(outDir, "user-note.txt"), "do not adopt");
       const rerun = buildDesignStatic({ outDir });
       expect(rerun.manifest.packageName).toBe("@xenonbrowser/design");
+      expect(rerun.manifest.files["user-note.txt"]).toBeUndefined();
+      expect(existsSync(join(outDir, "user-note.txt"))).toBe(true);
+      const rerun2 = buildDesignStatic({ outDir });
+      expect(rerun2.manifest.files["user-note.txt"]).toBeUndefined();
+      expect(existsSync(join(outDir, "user-note.txt"))).toBe(true);
 
       // Refuses to wipe an unrelated non-empty directory.
       const unrelatedDir = join(tmp, "unrelated");

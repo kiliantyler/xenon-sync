@@ -8,6 +8,8 @@ export interface VirtualListProps<T> {
   getItemKey: (item: T, index: number) => string | number;
   renderItem: (item: T, index: number) => React.ReactNode;
   overscan?: number;
+  /** Maximum rows rendered on the first pre-measurement pass (and in non-layout DOM tests). */
+  initialRenderCount?: number;
   className?: string;
   listClassName?: string;
 }
@@ -19,6 +21,7 @@ export function VirtualList<T>({
   getItemKey,
   renderItem,
   overscan = 10,
+  initialRenderCount = 50,
   className,
   listClassName,
 }: VirtualListProps<T>) {
@@ -35,7 +38,7 @@ export function VirtualList<T>({
 
   const virtualItems = virtualizer.getVirtualItems();
 
-  // In non-layout environments (e.g., happy-dom tests where clientHeight is 0), render valid <li> rows directly.
+  // Keep the first pre-measurement render (and non-layout DOM tests) bounded with valid <li> rows.
   if (virtualItems.length === 0 && items.length > 0) {
     return (
       <div
@@ -43,7 +46,7 @@ export function VirtualList<T>({
         className={cn("overflow-y-auto rounded-xn-lg border border-xn-border bg-xn-surface-glass/50", className)}
       >
         <ul data-xn-list="" className={cn("m-0 list-none p-0", listClassName)}>
-          {items.map((item, index) => (
+          {items.slice(0, initialRenderCount).map((item, index) => (
             <li key={getItemKey(item, index)} className="border-t border-xn-border-subtle first:border-t-0">
               {renderItem(item, index)}
             </li>

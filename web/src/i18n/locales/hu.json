@@ -54,7 +54,8 @@
     "lockVault": "Széf zárolása",
     "vaultLocked": "Széf zárolva",
     "navigationDescription": "Fő vezérlőpult-navigáció",
-    "removeFilter": "Szűrő eltávolítása: {{filter}}"
+    "removeFilter": "Szűrő eltávolítása: {{filter}}",
+    "breadcrumb": "Morzsamenü"
   },
   "vault": {
     "title": "Széf",
@@ -276,7 +277,8 @@
     "percentOfLimit": "a fiókkorlát {{percent}}%-a",
     "recentDevices": "Legutóbbi eszközök",
     "noneRegistered": "Még nincs regisztrált eszköz. Telepítsd a Xenon Sync bővítményt a Heliumban, és csatlakoztasd ehhez a szerverhez a kezdéshez.",
-    "lastSeen": "Utoljára aktív"
+    "lastSeen": "Utoljára aktív",
+    "disconnected": "Nem elérhető"
   },
   "devices": {
     "title": "Eszközök",

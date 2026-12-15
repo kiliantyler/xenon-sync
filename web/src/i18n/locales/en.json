@@ -54,7 +54,8 @@
     "lockVault": "Lock vault",
     "vaultLocked": "Vault locked",
     "navigationDescription": "Main dashboard navigation",
-    "removeFilter": "Remove filter: {{filter}}"
+    "removeFilter": "Remove filter: {{filter}}",
+    "breadcrumb": "Breadcrumb"
   },
   "vault": {
     "title": "Vault",
@@ -276,7 +277,8 @@
     "percentOfLimit": "{{percent}}% of account limit",
     "recentDevices": "Recent devices",
     "noneRegistered": "No devices registered yet. Install the Xenon Sync extension in Helium and connect it to this server to get started.",
-    "lastSeen": "Last seen"
+    "lastSeen": "Last seen",
+    "disconnected": "Unavailable"
   },
   "devices": {
     "title": "Devices",

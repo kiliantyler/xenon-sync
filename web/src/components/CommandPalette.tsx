@@ -12,6 +12,7 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { useRestoreFocus } from "@/hooks/use-restore-focus";
 import { useLockVaultAction, useSafeLogout } from "@/hooks/use-session-actions";
 import { setLanguage } from "@/i18n";
 import { LANGUAGES } from "@/i18n/languages";
@@ -26,6 +27,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const handleLockVault = useLockVaultAction();
   const theme = useTheme();
   const unlocked = useUnlocked();
+  const onCloseAutoFocus = useRestoreFocus(open);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -47,6 +49,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     <CommandDialog
       open={open}
       onOpenChange={onOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
       title={t("layout.commandMenu")}
       description={t("layout.commandPlaceholder")}
     >

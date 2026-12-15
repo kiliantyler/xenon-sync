@@ -54,7 +54,8 @@
     "lockVault": "Tresor sperren",
     "vaultLocked": "Tresor gesperrt",
     "navigationDescription": "Hauptnavigation des Dashboards",
-    "removeFilter": "Filter entfernen: {{filter}}"
+    "removeFilter": "Filter entfernen: {{filter}}",
+    "breadcrumb": "Brotkrumennavigation"
   },
   "vault": {
     "title": "Tresor",
@@ -276,7 +277,8 @@
     "percentOfLimit": "{{percent}} % des Kontolimits",
     "recentDevices": "Zuletzt verwendete Geräte",
     "noneRegistered": "Noch keine Geräte registriert. Installiere die Xenon Sync-Erweiterung in Helium und verbinde sie mit diesem Server, um loszulegen.",
-    "lastSeen": "Zuletzt aktiv"
+    "lastSeen": "Zuletzt aktiv",
+    "disconnected": "Nicht erreichbar"
   },
   "devices": {
     "title": "Geräte",

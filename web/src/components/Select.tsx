@@ -19,9 +19,10 @@ export interface SelectProps<T extends string = string> {
   className?: string;
 }
 
-const EMPTY_SENTINEL = "__xn_empty__";
-const encode = (v: string) => (v === "" ? EMPTY_SENTINEL : v);
-const decode = (v: string) => (v === EMPTY_SENTINEL ? "" : v);
+// Reversible prefix guarantees every option value (including `""`) is non-empty for Radix Select without collisions.
+const VALUE_PREFIX = "v:";
+const encode = (v: string) => `${VALUE_PREFIX}${v}`;
+const decode = (v: string) => (v.startsWith(VALUE_PREFIX) ? v.slice(VALUE_PREFIX.length) : v);
 
 /** Xenon-themed shadcn/Radix Select with portaled floating menu and collision avoidance. */
 export default function Select<T extends string = string>({

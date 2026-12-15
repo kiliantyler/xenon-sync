@@ -3,6 +3,7 @@ import { Slot } from "radix-ui";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeft } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useRestoreFocus } from "@/hooks/use-restore-focus";
 import { useLogicalSide } from "@/lib/direction";
 import { cn } from "@/lib/utils";
 import { IconActionButton } from "./button";
@@ -94,11 +95,12 @@ export function Sidebar({
   children: React.ReactNode;
 }) {
   const { open, isMobile, openMobile, setOpenMobile, state } = useSidebar();
+  const onCloseAutoFocus = useRestoreFocus(openMobile);
 
   if (isMobile) {
     return (
       <Sheet open={openMobile} onOpenChange={setOpenMobile}>
-        <SheetContent closeLabel={closeLabel} className={cn("p-0", className)}>
+        <SheetContent closeLabel={closeLabel} onCloseAutoFocus={onCloseAutoFocus} className={cn("p-0", className)}>
           <SheetTitle>{navigationLabel}</SheetTitle>
           <SheetDescription>{navigationDescription ?? navigationLabel}</SheetDescription>
           <div className="flex h-full min-h-0 flex-col">{children}</div>

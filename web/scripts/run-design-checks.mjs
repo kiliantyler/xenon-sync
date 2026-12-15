@@ -10,8 +10,8 @@ import { buildDesignStatic } from "./build-design-static.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = resolve(__dirname, "..");
-const STATIC_ROOT = join(WEB_DIR, "dist-design-static");
 const REPORT_ROOT = join(WEB_DIR, "dist-design-check");
+const STATIC_ROOT = join(REPORT_ROOT, "static-fixture");
 const SCREENSHOT_DIR = join(REPORT_ROOT, "screenshots");
 
 const MIME_TYPES = {
@@ -185,9 +185,15 @@ function startDashboardServer(distDir, basePath = "/") {
     const relPath = (normalizedBase === "/" ? rawPath : rawPath.slice(normalizedBase.length)).replace(/^\/+/, "");
     const candidate = relPath ? resolve(rootAbs, relPath) : join(rootAbs, "index.html");
     const insideRoot = candidate === rootAbs || candidate.startsWith(`${rootAbs}${sep}`);
+    const existsAsFile = insideRoot && existsSync(candidate) && statSync(candidate).isFile();
 
-    const filePath =
-      insideRoot && existsSync(candidate) && statSync(candidate).isFile() ? candidate : join(rootAbs, "index.html");
+    if (!existsAsFile && relPath && extname(relPath)) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", ...PRODUCTION_SECURITY_HEADERS });
+      res.end("Not found");
+      return;
+    }
+
+    const filePath = existsAsFile ? candidate : join(rootAbs, "index.html");
 
     const ext = extname(filePath).toLowerCase();
     const mime =
@@ -902,7 +908,10 @@ async function run() {
             const res = await fetch(manifestUrl.href);
             if (res.status !== 200) return [...errs, `Manifest returned HTTP ${res.status}`];
             const manifest = await res.json();
-            for (const field of ["id", "start_url", "scope"]) {
+            if (manifest.id !== undefined) {
+              errs.push(`Manifest id should be omitted so PWA identity follows start_url (got ${manifest.id})`);
+            }
+            for (const field of ["start_url", "scope"]) {
               const resolved = new URL(manifest[field], manifestUrl);
               if (!resolved.pathname.startsWith("/sync/")) {
                 errs.push(`Manifest ${field} escaped subpath: ${resolved.pathname}`);
@@ -914,8 +923,20 @@ async function run() {
                 errs.push(`Manifest icon escaped subpath: ${iconUrl.pathname}`);
               } else {
                 const iconRes = await fetch(iconUrl.href);
-                if (iconRes.status !== 200)
+                const contentType = iconRes.headers.get("content-type") ?? "";
+                if (iconRes.status !== 200) {
                   errs.push(`Manifest icon ${iconUrl.pathname} returned HTTP ${iconRes.status}`);
+                } else if (!contentType.startsWith("image/")) {
+                  errs.push(`Manifest icon ${iconUrl.pathname} returned non-image content-type "${contentType}"`);
+                } else {
+                  const blob = await iconRes.blob();
+                  const bmp = await createImageBitmap(blob).catch(() => null);
+                  if (!bmp || bmp.width <= 0 || bmp.height <= 0) {
+                    errs.push(`Manifest icon ${iconUrl.pathname} failed to decode as an image`);
+                  } else {
+                    bmp.close();
+                  }
+                }
               }
             }
             return errs;

@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { useRestoreFocus } from "@/hooks/use-restore-focus";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,6 +36,7 @@ export default function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+  const onCloseAutoFocus = useRestoreFocus(open);
 
   return (
     <AlertDialog
@@ -43,7 +45,7 @@ export default function ConfirmDialog({
         if (!next && !busy) onCancel();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{message}</AlertDialogDescription>

@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import * as api from "../api/client";
-import { isCurrentSession, getSessionGeneration, resetSessionQueries } from "../lib/query";
+import { getSessionGeneration, isCurrentSession, resetSessionQueries } from "../lib/query";
 import { lockVault } from "../vault/keyring";
 
 interface AuthState {
@@ -37,6 +37,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<api.UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
+  const userRef = useRef<api.UserPublic | null>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   useEffect(() => {
     // There is no session-refresh endpoint that also returns a CSRF token
@@ -45,23 +50,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // re-obtained by the double-submit cookie the browser already holds
     // (see api/client.ts — mutating requests still need the header to
     // match the cookie, so we read it back from document.cookie here).
+    const gen = getSessionGeneration();
     api
       .me()
       .then((u) => {
+        if (!isCurrentSession(gen)) return;
         setUser(u);
         const match = document.cookie.match(/xenonsync_csrf=([^;]+)/);
         if (match) api.setCsrfToken(decodeURIComponent(match[1]));
       })
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (isCurrentSession(gen)) setUser(null);
+      })
+      .finally(() => {
+        if (isCurrentSession(gen)) setLoading(false);
+      });
   }, []);
+
+  // Retire cached account data immediately if the server rejects any authenticated
+  // query with 401 (e.g., after the session was revoked or signed out in another tab).
+  useEffect(() => {
+    const unsubQueries = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "error") return;
+      const err = event.action.error;
+      if (userRef.current && err instanceof api.ApiError && err.status === 401) {
+        resetSessionQueries(queryClient);
+        lockVault();
+        setUser(null);
+      }
+    });
+    return () => {
+      unsubQueries();
+    };
+  }, [queryClient]);
 
   const login = useCallback(
     async (email: string, password: string) => {
+      const result = await api.login(email, password);
       resetSessionQueries(queryClient);
       const gen = getSessionGeneration();
-      const result = await api.login(email, password);
-      if (!isCurrentSession(gen)) return;
       setUser(result.user);
       void refreshUser(gen, setUser);
     },
@@ -70,13 +97,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(
     async (email: string, password: string) => {
-      resetSessionQueries(queryClient);
-      const gen = getSessionGeneration();
       const result = await api.register(email, password);
+      resetSessionQueries(queryClient);
       lockVault(); // never carry a previous account's key into this one
-      if (isCurrentSession(gen)) {
-        setUser({ ...result.user, recoveryCodeConfirmed: false });
-      }
+      setUser({ ...result.user, recoveryCodeConfirmed: false });
       return result.recoveryCode;
     },
     [queryClient],

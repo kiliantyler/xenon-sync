@@ -97,6 +97,10 @@ export default function Devices() {
 
   const devicesQuery = useQuery(devicesQueryOptions);
   const devices = devicesQuery.data ?? EMPTY_DEVICES;
+  const devicesRef = useRef(devices);
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
   const showSpinner = useDelayedLoading(devicesQuery.isPending);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -142,17 +146,19 @@ export default function Devices() {
     },
   });
 
+  const renameMutate = renameMutation.mutate;
+
   const handleRenameSubmit = useCallback(
     (id: string, draft: string) => {
       const trimmed = draft.trim();
-      const existing = devices.find((d) => d.id === id);
+      const existing = devicesRef.current.find((d) => d.id === id);
       if (!trimmed || trimmed === existing?.name) {
         setRenamingId(null);
         return;
       }
-      renameMutation.mutate({ id, name: trimmed });
+      renameMutate({ id, name: trimmed });
     },
-    [devices, renameMutation],
+    [renameMutate],
   );
 
   const handleRenameCancel = useCallback(() => setRenamingId(null), []);

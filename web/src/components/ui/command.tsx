@@ -20,12 +20,14 @@ function CommandDialog({
   children,
   className,
   showCloseButton = false,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string;
   description?: string;
   className?: string;
   showCloseButton?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <Dialog {...props}>
@@ -36,6 +38,7 @@ function CommandDialog({
       <DialogContent
         className={cn("top-[22%] translate-y-0 overflow-hidden p-0", className)}
         showCloseButton={showCloseButton}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         {children}
       </DialogContent>
@@ -116,7 +119,7 @@ function CommandItem({ className, children, ...props }: React.ComponentProps<typ
         "group/command-item relative flex min-h-9 cursor-pointer select-none items-center gap-2.5 rounded-xn-md px-2.5 py-2 text-sm text-xn-text-secondary outline-hidden [@media(pointer:coarse)]:min-h-11",
         "transition-colors duration-100 motion-reduce:transition-none",
         "data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
-        "data-selected:bg-xn-accent-subtle data-selected:text-xn-text",
+        "data-[selected=true]:bg-xn-accent-subtle data-[selected=true]:text-xn-text",
         "[&_svg]:pointer-events-none [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-xn-accent",
         className,
       )}

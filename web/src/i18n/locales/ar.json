@@ -54,7 +54,8 @@
     "lockVault": "قفل الخزنة",
     "vaultLocked": "تم قفل الخزنة",
     "navigationDescription": "التنقل الرئيسي للوحة التحكم",
-    "removeFilter": "إزالة الفلتر: {{filter}}"
+    "removeFilter": "إزالة الفلتر: {{filter}}",
+    "breadcrumb": "مسار التنقل"
   },
   "vault": {
     "title": "الخزنة",
@@ -276,7 +277,8 @@
     "percentOfLimit": "{{percent}}٪ من حد الحساب",
     "recentDevices": "الأجهزة الأخيرة",
     "noneRegistered": "لا توجد أجهزة مسجّلة بعد. ثبّت إضافة Xenon Sync في Helium وصِلها بهذا الخادم للبدء.",
-    "lastSeen": "آخر ظهور"
+    "lastSeen": "آخر ظهور",
+    "disconnected": "غير متاح"
   },
   "devices": {
     "title": "الأجهزة",

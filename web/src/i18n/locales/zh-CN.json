@@ -54,7 +54,8 @@
     "lockVault": "锁定保险库",
     "vaultLocked": "保险库已锁定",
     "navigationDescription": "主仪表板导航",
-    "removeFilter": "移除筛选条件：{{filter}}"
+    "removeFilter": "移除筛选条件：{{filter}}",
+    "breadcrumb": "面包屑导航"
   },
   "vault": {
     "title": "保险库",
@@ -276,7 +277,8 @@
     "percentOfLimit": "占账户上限的 {{percent}}%",
     "recentDevices": "最近的设备",
     "noneRegistered": "尚未注册任何设备。请在 Helium 中安装 Xenon Sync 扩展并将其连接到此服务器以开始使用。",
-    "lastSeen": "最后活动"
+    "lastSeen": "最后活动",
+    "disconnected": "无法连接"
   },
   "devices": {
     "title": "设备",
