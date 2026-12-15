@@ -17,6 +17,9 @@ const hash = (data: string | Buffer) => createHash("sha256").update(data).digest
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
 
 beforeEach(() => {
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith("XENON_")) vi.stubEnv(name, undefined);
+  }
   vi.stubEnv("XENON_RP_ID", rp);
   vi.stubEnv("XENON_REGISTRATION", "true");
 });
@@ -190,23 +193,32 @@ test("a reused credential cannot register a second identity", async () => {
   expect(await t.run(({ db }) => db.query("accounts").take(2))).toHaveLength(1);
 });
 
-test("the final signup slot commits the account, credential and session together", async () => {
-  vi.stubEnv("XENON_MAX_ACCOUNTS", "1");
-  const t = backend();
-  const attempts = await Promise.all(
-    [passkey(), passkey()].map(async (respond) => {
-      const { challenge } = await ok(post(t, "begin", { purpose: "register" }));
-      return post(t, "finish", respond(challenge));
-    }),
-  );
-  expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
-  const winner = await ok(Promise.resolve(attempts.find((r) => r.ok)!));
-  await t.run(async ({ db }) => {
-    for (const table of ["accounts", "sessions", "passkeys"] as const) {
-      expect((await db.query(table).take(2)).map((row) => row.accountId)).toEqual([winner.accountId]);
-    }
-  });
-});
+test.each(["XENON_MAX_ACCOUNTS", "XENON_SIGNUP_ALLOWANCE"])(
+  "admission ceiling %s checks both pending and new enrollments",
+  async (setting) => {
+    vi.stubEnv(setting, "1");
+    const t = backend();
+    const begin = () => post(t, "begin", { purpose: "register" });
+    const pending = await Promise.all([ok(begin()), ok(begin())]);
+    const attempts = await Promise.all(pending.map(({ challenge }) => post(t, "finish", passkey()(challenge))));
+    expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+    const winner = await attempts.find((r) => r.ok)!.json();
+    vi.stubEnv("XENON_REGISTRATION", "false");
+    expect((await begin()).status).toBe(403);
+    vi.stubEnv("XENON_REGISTRATION", "true");
+    expect((await begin()).status).toBe(409);
+    expect((await t.query(api.version.version, {})).registrationEnabled).toBe(false);
+    expect(await t.run(({ db }) => db.query("challenges").first())).toBeNull();
+    await ok(post(t, "begin", { purpose: "login" }));
+    vi.stubEnv(setting, "2");
+    await ok(begin());
+    await t.run(async ({ db }) => {
+      for (const table of ["accounts", "sessions", "passkeys"] as const) {
+        expect((await db.query(table).take(2)).map((row) => row.accountId)).toEqual([winner.accountId]);
+      }
+    });
+  },
+);
 
 test("a session is scoped to one account and logout cuts off further use", async () => {
   const t = backend();
@@ -255,13 +267,15 @@ test("the shared admission window limits requests despite changed network header
   await ok(post(t, "begin", { purpose: "login" }));
 });
 
+function mutationHandler(fn: (typeof mutations)[keyof typeof mutations]) {
+  return fn as unknown as { _handler(ctx: unknown, args: unknown): unknown };
+}
+
 test("request markers and bearer tokens stay out of mutation inputs, state, jobs, errors and logs", async () => {
   const t = backend();
   const marker = "synthetic-private-marker";
   const logs = (["log", "warn", "error", "info", "debug"] as const).map((name) => vi.spyOn(console, name));
-  const calls = Object.values(mutations).map((fn) =>
-    vi.spyOn(fn as unknown as { _handler(ctx: unknown, args: unknown): unknown }, "_handler"),
-  );
+  const calls = Object.values(mutations).map((fn) => vi.spyOn(mutationHandler(fn), "_handler"));
   const { accountId, token } = await signup(t);
   const headers = { "User-Agent": marker, "X-Forwarded-For": "192.0.2.99" };
   await ok(post(t, "inventory", { accountId }, token, headers));
@@ -451,4 +465,68 @@ test("a challenge issued for one relying party cannot follow a configuration cha
   expect((await register(challenge)).status).toBe(401);
   const fresh = await ok(post(t, "begin", { purpose: "register" }, undefined, { Origin: changed }));
   await ok(register(fresh.challenge));
+});
+
+test("invalid inventory limits cannot roll back logout", async () => {
+  const t = backend();
+  const { accountId, token } = await signup(t);
+  vi.stubEnv("XENON_MAX_DEVICES", "101");
+  const logout = await post(t, "logout", { accountId }, token);
+  vi.stubEnv("XENON_MAX_DEVICES", "8");
+  expect((await post(t, "inventory", { accountId }, token)).status).toBe(401);
+  expect(logout.status).toBe(200);
+  expect(await logout.json()).toEqual({});
+});
+
+test.each(["Content-Type", "Authorization"])("HTTP token casing in %s preserves the credential", async (header) => {
+  const t = backend();
+  const { accountId, token } = await signup(t);
+  const value = header === "Content-Type" ? "Application/JSON ; charset=utf-8" : "bearer " + token;
+  expect((await ok(post(t, "inventory", { accountId }, token, { [header]: value }))).accountId).toBe(accountId);
+});
+
+test("sanitized parse errors are readable only by the configured origin", async () => {
+  const t = backend();
+  const malformed = (site: string) =>
+    t.fetch("/api/xenon/v1/accounts/begin", {
+      method: "POST",
+      headers: { Origin: site, "Content-Type": "application/json" },
+      body: "{private-marker",
+    });
+  const refusal = await malformed(origin);
+  expect(refusal.status).toBe(401);
+  expect(await refusal.json()).toEqual({ error: "denied" });
+  expect(refusal.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+  expect(refusal.headers.get("Cache-Control")).toBe("no-store");
+  const other = await malformed("https://elsewhere.example.test");
+  expect(other.status).toBe(401);
+  expect(other.headers.has("Access-Control-Allow-Origin")).toBe(false);
+});
+
+test("the RP snapshot used by the HTTP action owns the issued challenge", async () => {
+  const t = backend();
+  const mutation = mutationHandler(mutations.begin);
+  const begin = mutation._handler;
+  vi.spyOn(mutation, "_handler").mockImplementationOnce(async (ctx, args) => {
+    vi.stubEnv("XENON_RP_ID", "another.example.test");
+    try {
+      return await begin(ctx, args);
+    } finally {
+      vi.stubEnv("XENON_RP_ID", rp);
+    }
+  });
+  const options = await ok(post(t, "begin", { purpose: "register" }));
+  expect(options.rp.id).toBe(rp);
+  await ok(post(t, "finish", passkey()(options.challenge)));
+});
+
+test("an explicit admission 429 leaves finish usable in the next window", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.stubEnv("XENON_REQUESTS_PER_MINUTE", "1");
+  const t = backend();
+  const { challenge, user } = await ok(post(t, "begin", { purpose: "register" }));
+  const proof = passkey()(challenge);
+  expect((await post(t, "finish", proof)).status).toBe(429);
+  vi.setSystemTime(Date.now() + 60_000);
+  expect((await ok(post(t, "finish", proof))).accountId).toBe(user.id);
 });

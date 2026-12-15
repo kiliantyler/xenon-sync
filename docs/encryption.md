@@ -868,7 +868,8 @@ Up to eight active management sessions per account expire independently
 after 15 minutes. Store only SHA-256 of the UTF-8 string
 `accountId:token` with scope, account binding and expiry. Recheck access
 on every use. A bounded sweep removes expired sessions, challenges and
-the service-wide minute counter. No source address or per-person request
+the service-wide minute counter. The service retains the aggregate number
+of public enrollments to enforce the deployment allowance. No source address or per-person request
 history is needed. No HTTP action creates a device grant. The internal
 grant store is for already approved enrollments. Account access cannot
 supply that authorization. Resource transactions check the device

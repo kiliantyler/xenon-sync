@@ -31,6 +31,7 @@ of the web build, tests and repository.
 | `XENON_RP_ID` | Required lowercase DNS hostname. Account HTTP actions reject missing or invalid configuration. |
 | `XENON_REGISTRATION` | Closed unless exactly `true`. Rechecked at account creation. Closing it preserves existing sign-in. |
 | `XENON_MAX_ACCOUNTS` | 1,000 accounts across the deployment. |
+| `XENON_SIGNUP_ALLOWANCE` | 100 cumulative public enrollments. Keep below account capacity to reserve headroom. |
 | `XENON_MAX_DEVICES` | 8 enrolled devices per account, maximum 100. Grant expiry stops access. Removing the enrollment releases the slot. |
 | `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
 | `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These exclude provider overhead. |
@@ -41,6 +42,14 @@ request budget and cleanup backlog. One caller can consume the whole
 window. Before opening registration, configure provider ingress controls
 and verify that they do not retain request identifiers. The service does
 not use caller-supplied network headers to decide who gets a new budget.
+
+The allowance limits how much capacity public signup can consume. One
+person can hold several passkeys and consume that entire allowance. Review
+aggregate usage before raising it in controlled increments. Reopening
+registration, waiting for a new rate window or raising the account cap
+does not replenish the allowance. Existing accounts retain sign-in.
+Preserve the cumulative counter through recovery. Where only an earlier
+account count exists, it serves as the starting count.
 
 For an authorized rollout, validate the selected project and environment,
 apply the reviewed `hosted/convex` bundle from the hosted workspace with

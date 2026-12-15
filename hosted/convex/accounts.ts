@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, type DatabaseReader } from "./_generated/server";
-import { challengeMs, limit, registrationEnabled, relyingParty, sessionLimit, sessionMs } from "./policy";
+import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
 import { findAccount, deviceLimit, accountBytes, deviceCount } from "./access";
 
@@ -25,12 +25,15 @@ export const admit = internalMutation({
 });
 
 export const begin = internalMutation({
-  args: { purpose, digest: v.string(), accountId: v.optional(v.string()) },
-  returns: v.boolean(),
+  args: { purpose, digest: v.string(), rpId: v.string(), accountId: v.optional(v.string()) },
+  returns: v.union(v.literal("closed"), v.literal("capacity"), v.literal("issued")),
   handler: async ({ db }, args) => {
-    if (args.purpose === "register" && !registrationEnabled()) return false;
-    await db.insert("challenges", { ...args, rpId: relyingParty().id, expiresAt: Date.now() + challengeMs });
-    return true;
+    if (args.purpose === "register") {
+      const admission = await signupCapacity(db);
+      if (typeof admission === "string") return admission;
+    }
+    await db.insert("challenges", { ...args, expiresAt: Date.now() + challengeMs });
+    return "issued" as const;
   },
 });
 
@@ -43,7 +46,7 @@ function findPasskey(db: DatabaseReader, credentialHash: string) {
 
 // Spend the challenge before doing expensive verification, including on failure.
 export const consume = internalMutation({
-  args: { digest: v.string(), credentialHash: v.string() },
+  args: { digest: v.string(), credentialHash: v.string(), rpId: v.string() },
   returns: v.union(
     v.null(),
     v.object({
@@ -53,14 +56,14 @@ export const consume = internalMutation({
       key: v.optional(v.object(credential)),
     }),
   ),
-  handler: async ({ db }, { digest, credentialHash }) => {
+  handler: async ({ db }, { digest, credentialHash, rpId }) => {
     const row = await db
       .query("challenges")
       .withIndex("by_digest", (q) => q.eq("digest", digest))
       .unique();
     if (!row) return null;
     await db.delete(row._id);
-    if (row.expiresAt <= Date.now() || row.rpId !== relyingParty().id) return null;
+    if (row.expiresAt <= Date.now() || row.rpId !== rpId || rpId !== relyingParty()?.id) return null;
     const { purpose, expiresAt } = row;
     if (purpose === "register") return row.accountId ? { purpose, expiresAt, accountId: row.accountId } : null;
     const key = await findPasskey(db, credentialHash);
@@ -80,16 +83,17 @@ export const complete = internalMutation({
   returns: v.union(v.literal("denied"), v.literal("capacity"), v.number()),
   handler: async ({ db }, { credentialHash, publicKey, counter, accountId, digest, purpose, expiresAt, rpId }) => {
     const now = Date.now();
-    if (expiresAt <= now || rpId !== relyingParty().id) return "denied" as const;
+    if (expiresAt <= now || rpId !== relyingParty()?.id) return "denied" as const;
     const key = await findPasskey(db, credentialHash);
     const account = await findAccount(db, accountId);
     if (purpose === "register") {
-      if (!registrationEnabled() || key || account) return "denied" as const;
-      const capacity = await db.query("capacity").unique();
-      const accounts = (capacity?.accounts ?? 0) + 1;
-      if (accounts > limit("MAX_ACCOUNTS", 1000)) return "capacity" as const;
-      if (capacity) await db.patch(capacity._id, { accounts });
-      else await db.insert("capacity", { accounts, usedBytes: 0 });
+      if (key || account) return "denied" as const;
+      const admission = await signupCapacity(db);
+      if (admission === "closed") return "denied" as const;
+      if (admission === "capacity") return admission;
+      const { current, ...counts } = admission;
+      if (current) await db.patch(current._id, counts);
+      else await db.insert("capacity", { ...counts, usedBytes: 0 });
       await db.insert("accounts", { accountId, generation: 1, usedBytes: 0 });
       await db.insert("passkeys", { accountId, credentialHash, publicKey, counter });
     } else {
@@ -112,6 +116,7 @@ export const manage = internalMutation({
   args: { digest: v.string(), logout: v.boolean() },
   returns: v.union(
     v.null(),
+    v.object({}),
     v.object({ accountId: v.string(), devices: v.number(), deviceLimit: v.number(), remainingBytes: v.number() }),
   ),
   handler: async ({ db }, { digest, logout }) => {
@@ -120,10 +125,13 @@ export const manage = internalMutation({
       .withIndex("by_digest", (q) => q.eq("digest", digest))
       .unique();
     if (!session || session.expiresAt <= Date.now()) return null;
+    if (logout) {
+      await db.delete(session._id);
+      return {};
+    }
     const { accountId } = session;
     const account = await findAccount(db, accountId);
     if (!account) return null;
-    if (logout) await db.delete(session._id);
     const devices = await deviceCount(db, accountId);
     return {
       accountId,

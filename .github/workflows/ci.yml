@@ -308,6 +308,9 @@ jobs:
 
   hosted:
     name: hosted / test (Convex accounts)
+    env:
+      # The suite must own its deployment defaults even on a configured host.
+      XENON_MAX_DEVICES: "1"
     needs: changes
     if: needs.changes.outputs.hosted == 'true'
     runs-on: ubuntu-24.04

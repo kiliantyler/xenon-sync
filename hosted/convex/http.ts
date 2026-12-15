@@ -30,7 +30,8 @@ const denied = () => Response.json({ error: "denied" }, { status: 401 });
 
 async function readBody(request: Request) {
   const reader = request.body?.getReader();
-  if (!reader || request.headers.get("Content-Type")?.split(";")[0] !== "application/json") return null;
+  if (!reader || request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    return null;
   const bytes = new Uint8Array(16384);
   let size = 0;
   for (;;) {
@@ -47,13 +48,16 @@ async function readBody(request: Request) {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
-async function begin(ctx: ActionCtx, purpose: "register" | "login") {
-  const rpID = relyingParty().id;
+async function begin(ctx: ActionCtx, purpose: "register" | "login", rpID: string) {
   const accountId = purpose === "register" ? random() : undefined;
   const challenge = random();
-  if (!(await ctx.runMutation(internal.accounts.begin, { purpose, digest: await digest(challenge), accountId }))) {
-    return Response.json({ error: "closed" }, { status: 403 });
-  }
+  const result = await ctx.runMutation(internal.accounts.begin, {
+    purpose,
+    digest: await digest(challenge),
+    accountId,
+    rpId: rpID,
+  });
+  if (result !== "issued") return Response.json({ error: result }, { status: result === "closed" ? 403 : 409 });
   const options = { rpID, timeout: challengeMs, challenge: isoBase64URL.toBuffer(challenge) };
   return Response.json(
     accountId
@@ -96,8 +100,14 @@ async function enrollmentKey(bytes: Uint8Array<ArrayBuffer>) {
   return Uint8Array.from(encoded).buffer;
 }
 
+type RelyingParty = NonNullable<ReturnType<typeof relyingParty>>;
+
 // Only digests and verified credential fields cross the HTTP action boundary.
-async function finish(ctx: ActionCtx, response: RegistrationResponseJSON | AuthenticationResponseJSON) {
+async function finish(
+  ctx: ActionCtx,
+  response: RegistrationResponseJSON | AuthenticationResponseJSON,
+  rp: RelyingParty,
+) {
   const { id: rawId } = response;
   if (
     typeof rawId !== "string" ||
@@ -109,10 +119,13 @@ async function finish(ctx: ActionCtx, response: RegistrationResponseJSON | Authe
   const { challenge } = decodeClientDataJSON(response.response.clientDataJSON);
   if (typeof challenge !== "string" || !id.test(challenge)) return denied();
   const credentialHash = await digest(rawId);
-  const pending = await ctx.runMutation(internal.accounts.consume, { digest: await digest(challenge), credentialHash });
+  const pending = await ctx.runMutation(internal.accounts.consume, {
+    digest: await digest(challenge),
+    credentialHash,
+    rpId: rp.id,
+  });
   if (!pending) return denied();
   const { accountId, purpose, expiresAt, key } = pending;
-  const rp = relyingParty();
   const expected = {
     expectedChallenge: challenge,
     expectedOrigin: rp.origin,
@@ -163,22 +176,23 @@ async function finish(ctx: ActionCtx, response: RegistrationResponseJSON | Authe
   return Response.json({ accountId, token, scope: "manage", expiresAt: expiry });
 }
 
-async function handle(ctx: ActionCtx, request: Request, path: string) {
+async function handle(ctx: ActionCtx, request: Request, path: string, rp: RelyingParty) {
   if (!(await ctx.runMutation(internal.accounts.admit, {})))
     return Response.json({ error: "limited" }, { status: 429 });
   const body = await readBody(request);
   if (!body) return denied();
-  if (path === "finish") return finish(ctx, body as unknown as RegistrationResponseJSON | AuthenticationResponseJSON);
+  if (path === "finish")
+    return finish(ctx, body as unknown as RegistrationResponseJSON | AuthenticationResponseJSON, rp);
   if (Object.keys(body).length !== 1) return denied();
   if (path === "begin")
-    return body.purpose === "register" || body.purpose === "login" ? begin(ctx, body.purpose) : denied();
-  const token = request.headers.get("Authorization")?.match(/^Bearer ([a-zA-Z0-9_-]{43})$/)?.[1];
+    return body.purpose === "register" || body.purpose === "login" ? begin(ctx, body.purpose, rp.id) : denied();
+  const token = request.headers.get("Authorization")?.match(/^Bearer +([a-zA-Z0-9_-]{43})$/i)?.[1];
   if (!token || typeof body.accountId !== "string" || !id.test(body.accountId)) return denied();
-  const inventory = await ctx.runMutation(internal.accounts.manage, {
+  const result = await ctx.runMutation(internal.accounts.manage, {
     digest: await sessionDigest(body.accountId, token),
     logout: path === "logout",
   });
-  return inventory ? Response.json(path === "logout" ? {} : inventory) : denied();
+  return result ? Response.json(result) : denied();
 }
 
 for (const path of ["begin", "finish", "inventory", "logout"]) {
@@ -187,21 +201,19 @@ for (const path of ["begin", "finish", "inventory", "logout"]) {
       path: base + path,
       method,
       handler: httpAction(async (ctx, request) => {
-        try {
-          const { origin } = relyingParty();
-          const incoming = request.headers.get("Origin");
-          if (incoming !== null && incoming !== origin) return denied();
-          const response =
-            method === "OPTIONS" ? new Response(null, { status: 204 }) : await handle(ctx, request, path);
-          response.headers.set("Access-Control-Allow-Origin", origin);
-          response.headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
-          response.headers.set("Access-Control-Allow-Methods", "POST");
-          response.headers.set("Cache-Control", "no-store");
-          return response;
-        } catch {
-          // Never expose parser or WebAuthn exceptions containing request data.
-          return denied();
-        }
+        const rp = relyingParty();
+        const incoming = request.headers.get("Origin");
+        if (!rp || (incoming !== null && incoming !== rp.origin)) return denied();
+        // Never expose parser or WebAuthn exceptions containing request data.
+        const response =
+          method === "OPTIONS"
+            ? new Response(null, { status: 204 })
+            : await handle(ctx, request, path, rp).catch(denied);
+        response.headers.set("Access-Control-Allow-Origin", rp.origin);
+        response.headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        response.headers.set("Access-Control-Allow-Methods", "POST");
+        response.headers.set("Cache-Control", "no-store");
+        return response;
       }),
     });
   }

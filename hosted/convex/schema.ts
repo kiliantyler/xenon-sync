@@ -31,7 +31,7 @@ export default defineSchema({
     .index("by_expiry", ["expiresAt"])
     .index("by_account_expiry", ["accountId", "expiresAt"]),
   windows: defineTable({ count: v.number(), ...expiry }),
-  capacity: defineTable({ accounts: v.number(), usedBytes: v.number() }),
+  capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), usedBytes: v.number() }),
   charges: defineTable({ ...account, resourceId: v.string(), bytes: v.number(), deviceId: v.string() }).index(
     "by_account_resource",
     ["accountId", "resourceId"],

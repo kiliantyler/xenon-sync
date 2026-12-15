@@ -1,12 +1,25 @@
+import type { DatabaseReader } from "./_generated/server";
+
 export const challengeMs = 120_000;
 export const sessionMs = 900_000;
 export const sessionLimit = 8;
-export const registrationEnabled = () => process.env.XENON_REGISTRATION === "true";
+
+// Keep a cumulative public allowance separate from live account capacity.
+// Neither a fresh rate window nor toggling signup renews this allowance.
+export async function signupCapacity(db: DatabaseReader) {
+  if (process.env.XENON_REGISTRATION !== "true") return "closed" as const;
+  const current = await db.query("capacity").unique();
+  const accounts = current?.accounts ?? 0;
+  const publicSignups = current?.publicSignups ?? accounts;
+  if (accounts >= limit("MAX_ACCOUNTS", 1000) || publicSignups >= limit("SIGNUP_ALLOWANCE", 100))
+    return "capacity" as const;
+  return { current, accounts: accounts + 1, publicSignups: publicSignups + 1 };
+}
 
 export function relyingParty() {
   const id = process.env.XENON_RP_ID;
   if (!id || id.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(id)) {
-    throw new Error("Invalid relying party");
+    return null;
   }
   return { id, origin: "https://" + id };
 }

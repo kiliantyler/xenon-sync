@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
-import { registrationEnabled } from "./policy";
+import { signupCapacity } from "./policy";
 
 export const version = query({
   args: {},
@@ -16,7 +16,7 @@ export const version = query({
     history: v.boolean(),
     registrationEnabled: v.boolean(),
   }),
-  handler: () => ({
+  handler: async ({ db }) => ({
     apiVersion: "v1",
     protocolVersion: 1,
     minimumSupportedProtocolVersion: 1,
@@ -26,6 +26,6 @@ export const version = query({
     transport: "subscription",
     envelopeVersion: 2,
     history: false,
-    registrationEnabled: registrationEnabled(),
+    registrationEnabled: typeof (await signupCapacity(db)) === "object",
   }),
 });

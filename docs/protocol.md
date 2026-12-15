@@ -1590,10 +1590,16 @@ client data. Values use unpadded base64url and expiry uses Unix milliseconds.
 | `logout` | Same as inventory | Empty object. This session is invalid immediately. |
 
 An invalid proof, origin, session or request returns 401. Closed signup
-returns 403 at begin. Capacity refusal returns 409. The shared window
-returns 429 when exhausted. Restart the ceremony after a failed attempt.
-If a registration response was lost, try discoverable sign-in first.
-Never replay an enrollment or assume it created a vault.
+returns 403 at `begin`. The descriptor reports registration disabled when
+the account cap or public allowance is full. Both `begin` and `finish`
+check capacity and return 409 if full. Issued options reserve no slot.
+
+An explicit 429 from `finish` means the request window was exhausted
+**before** challenge consumption. Wait for the next window and retry the
+identical `finish` request if its challenge is still valid. For an expired
+challenge or a rejected proof, restart the ceremony. If a registration
+response was lost, try discoverable sign-in first. Never replay an
+enrollment with an unknown outcome or assume it created a vault.
 
 #### Hosted collection scope
 
