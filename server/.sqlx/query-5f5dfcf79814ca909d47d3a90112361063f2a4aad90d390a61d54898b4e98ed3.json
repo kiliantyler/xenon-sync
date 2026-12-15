@@ -6,12 +6,24 @@
       {
         "ordinal": 0,
         "name": "require_encryption",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "require_encryption"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "restore_points_automatic",
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_settings",
+            "name": "restore_points_automatic"
+          }
+        }
       }
     ],
     "parameters": {

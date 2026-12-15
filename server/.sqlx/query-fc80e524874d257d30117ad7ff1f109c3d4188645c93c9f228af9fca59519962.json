@@ -6,27 +6,57 @@
       {
         "ordinal": 0,
         "name": "kind",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "kind"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "secret_hash",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "secret_hash"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "status",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "status"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "expires_at",
-        "type_info": "Timestamptz"
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "expires_at"
+          }
+        }
       },
       {
         "ordinal": 4,
         "name": "consumed_at",
-        "type_info": "Timestamptz"
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "auth_requests",
+            "name": "consumed_at"
+          }
+        }
       }
     ],
     "parameters": {

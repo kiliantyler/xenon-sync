@@ -1,9 +1,9 @@
--- HelixSync schema
+-- Xenon Sync PostgreSQL baseline
 
 -- Password-wrapped account key (SEC-01): the password never reaches the
 -- server. The client derives a master key M = Argon2id(password, kdf_salt,
 -- kdf_params) locally, splits it into authKey (sent here, hashed into
--- password_hash exactly like a password used to be) and a KEK that never
+-- password_hash) and a KEK that never
 -- leaves the client. The account's actual encryption root, a random 32-byte
 -- account key, is generated once client-side and stored here only in its
 -- wrapped (KEK-encrypted) form — opaque to the server.
@@ -22,7 +22,9 @@ CREATE TABLE users (
     recovery_wrapped_account_key TEXT NOT NULL,
     account_key_version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Cleared whenever the current recovery code is replaced.
+    recovery_code_confirmed_at TIMESTAMPTZ
 );
 
 -- User-level synchronization configuration (dashboard §29 / extension options §30).
@@ -40,7 +42,8 @@ CREATE TABLE user_settings (
     require_encryption BOOLEAN NOT NULL DEFAULT false,
     extension_storage_allowlist JSONB NOT NULL DEFAULT '[]',
     extension_storage_denylist JSONB NOT NULL DEFAULT '[]',
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    restore_points_automatic BOOLEAN NOT NULL DEFAULT true
 );
 
 CREATE TABLE devices (
@@ -174,7 +177,9 @@ CREATE TABLE sync_stats (
     -- log's real size. Checked against `Config::max_account_storage_bytes`
     -- before a new upload is accepted.
     storage_bytes BIGINT NOT NULL DEFAULT 0 CHECK (storage_bytes >= 0),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Restore points have their own budget, separate from sync storage.
+    restore_point_bytes BIGINT NOT NULL DEFAULT 0 CHECK (restore_point_bytes >= 0)
 );
 
 -- Per-hour visit-count histogram, keyed on real visit time rather than
@@ -243,7 +248,7 @@ CREATE INDEX idx_web_sessions_expires_at ON web_sessions(expires_at);
 CREATE TABLE auth_requests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('web', 'device')),
+    kind TEXT NOT NULL CHECK (kind IN ('web', 'device', 'reset')),
     -- `hash_token` of the secret only the requester holds; polling needs it.
     secret_hash TEXT NOT NULL,
     -- The requester's one-time ECDH P-256 public key (raw, base64url). The
@@ -280,3 +285,71 @@ CREATE TABLE audit_logs (
 
 CREATE INDEX idx_audit_logs_user ON audit_logs(user_id, created_at DESC);
 CREATE INDEX idx_audit_logs_created_at ON audit_logs(created_at);
+
+-- Bookmark restore points (docs/protocol.md §16).
+--
+-- Each row is one encrypted, opaque snapshot of a user's bookmark tree. The
+-- server never parses `envelope`.
+CREATE TABLE bookmark_restore_points (
+    id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL CHECK (kind IN
+        ('manual', 'scheduled', 'pre_restore', 'pre_import', 'pre_resync', 'mass_delete')),
+    bookmark_count INT NOT NULL CHECK (bookmark_count >= 0),
+    encryption_version INT NOT NULL CHECK (encryption_version >= 0),
+    codec TEXT CHECK (codec IN ('deflate-raw')),
+    envelope BYTEA NOT NULL,          -- raw envelope JSON text, never parsed
+    size_bytes INT NOT NULL CHECK (size_bytes >= 0),
+    pinned BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_restored_at TIMESTAMPTZ,
+    PRIMARY KEY (user_id, id)
+);
+
+CREATE INDEX idx_restore_points_user_created
+    ON bookmark_restore_points (user_id, created_at DESC);
+CREATE INDEX idx_restore_points_created
+    ON bookmark_restore_points (created_at) WHERE NOT pinned;
+
+-- One row per connected device that approved a `reset` request. The request
+-- becomes `approved` only when a second, distinct device approves.
+CREATE TABLE auth_request_approvals (
+    request_id UUID NOT NULL REFERENCES auth_requests(id) ON DELETE CASCADE,
+    device_id UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    approved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (request_id, device_id)
+);
+
+-- Selective-sync rulesets (docs/protocol.md §17).
+-- A ruleset's contents (name, rules) are end-to-end encrypted by the
+-- dashboard; the server stores the opaque `envelope` and which devices are
+-- assigned to which ruleset.
+CREATE TABLE sync_rulesets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Bumped on every envelope write. Bound into the envelope's AAD
+    -- (docs/encryption.md §6.5) and checked with `If-Match`.
+    revision BIGINT NOT NULL DEFAULT 1,
+    is_default BOOLEAN NOT NULL DEFAULT false,
+    -- NULL only for a Default ruleset nobody has edited yet: "no rules".
+    envelope JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (is_default OR envelope IS NOT NULL)
+);
+
+CREATE INDEX idx_sync_rulesets_user ON sync_rulesets(user_id);
+-- One Default per account.
+CREATE UNIQUE INDEX uq_sync_rulesets_default ON sync_rulesets(user_id) WHERE is_default;
+
+-- Many-to-many: a ruleset has any number of devices, a device any number of
+-- rulesets.
+CREATE TABLE sync_ruleset_assignments (
+    ruleset_id UUID NOT NULL REFERENCES sync_rulesets(id) ON DELETE CASCADE,
+    device_id UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (ruleset_id, device_id)
+);
+
+CREATE INDEX idx_sync_ruleset_assignments_device ON sync_ruleset_assignments(device_id);

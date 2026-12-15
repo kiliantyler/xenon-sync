@@ -149,7 +149,8 @@ pub fn dependency_order(
     Ok(ordered)
 }
 
-/// The newest applied migration, or `None` before any migration ran.
+/// Validate the complete history without applying migrations or changing the
+/// database. Both backup and restore must reject a different baseline.
 pub async fn migration_version(conn: &mut PgConnection) -> anyhow::Result<Option<i64>> {
     let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
         .bind(format!("public.{MIGRATIONS_TABLE}"))
@@ -158,11 +159,28 @@ pub async fn migration_version(conn: &mut PgConnection) -> anyhow::Result<Option
     if !exists {
         return Ok(None);
     }
-    let version: Option<i64> =
-        sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success")
-            .fetch_one(&mut *conn)
-            .await?;
-    Ok(version)
+    let applied: Vec<(i64, bool, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, success, checksum FROM public._sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(conn)
+    .await?;
+    // Running sqlx migrate info on an empty database creates this table.
+    if applied.is_empty() {
+        return Ok(None);
+    }
+    let expected = crate::database::MIGRATOR.iter();
+    if applied.len() != expected.len() {
+        bail!("database migration history does not match this server");
+    }
+    for ((version, success, checksum), migration) in applied.iter().zip(expected) {
+        if !success || *version != migration.version {
+            bail!("unexpected or unsuccessful database migration {version}");
+        }
+        if checksum.as_slice() != migration.checksum.as_ref() {
+            bail!("database migration checksum mismatch at version {version}");
+        }
+    }
+    Ok(applied.last().map(|row| row.0))
 }
 
 #[cfg(test)]

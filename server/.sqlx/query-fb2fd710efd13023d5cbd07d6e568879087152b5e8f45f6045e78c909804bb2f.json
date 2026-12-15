@@ -6,22 +6,46 @@
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int8"
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sync_operations",
+            "name": "id"
+          }
+        }
       },
       {
         "ordinal": 1,
         "name": "object_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_operations",
+            "name": "object_type"
+          }
+        }
       },
       {
         "ordinal": 2,
         "name": "operation_type",
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_operations",
+            "name": "operation_type"
+          }
+        }
       },
       {
         "ordinal": 3,
         "name": "created_at",
-        "type_info": "Timestamptz"
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sync_operations",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {

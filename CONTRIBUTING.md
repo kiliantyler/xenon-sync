@@ -50,16 +50,26 @@ to try the images or the Compose stack.
    fi
    ```
 
-3. Apply the schema once. The server applies migrations itself when it starts,
-   but the SQLx query macros are checked against the database while the code
-   *compiles*, so the schema has to exist before the first `cargo build` or
-   `cargo test`:
+3. Export `DATABASE_URL` with the same value as in `.env`. Start with a fresh
+   database. The server embeds the migrations and applies them at startup.
+   For a first run without a SQLx CLI, use the committed query cache to
+   compile the server before the database has tables:
 
    ```bash
-   for f in migrations/*.sql; do psql "$DATABASE_URL" -f "$f"; done    # or: sqlx migrate run
+   SQLX_OFFLINE=true cargo run --locked
    ```
 
-   (`export DATABASE_URL=...` first, with the same URL as in `.env`.)
+   Alternatively, to prepare the database without running the server, use
+   the SQLx CLI from the next section in `server/`:
+
+   ```bash
+   sqlx migrate run
+   sqlx migrate info
+   ```
+
+   Both paths record version 1 and its checksum. Running the SQL directly
+   with `psql` is suitable only for a disposable query compilation database
+   like CI's. It leaves no SQLx history for startup or backup.
 
 4. Run it:
 
@@ -78,7 +88,7 @@ a `query!`, `query_as!` or `query_scalar!` macro in `server/src`**, regenerate
 the cache or the image build breaks:
 
 ```bash
-cargo install sqlx-cli --version '^0.8' --no-default-features --features postgres,rustls --locked   # once
+cargo install sqlx-cli --version '^0.9' --no-default-features --features postgres,rustls --locked   # once
 cd server
 cargo sqlx prepare          # DATABASE_URL set, schema applied; do not pass --tests
 git add .sqlx               # includes deletions of entries that no longer apply
@@ -89,12 +99,15 @@ Queries in `server/tests/` use the live database and are deliberately not cached
 
 #### Schema changes
 
-Migrations are append-only: deployed servers have already applied them, so
-never edit an existing migration. Add the next numbered file in
-`server/migrations/` (for example `0005_….sql`), keep it additive and backward compatible, then regenerate
-`server/.sqlx/` as above. SQLx records a checksum of each applied migration and
-the server refuses to start when it no longer matches, so editing an old one
-breaks every existing database.
+The PostgreSQL baseline is [`0001_init.sql`](server/migrations/0001_init.sql).
+It replaces the development schema before the first deployment. Explicitly
+create a fresh database for any pre-release fixtures and regenerate them.
+Do not edit SQLx history, bypass checksum checks or import old fixtures.
+
+Published migrations are append-only. Add the next numbered file in
+`server/migrations/`, keep it additive and backward compatible, then check
+the offline cache as above. Review backup compatibility with each schema
+change. SQLx checks the recorded migration checksums at startup.
 
 ### JavaScript workspace
 

@@ -7,9 +7,8 @@
 //      row counts) before anything is touched;
 //   2. if the database has data, the operator confirms and a safety backup
 //      of it is written; if that fails, nothing is changed;
-//   3. the data is loaded. Same schema version: one transaction, so any
-//      failure leaves the current data as it was. Older backup: the schema
-//      is rebuilt first, which is not atomic; the safety backup covers it.
+//   3. the data is loaded in one transaction. Only a fresh database
+//      needs schema creation. Existing tables are never dropped.
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context};
@@ -18,7 +17,7 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::mpsc;
 
-use crate::backup::catalog::{self, Catalog, MIGRATIONS_TABLE};
+use crate::backup::catalog::{self, Catalog};
 use crate::backup::dump;
 use crate::backup::files::{self, Kind};
 use crate::backup::pipeline;
@@ -44,8 +43,7 @@ pub struct Report {
     pub summary: Summary,
     /// The copy of the replaced data, when there was any.
     pub safety_backup: Option<PathBuf>,
-    /// True when the schema was rebuilt (a backup of an older version, or an
-    /// empty database), false for the all-or-nothing path.
+    /// True when the target needed its initial schema.
     pub rebuilt_schema: bool,
 }
 
@@ -124,6 +122,20 @@ async fn current_counts(
     Ok(counts)
 }
 
+fn validate_schema(header: &script::Header) -> anyhow::Result<()> {
+    let backup_version = header.migration_version;
+    let (version, checksum) = database::backup_schema();
+    if backup_version != version {
+        bail!(
+            "this backup has schema version {backup_version}, but this server requires {version}"
+        );
+    }
+    if header.migration_checksum != checksum {
+        bail!("backup migration checksum mismatch at version {version}");
+    }
+    Ok(())
+}
+
 /// Restores `file` (the newest scheduled or manual one when `None`).
 /// `confirm` is asked once, only when the database holds data; returning
 /// `Ok(false)` stops with nothing changed.
@@ -139,35 +151,18 @@ pub async fn run(
 
     // 1. Check the file completely before touching anything.
     let summary = inspect(&path, &key).await?;
-    let backup_version = summary.header.migration_version;
-    let known = database::known_migration_versions();
-    let latest = known.iter().copied().max().unwrap_or(0);
-    if backup_version > latest {
-        bail!(
-            "this backup has schema version {backup_version} but this server only knows up to {latest}: restore it with the same or a newer Xenon Sync server"
-        );
-    }
-    if !known.contains(&backup_version) {
-        bail!("this backup has schema version {backup_version}, which this server has no migration for");
-    }
+    validate_schema(&summary.header)?;
 
-    // 2. Look at what is there now.
-    let (db_version, current_catalog, current) = {
+    // 2. Verify the target before asking for confirmation or writing anything.
+    let (rebuilt_schema, current) = {
         let mut conn = pool.acquire().await?;
-        let version = catalog::migration_version(&mut conn).await?;
+        let fresh = catalog::migration_version(&mut conn).await?.is_none();
         let catalog = catalog::discover(&mut conn).await?;
-        let counts = current_counts(&mut conn, &catalog).await?;
-        (version, catalog, counts)
+        if fresh && !catalog.tables.is_empty() {
+            bail!("the database has tables but no migration history; refusing to replace it");
+        }
+        (fresh, current_counts(&mut conn, &catalog).await?)
     };
-    match db_version {
-        Some(v) if !known.contains(&v) => bail!(
-            "the database is at schema version {v}, which this server does not know: run the restore with a newer Xenon Sync server"
-        ),
-        None if !current_catalog.tables.is_empty() => bail!(
-            "the database has tables but no migration history; refusing to replace it"
-        ),
-        _ => {}
-    }
     let has_data = current.iter().any(|(_, rows)| *rows > 0);
 
     if has_data {
@@ -195,18 +190,12 @@ pub async fn run(
     };
 
     // 4. Load.
-    let rebuilt_schema = db_version != Some(backup_version);
     if rebuilt_schema {
-        drop_everything(pool, &current_catalog).await?;
-        database::run_migrations_up_to(pool, backup_version)
+        database::run_migrations(pool)
             .await
-            .context("could not rebuild the schema the backup was taken with")?;
+            .context("could not initialize the database")?;
     }
     load(pool, &path, &key, !rebuilt_schema).await?;
-    // Bring a backup of an older version up to this server's schema.
-    database::run_migrations(pool)
-        .await
-        .context("the data was restored, but the newer migrations could not be applied")?;
 
     crate::audit::record(
         pool,
@@ -224,24 +213,6 @@ pub async fn run(
         safety_backup,
         rebuilt_schema,
     })
-}
-
-/// Drops every table (and the migration history), so the schema can be
-/// rebuilt from migrations.
-async fn drop_everything(pool: &PgPool, catalog: &Catalog) -> anyhow::Result<()> {
-    let mut names: Vec<String> = catalog
-        .tables
-        .iter()
-        .map(|t| format!("public.{}", script::quote_ident(&t.name)))
-        .collect();
-    names.push(format!("public.{}", script::quote_ident(MIGRATIONS_TABLE)));
-    // Quoted identifiers only.
-    let sql = format!("DROP TABLE IF EXISTS {} CASCADE", names.join(", "));
-    sqlx::query(AssertSqlSafe(sql))
-        .execute(pool)
-        .await
-        .context("could not drop the old tables")?;
-    Ok(())
 }
 
 /// Loads the script into the database in one transaction. With `truncate`,
@@ -280,6 +251,12 @@ async fn apply(
     truncate: bool,
     received: &mut mpsc::Receiver<Item>,
 ) -> anyhow::Result<Transaction<'static, Postgres>> {
+    // The file is reopened after confirmation. Check the new stream before
+    // truncating any tables, even if the original file passed inspection.
+    let Some(Item::Header(header)) = received.recv().await else {
+        bail!("missing backup header during restore");
+    };
+    validate_schema(&header)?;
     let mut tx = pool.begin().await?;
     let catalog = catalog::discover(&mut tx).await?;
 
@@ -302,7 +279,6 @@ async fn apply(
     let mut loaded: Vec<(String, u64)> = Vec::new();
     while let Some(item) = received.recv().await {
         match item {
-            Item::Header(_) => {}
             Item::CopyStart { table, columns } => {
                 let known = catalog.table(&table).ok_or_else(|| {
                     anyhow!("the backup has table {table:?}, which the database does not")
@@ -334,7 +310,7 @@ async fn apply(
                     .await
                     .with_context(|| format!("could not set sequence {sequence}"))?;
             }
-            Item::CopyData(_) | Item::CopyEnd => {
+            Item::Header(_) | Item::CopyData(_) | Item::CopyEnd => {
                 bail!("the backup is out of order");
             }
         }

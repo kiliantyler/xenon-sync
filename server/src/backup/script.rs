@@ -1,9 +1,10 @@
 // The text inside a backup file: a `psql`-loadable data script.
 //
 //   -- Xenon Sync backup
-//   -- format: 1
+//   -- format: 2
 //   -- server_version: 1.0.0
-//   -- migration_version: 3
+//   -- migration_version: 1
+//   -- migration_checksum: <base64 SQLx checksum>
 //   -- created_at: 2026-11-13T03:00:00Z
 //
 //   COPY public."users" ("id", "email") FROM stdin;
@@ -25,7 +26,9 @@ use anyhow::{anyhow, bail, Context};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 /// Bumped when the layout changes in a way an older reader cannot handle.
-pub const FORMAT_VERSION: u32 = 1;
+/// Format 2 requires the SQLx checksum. Older readers must reject the file
+/// before interpreting the new baseline as a different version 1 schema.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// COPY rows are forwarded in chunks of about this size.
 const DATA_CHUNK_BYTES: usize = 64 * 1024;
@@ -40,15 +43,17 @@ pub struct Header {
     pub format: u32,
     pub server_version: String,
     pub migration_version: i64,
+    pub migration_checksum: String,
     pub created_at: DateTime<Utc>,
 }
 
 pub fn header_text(header: &Header) -> String {
     format!(
-        "-- Xenon Sync backup\n-- format: {}\n-- server_version: {}\n-- migration_version: {}\n-- created_at: {}\n\n",
+        "-- Xenon Sync backup\n-- format: {}\n-- server_version: {}\n-- migration_version: {}\n-- migration_checksum: {}\n-- created_at: {}\n\n",
         header.format,
         header.server_version,
         header.migration_version,
+        header.migration_checksum,
         header.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
     )
 }
@@ -136,6 +141,7 @@ struct HeaderParts {
     format: Option<u32>,
     server_version: Option<String>,
     migration_version: Option<i64>,
+    migration_checksum: Option<String>,
     created_at: Option<DateTime<Utc>>,
 }
 
@@ -148,6 +154,9 @@ impl HeaderParts {
                 "backup uses format {format}, newer than this server understands ({FORMAT_VERSION}); use a newer Xenon Sync server to restore it"
             );
         }
+        if format != FORMAT_VERSION {
+            bail!("unknown backup format {format}");
+        }
         Ok(Header {
             format,
             server_version: self
@@ -157,6 +166,10 @@ impl HeaderParts {
             migration_version: self
                 .migration_version
                 .ok_or_else(|| missing("migration_version"))?,
+            migration_checksum: self
+                .migration_checksum
+                .clone()
+                .ok_or_else(|| missing("migration_checksum"))?,
             created_at: self.created_at.ok_or_else(|| missing("created_at"))?,
         })
     }
@@ -318,6 +331,8 @@ pub fn parse<R: BufRead>(
                         .parse()
                         .map_err(|_| anyhow!("migration version {value:?} is not a number"))?,
                 );
+            } else if let Some(value) = comment.strip_prefix("migration_checksum: ") {
+                header_parts.migration_checksum = Some(value.to_string());
             } else if let Some(value) = comment.strip_prefix("created_at: ") {
                 header_parts.created_at = Some(
                     DateTime::parse_from_rfc3339(value)
@@ -401,7 +416,8 @@ mod tests {
         Header {
             format: FORMAT_VERSION,
             server_version: "1.0.0".into(),
-            migration_version: 3,
+            migration_version: 1,
+            migration_checksum: "YWJj".into(),
             created_at: Utc.with_ymd_and_hms(2026, 11, 13, 3, 0, 0).unwrap(),
         }
     }
@@ -538,13 +554,17 @@ mod tests {
     #[test]
     fn rejects_a_bad_or_newer_header() {
         let body = good_body().replacen("stdin;\n\n", "stdin;\n", 1);
-        let newer = good_script().replace("-- format: 1", "-- format: 2");
+        let newer = good_script().replace("-- format: 2", "-- format: 999");
         assert!(parse_str(&newer)
             .unwrap_err()
             .to_string()
             .contains("newer than this server"));
-        let no_version = good_script().replace("-- migration_version: 3\n", "");
+        let unknown = good_script().replace("-- format: 2", "-- format: 0");
+        assert!(parse_str(&unknown).is_err(), "unknown backup format");
+        let no_version = good_script().replace("-- migration_version: 1\n", "");
         assert!(parse_str(&no_version).is_err());
+        let no_checksum = good_script().replace("-- migration_checksum: YWJj\n", "");
+        assert!(parse_str(&no_checksum).is_err());
         assert!(parse_str(&body).is_err(), "a body without a header");
     }
 

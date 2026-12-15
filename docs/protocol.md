@@ -1358,9 +1358,7 @@ spare. A client ignores rules of a `kind` it doesn't know.
   `envelope: null`, meaning "no rules"; its first save writes an envelope. It
   cannot be deleted. It is created with the account, and every device is
   assigned to it when it registers (by either registration route); it can be
-  unassigned like any other ruleset. The migration that introduced rulesets
-  created an empty Default for every existing account and assigned every active
-  device to it, so nothing changes until a ruleset gets rules.
+  unassigned like any other ruleset.
 - Assignments of a revoked device are removed. Rulesets and assignments are
   removed with the account.
 - An account may have at most 100 rulesets, the Default included.
@@ -1492,9 +1490,9 @@ is repeated.
 
 An extension older than the first release with rulesets does not fetch them and
 **does not enforce them**. The dashboard shows each device's extension version
-and flags assigned devices that are too old or whose version is unknown. The
-migration, the endpoints and the version flag are additive; an old extension
-keeps working against a server with rulesets.
+and flags assigned devices that are too old or whose version is unknown.
+The endpoints and version flag are additive, so an old extension keeps
+working against a server with rulesets.
 
 ## 18. Sync profiles
 

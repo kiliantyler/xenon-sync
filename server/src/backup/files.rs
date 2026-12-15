@@ -1,8 +1,8 @@
 // Backup file names and the folder they live in.
 //
-//   xenonsync-backup-20261113T030000Z.sql.zst.age              scheduled
-//   xenonsync-backup-20261113T030000Z-manual.sql.zst.age       `backup-now`
-//   xenonsync-backup-20261113T030000Z-prerestore.sql.zst.age   safety copy
+//   xenonsync-backup-v2-20261113T030000Z.sql.zst.age              scheduled
+//   xenonsync-backup-v2-20261113T030000Z-manual.sql.zst.age       `backup-now`
+//   xenonsync-backup-v2-20261113T030000Z-prerestore.sql.zst.age   safety copy
 //
 // The folder is the only state the scheduler keeps, so nothing but a name
 // that matches exactly is ever read, listed or deleted: foreign files and
@@ -10,10 +10,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 
-pub const PREFIX: &str = "xenonsync-backup-";
+// Only files in the current format count for catch-up, restore and retention.
+static PREFIX: LazyLock<String> =
+    LazyLock::new(|| format!("xenonsync-backup-v{}-", super::script::FORMAT_VERSION));
 pub const SUFFIX: &str = ".sql.zst.age";
 pub const PARTIAL_SUFFIX: &str = ".partial";
 
@@ -60,7 +63,8 @@ pub struct BackupFile {
 
 pub fn file_name(created_at: DateTime<Utc>, kind: Kind) -> String {
     format!(
-        "{PREFIX}{}{}{SUFFIX}",
+        "{}{}{}{SUFFIX}",
+        PREFIX.as_str(),
         created_at.format(TIMESTAMP_FORMAT),
         kind.name_marker()
     )
@@ -69,7 +73,7 @@ pub fn file_name(created_at: DateTime<Utc>, kind: Kind) -> String {
 /// Reads the time and kind out of a backup file name. `None` for any other
 /// name, including `.partial` files.
 pub fn parse_file_name(name: &str) -> Option<(DateTime<Utc>, Kind)> {
-    let rest = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    let rest = name.strip_prefix(PREFIX.as_str())?.strip_suffix(SUFFIX)?;
     if rest.len() < TIMESTAMP_LEN || !rest.is_char_boundary(TIMESTAMP_LEN) {
         return None;
     }
@@ -150,7 +154,7 @@ pub fn prune(dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
     Ok(removed)
 }
 
-/// Deletes `xenonsync-backup-*.partial` files: what a run that crashed left
+/// Deletes `xenonsync-backup-v2-*.partial` files: what a run that crashed left
 /// behind. Callers hold the backup lock, so no live run is writing one.
 pub fn remove_partials(dir: &Path) -> io::Result<usize> {
     let mut removed = 0;
@@ -159,7 +163,9 @@ pub fn remove_partials(dir: &Path) -> io::Result<usize> {
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.starts_with(PREFIX) && name.ends_with(PARTIAL_SUFFIX) && entry.metadata()?.is_file()
+        if name.starts_with(PREFIX.as_str())
+            && name.ends_with(PARTIAL_SUFFIX)
+            && entry.metadata()?.is_file()
         {
             fs::remove_file(entry.path())?;
             removed += 1;
@@ -206,7 +212,7 @@ mod tests {
         }
         assert_eq!(
             file_name(at(3, 0, 0), Kind::Scheduled),
-            "xenonsync-backup-20261113T030000Z.sql.zst.age"
+            "xenonsync-backup-v2-20261113T030000Z.sql.zst.age"
         );
     }
 
@@ -214,13 +220,13 @@ mod tests {
     fn foreign_and_partial_names_are_not_backups() {
         for name in [
             "notes.txt",
-            "xenonsync-backup-20261113T030000Z.sql.zst.age.partial",
-            "xenonsync-backup-20261113T030000Z.sql.zst",
-            "xenonsync-backup-20261113T030000Z-other.sql.zst.age",
-            "xenonsync-backup-2026-11-13.sql.zst.age",
-            "xenonsync-backup-20261313T030000Z.sql.zst.age",
-            "xenonsync-backup-.sql.zst.age",
-            "xenonsync-backup-éééééééééééééééé.sql.zst.age",
+            "xenonsync-backup-v2-20261113T030000Z.sql.zst.age.partial",
+            "xenonsync-backup-v2-20261113T030000Z.sql.zst",
+            "xenonsync-backup-v2-20261113T030000Z-other.sql.zst.age",
+            "xenonsync-backup-v2-2026-11-13.sql.zst.age",
+            "xenonsync-backup-v2-20261313T030000Z.sql.zst.age",
+            "xenonsync-backup-v2-.sql.zst.age",
+            "xenonsync-backup-v2-éééééééééééééééé.sql.zst.age",
             "other-backup-20261113T030000Z.sql.zst.age",
         ] {
             assert_eq!(parse_file_name(name), None, "{name}");
