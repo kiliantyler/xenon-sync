@@ -1,13 +1,9 @@
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 use xenon_sync_server::config::Config;
 use xenon_sync_server::housekeeping;
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -48,22 +44,7 @@ fn test_config() -> Config {
 }
 
 fn state_for(pool: PgPool) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, test_config())
 }
 
 async fn create_user(pool: &PgPool, email: &str) -> Uuid {
@@ -201,22 +182,7 @@ async fn tombstone_exists(pool: &PgPool, id: i64) -> bool {
 async fn prunes_ephemeral_tombstones_past_retention_but_spares_bookmarks(pool: PgPool) {
     let mut config = test_config();
     config.ephemeral_tombstone_retention_secs = 60 * 60 * 24 * 30; // 30 days
-    let state = AppState {
-        db: pool.clone(),
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool.clone(), config);
 
     let user_id = create_user(&pool, "tombstone-user@example.com").await;
 
@@ -267,22 +233,7 @@ async fn prunes_ephemeral_tombstones_past_retention_but_spares_bookmarks(pool: P
 async fn prunes_device_credentials_past_their_retention_grace_period(pool: PgPool) {
     let mut config = test_config();
     config.device_credential_retention_secs = 60 * 60 * 24 * 7; // 7 days
-    let state = AppState {
-        db: pool.clone(),
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool.clone(), config);
 
     let user_id = create_user(&pool, "cred-user@example.com").await;
     let device_id = create_device(&pool, user_id, "Laptop").await;
@@ -324,22 +275,7 @@ async fn prunes_web_sessions_once_expired(pool: PgPool) {
 async fn prunes_audit_logs_past_retention_window(pool: PgPool) {
     let mut config = test_config();
     config.audit_log_retention_secs = 60 * 60 * 24 * 90; // 90 days
-    let state = AppState {
-        db: pool.clone(),
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool.clone(), config);
 
     let user_id = create_user(&pool, "audit-user@example.com").await;
 
@@ -464,22 +400,7 @@ async fn housekeeping_respects_per_pass_cap_and_orders_oldest_first(pool: PgPool
 async fn housekeeping_cooperative_yield_allows_concurrent_pool_queries(pool: PgPool) {
     let mut config = test_config();
     config.audit_log_retention_secs = 60 * 60 * 24 * 90; // 90 days
-    let state = AppState {
-        db: pool.clone(),
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool.clone(), config);
     let user_id = create_user(&pool, "yield-user@example.com").await;
 
     // 15,000 expired logs = 3 chunks, so the loop runs several chunks.

@@ -900,8 +900,16 @@ the server, in order, per operation:
    `historyVisit` (including `bulkImport`) is always an origination, so
    this passes for any fresh bulk `objectId`.
 
-Only after all checks pass is the operation durably inserted with a fresh
-`server_cursor` inside the same transaction that returns success.
+8. On the custom Rust server, an account already at its storage cap rejects
+   new operations with `storage_quota_exceeded`. The server serializes
+   batches per account before reading usage. A batch admitted below the cap
+   can cross it. A concurrent batch then sees the committed charge.
+
+The server checks that the device is still active and commits accepted
+operations, their fresh cursors, sequence changes, tombstones and usage in
+one transaction. A rollback emits no change hint. After a lost response,
+replaying a committed operation returns `duplicate` even at quota, without
+another charge, cursor or hint.
 
 ### 10.3 Snapshot
 

@@ -17,10 +17,10 @@ use futures::TryStreamExt;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::mpsc;
 
-use crate::backup::catalog::{self, Catalog};
+use super::catalog::{self, Catalog};
+use super::script::{self, Header, FORMAT_VERSION};
 use crate::backup::files::{self, Kind};
 use crate::backup::pipeline;
-use crate::backup::script::{self, Header, FORMAT_VERSION};
 use crate::config::BackupConfig;
 
 /// Postgres advisory lock held by the transaction of a running backup, so
@@ -166,7 +166,7 @@ async fn produce(
             format: FORMAT_VERSION,
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             migration_version,
-            migration_checksum: crate::database::backup_schema().1,
+            migration_checksum: super::backup_schema().1,
             created_at,
         }),
     )

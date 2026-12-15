@@ -550,6 +550,11 @@ column is set (nothing in the API sets it today). `GET` and `PATCH
 account column, as `requireEncryption`, which is what the dashboard's Security
 page shows.
 
+For a nonempty upload the PostgreSQL adapter checks the active device and
+reads the account encryption requirement inside the append transaction.
+The shared upload policy checks the envelope version. Payloads, restore
+points and wrapped keys remain opaque during storage, backup and restore.
+
 ---
 
 ## 8. Limit: the Web Dashboard

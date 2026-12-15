@@ -15,8 +15,12 @@ use std::sync::LazyLock;
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 // Only files in the current format count for catch-up, restore and retention.
-static PREFIX: LazyLock<String> =
-    LazyLock::new(|| format!("xenonsync-backup-v{}-", super::script::FORMAT_VERSION));
+static PREFIX: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "xenonsync-backup-v{}-",
+        crate::database::BACKUP_FORMAT_VERSION
+    )
+});
 pub const SUFFIX: &str = ".sql.zst.age";
 pub const PARTIAL_SUFFIX: &str = ".partial";
 

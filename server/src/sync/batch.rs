@@ -1,0 +1,316 @@
+//! Upload policy applied to the account state read in one transaction.
+use super::{model::OperationIn, vocabulary};
+use chrono::{Timelike, Utc};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+pub(super) const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
+/// Payload cap for a historyVisit/bulkImport op (docs/protocol.md §8.3). One
+/// op carries many encrypted visit segments that the server can't inspect.
+const MAX_BULK_HISTORY_PAYLOAD_BYTES: usize = 96 * 1024 * 1024;
+/// Max `visitCount` on one `bulkImport` op. A sanity bound so one op can't
+/// inflate the history count by an absurd amount.
+const MAX_VISIT_COUNT_PER_OP: i64 = 1_000_000;
+/// Ceiling on `visitHours`' entry count per op (docs/protocol.md §8.3.2) —
+/// a `bulkImport` chunk spans at most `BULK_SEGMENT_VISITS`-scale visits
+/// (extension/src/history/bulk.ts) collected within one import window, so
+/// even a chunk spanning years of hourly buckets stays far under this; it
+/// exists only as a sanity bound against a malformed or hostile payload.
+const MAX_VISIT_HOURS_ENTRIES: usize = 100_000;
+
+/// Outcome for each op after validation. `Accept` stores an index instead of
+/// a reference so the write loop can mutate the op.
+pub(crate) enum Decision {
+    Duplicate,
+    Rejected(&'static str),
+    Accept(usize),
+}
+
+/// Facts read under the account lock. One decision pass covers every write
+/// in this batch, including references to objects it creates itself.
+pub(crate) struct BatchContext {
+    pub user_id: Uuid,
+    pub existing: HashMap<Uuid, Uuid>,
+    pub known_bulk: HashSet<Uuid>,
+    pub owned: HashSet<(String, Uuid)>,
+    pub persisted_last_seq: i64,
+    pub require_encryption: bool,
+    pub storage_quota_exceeded: bool,
+}
+
+impl BatchContext {
+    pub(crate) fn decide(self, ops: &[OperationIn]) -> (Vec<Decision>, i64) {
+        let Self {
+            user_id,
+            existing,
+            known_bulk,
+            owned,
+            persisted_last_seq,
+            require_encryption,
+            storage_quota_exceeded,
+        } = self;
+        let mut last_seq = persisted_last_seq;
+        let mut decisions: Vec<Decision> = Vec::with_capacity(ops.len());
+        let mut originated_in_batch: HashSet<(String, Uuid)> = HashSet::new();
+
+        for (op_index, op) in ops.iter().enumerate() {
+            if let Some(&owner_id) = existing.get(&op.operation_id) {
+                // Same-user replay reads as `Duplicate`, as before. An id
+                // already owned by a *different* user is a conflict, not a
+                // duplicate: reporting it as `Duplicate` would let one account
+                // probe whether another account has used a given operation id
+                // (existence oracle) and would silently drop this op instead of
+                // this user's data ever landing, since the id can't be reused
+                // (global UNIQUE, migration `0001_init.sql`).
+                if owner_id == user_id {
+                    decisions.push(Decision::Duplicate);
+                } else {
+                    decisions.push(Decision::Rejected("operation_id_conflict"));
+                }
+                continue;
+            }
+            // Bulk history permanent dedup (see `known_bulk` above): checked
+            // before every other validation, including the device-sequence
+            // checks below, so a retry that reserved a fresh `device_sequence`
+            // still reads as `Duplicate` instead of `Accept`. Also matches
+            // against `originated_in_batch`, which by the time this op is
+            // reached already holds every bulk object *this same batch* has
+            // accepted (a batch resending the same chunk twice, however
+            // unlikely, must not double-accept it either).
+            if op.is_bulk_history_import()
+                && (known_bulk.contains(&op.object_id)
+                    || originated_in_batch.contains(&(op.object_type.clone(), op.object_id)))
+            {
+                decisions.push(Decision::Duplicate);
+                continue;
+            }
+            if let Err(reason) = check_op_shape(op, require_encryption) {
+                decisions.push(Decision::Rejected(reason));
+                continue;
+            }
+            if op.device_sequence < 1 {
+                decisions.push(Decision::Rejected("invalid_device_sequence"));
+                continue;
+            }
+            if op.device_sequence <= last_seq {
+                // At or below the pre-batch sequence: this op was already
+                // accepted, so report `Duplicate`. Sequences are never reused
+                // (docs/protocol.md §4.1), so this holds even if compaction has
+                // deleted the original row.
+                //
+                // Otherwise it's only out of order within this batch, which is
+                // a client bug: reject with `sequence_out_of_order`.
+                if op.device_sequence <= persisted_last_seq {
+                    decisions.push(Decision::Duplicate);
+                } else {
+                    decisions.push(Decision::Rejected("sequence_out_of_order"));
+                }
+                continue;
+            }
+
+            let is_origination =
+                vocabulary::is_origination_operation(&op.object_type, &op.operation_type);
+            if !is_origination {
+                let key = (op.object_type.clone(), op.object_id);
+                if !owned.contains(&key) && !originated_in_batch.contains(&key) {
+                    decisions.push(Decision::Rejected("object_not_found"));
+                    continue;
+                }
+            }
+            if storage_quota_exceeded {
+                decisions.push(Decision::Rejected("storage_quota_exceeded"));
+                continue;
+            }
+
+            last_seq = op.device_sequence;
+            if is_origination {
+                originated_in_batch.insert((op.object_type.clone(), op.object_id));
+            }
+            decisions.push(Decision::Accept(op_index));
+        }
+
+        (decisions, last_seq)
+    }
+}
+
+/// Payloads at or below this size are exempt from the density check below:
+/// even at the worst-case 32-bytes-per-node amplification, a payload this
+/// small can't blow past a few MB once parsed downstream (snapshot,
+/// compaction, download).
+const DENSITY_CHECK_THRESHOLD_BYTES: usize = 64 * 1024;
+
+/// Above `DENSITY_CHECK_THRESHOLD_BYTES`, reject a payload whose JSON node
+/// count exceeds one per this many raw bytes. A real encrypted envelope or
+/// bulk-import segment list is mostly base64/string content, at well under
+/// this density; a crafted `[0,0,0,…]` array is far above it (one node per
+/// 2 input bytes) and is exactly what SEC-02 amplifies 16x once parsed into
+/// a `serde_json::Value` DOM downstream.
+const MIN_BYTES_PER_JSON_NODE: usize = 8;
+
+/// Single-pass scan of raw JSON text (no parsing, no allocation) counting
+/// "node starts": each `[`, `{` and `,` outside of a string literal. This
+/// is a cheap upper-bound proxy for the number of `serde_json::Value` nodes
+/// a full parse would allocate, without doing that parse.
+fn json_node_density_too_high(raw: &str) -> bool {
+    if raw.len() <= DENSITY_CHECK_THRESHOLD_BYTES {
+        return false;
+    }
+    let mut nodes: usize = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &b in raw.as_bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' | b',' => nodes += 1,
+            _ => {}
+        }
+    }
+    nodes > raw.len() / MIN_BYTES_PER_JSON_NODE
+}
+
+/// Checks one op's shape: vocabulary, encryption, payload size, and the
+/// `visitCount`/`visitHours` fields (docs/protocol.md §6, §8.3, §8.3.2).
+/// Uses no DB or batch state, so `process_batch` runs it after the
+/// duplicate checks and before the sequence and ownership checks. Returns
+/// the rejection reason.
+fn check_op_shape(op: &OperationIn, require_encryption: bool) -> Result<(), &'static str> {
+    if !vocabulary::is_known_object_type(&op.object_type) {
+        return Err("unknown_object_type");
+    }
+    if !vocabulary::allowed_operation_types(&op.object_type).contains(&op.operation_type.as_str()) {
+        return Err("unknown_operation_type");
+    }
+    if op.encryption_version < 0 {
+        return Err("invalid_encryption_version");
+    }
+    if op.encryption_version == 0 && require_encryption {
+        return Err("encryption_required");
+    }
+    // `payload` was deserialized as a `RawValue` (not parsed into a `Value`
+    // DOM), so `.get()` is the exact original JSON text and its byte length
+    // is the exact wire size, computed with no allocation (SEC-02).
+    let payload_text = op.payload.get();
+    let payload_size = payload_text.len();
+    let is_bulk_history = op.is_bulk_history_import();
+    let payload_cap = if is_bulk_history {
+        MAX_BULK_HISTORY_PAYLOAD_BYTES
+    } else {
+        MAX_PAYLOAD_BYTES
+    };
+    if payload_size > payload_cap {
+        return Err("payload_too_large");
+    }
+    // Bounds the amplification a later full parse (snapshot, compaction,
+    // download) can produce, before any such parse happens (SEC-02).
+    if json_node_density_too_high(payload_text) {
+        return Err("payload_too_dense");
+    }
+    // bulkImport needs visitCount >= 1; other ops may not set it
+    // (docs/protocol.md §8.3). The segments themselves are opaque.
+    if is_bulk_history {
+        match op.visit_count {
+            Some(n) if (1..=MAX_VISIT_COUNT_PER_OP).contains(&n) => {}
+            Some(n) if n >= 1 => return Err("visit_count_too_large"),
+            _ => return Err("bulk_import_missing_count"),
+        }
+    } else if op.visit_count.is_some() {
+        return Err("unexpected_visit_count");
+    }
+    // Hourly visit-count buckets (docs/protocol.md §8.3.2): `visitHours`
+    // is required on `historyVisit` ops and illegal on any other, and its shape depends on
+    // whether this op is a `bulkImport` chunk (entries must sum to
+    // `visitCount`, already validated `Some(1..=MAX_VISIT_COUNT_PER_OP)`
+    // above) or a single `visit` (exactly one entry, value 1 — a live
+    // visit is always exactly one visit in exactly one hour). Checked
+    // alongside the `visitCount` checks above, in the same reject-early
+    // style, so a malformed histogram never reaches `process_batch`'s
+    // write path.
+    if op.object_type != "historyVisit" {
+        if op.visit_hours.is_some() {
+            return Err("unexpected_visit_hours");
+        }
+    } else {
+        let Some(hours) = &op.visit_hours else {
+            return Err("missing_visit_hours");
+        };
+        if hours.len() > MAX_VISIT_HOURS_ENTRIES {
+            return Err("invalid_visit_hours");
+        }
+        let future_ceiling = Utc::now() + chrono::Duration::days(1);
+        let all_valid = hours.iter().all(|(hour, count)| {
+            hour.minute() == 0
+                && hour.second() == 0
+                && hour.nanosecond() == 0
+                && *hour <= future_ceiling
+                && *count >= 1
+        });
+        if !all_valid {
+            return Err("invalid_visit_hours");
+        }
+        let sum = match hours
+            .values()
+            .try_fold(0i64, |acc, count| acc.checked_add(*count))
+        {
+            Some(sum) => sum,
+            None => return Err("invalid_visit_hours"),
+        };
+        let mismatch = match op.operation_type.as_str() {
+            "bulkImport" => Some(sum) != op.visit_count,
+            "visit" => hours.len() != 1 || sum != 1,
+            _ => false,
+        };
+        if mismatch {
+            return Err("visit_hours_mismatch");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod json_node_density_tests {
+    use super::*;
+
+    #[test]
+    fn small_payloads_are_never_flagged() {
+        let dense = format!("[{}]", "0,".repeat(1000));
+        assert!(dense.len() <= DENSITY_CHECK_THRESHOLD_BYTES);
+        assert!(!json_node_density_too_high(&dense));
+    }
+
+    #[test]
+    fn a_large_dense_array_is_flagged() {
+        // One node (`,`) every 2 bytes, well past the large-body threshold.
+        let dense = format!("[{}]", "0,".repeat(100_000));
+        assert!(dense.len() > DENSITY_CHECK_THRESHOLD_BYTES);
+        assert!(json_node_density_too_high(&dense));
+    }
+
+    #[test]
+    fn a_large_realistic_envelope_is_not_flagged() {
+        // A big base64-ish string body: one node total, far below the
+        // density threshold no matter how large it grows.
+        let body = "A".repeat(200_000);
+        let envelope = format!(r#"{{"v":1,"ciphertext":"{body}"}}"#);
+        assert!(envelope.len() > DENSITY_CHECK_THRESHOLD_BYTES);
+        assert!(!json_node_density_too_high(&envelope));
+    }
+
+    #[test]
+    fn commas_inside_strings_are_not_counted() {
+        // A dense-looking string that isn't actually structural JSON.
+        let body = "0,".repeat(100_000);
+        let quoted = format!(r#"{{"blob":"{body}"}}"#);
+        assert!(quoted.len() > DENSITY_CHECK_THRESHOLD_BYTES);
+        assert!(!json_node_density_too_high(&quoted));
+    }
+}

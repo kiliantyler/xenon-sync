@@ -12,7 +12,7 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/", get(get_settings).patch(update_settings))
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
     pub sync_bookmarks: bool,
@@ -38,20 +38,7 @@ async fn get_settings(
         &user.rate_limit_key,
     )?;
 
-    let settings = sqlx::query_as!(
-        UserSettings,
-        r#"
-        SELECT sync_bookmarks, sync_history, sync_tabs, sync_tab_groups, sync_extensions,
-               tab_restore_policy, history_retention, require_encryption,
-               extension_storage_allowlist, extension_storage_denylist,
-               restore_points_automatic
-        FROM user_settings WHERE user_id = $1
-        "#,
-        user.user_id
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(AppError::NotFound)?;
+    let settings = state.db.settings(user.user_id).await?;
 
     Ok(Json(with_effective_encryption(settings, &state)))
 }
@@ -103,38 +90,7 @@ async fn update_settings(
         }
     }
 
-    let settings = sqlx::query_as!(
-        UserSettings,
-        r#"
-        UPDATE user_settings SET
-            sync_bookmarks = COALESCE($2, sync_bookmarks),
-            sync_history = COALESCE($3, sync_history),
-            sync_tabs = COALESCE($4, sync_tabs),
-            sync_tab_groups = COALESCE($5, sync_tab_groups),
-            sync_extensions = COALESCE($6, sync_extensions),
-            tab_restore_policy = COALESCE($7, tab_restore_policy),
-            history_retention = COALESCE($8, history_retention),
-            restore_points_automatic = COALESCE($9, restore_points_automatic),
-            updated_at = now()
-        WHERE user_id = $1
-        RETURNING sync_bookmarks, sync_history, sync_tabs, sync_tab_groups, sync_extensions,
-                  tab_restore_policy, history_retention, require_encryption,
-                  extension_storage_allowlist, extension_storage_denylist,
-                  restore_points_automatic
-        "#,
-        user.user_id,
-        req.sync_bookmarks,
-        req.sync_history,
-        req.sync_tabs,
-        req.sync_tab_groups,
-        req.sync_extensions,
-        req.tab_restore_policy,
-        req.history_retention,
-        req.restore_points_automatic,
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(AppError::NotFound)?;
+    let settings = state.db.update_settings(user.user_id, req).await?;
 
     crate::audit::log(&state, Some(user.user_id), None, "settings_updated").await;
 

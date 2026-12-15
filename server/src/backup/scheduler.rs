@@ -91,14 +91,11 @@ pub fn spawn(state: AppState) {
 
             let mut ok = true;
             run_pass("backup", async {
-                ok = crate::backup::run_audited(
-                    &state.db,
-                    &state.config.backup,
-                    Kind::Scheduled,
-                    Utc::now(),
-                )
-                .await
-                .is_ok();
+                ok = state
+                    .db
+                    .run_backup(&state.config.backup, Kind::Scheduled, Utc::now())
+                    .await
+                    .is_ok();
             })
             .await;
             retry_at = if ok {
@@ -139,7 +136,9 @@ pub async fn catch_up(state: &AppState, cron: &Cron, now: DateTime<Utc>) -> bool
         return true;
     }
     tracing::info!("backup: a scheduled run was missed, running one now");
-    crate::backup::run_audited(&state.db, config, Kind::Scheduled, now)
+    state
+        .db
+        .run_backup(config, Kind::Scheduled, now)
         .await
         .is_ok()
 }

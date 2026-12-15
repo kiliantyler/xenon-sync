@@ -6,9 +6,8 @@ use std::io::Write;
 
 use anyhow::Context;
 use chrono::Utc;
-use sqlx::ConnectOptions;
 
-use crate::backup::{self, files, restore};
+use crate::backup::{self, files};
 use crate::config::Config;
 use crate::database;
 
@@ -18,7 +17,9 @@ pub async fn backup_now(config: &Config) -> anyhow::Result<()> {
     backup.key()?;
     backup::check_dir_writable(&backup.dir)?;
     let db = database::connect(config).await?;
-    let outcome = backup::run_audited(&db, backup, files::Kind::Manual, Utc::now()).await?;
+    let outcome = db
+        .run_backup(backup, files::Kind::Manual, Utc::now())
+        .await?;
     println!(
         "Wrote {} ({}, {} rows in {} tables).",
         outcome.path.display(),
@@ -61,15 +62,7 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
     // start.
     backup::check_dir_writable(&backup.dir)?;
 
-    let options: sqlx::postgres::PgConnectOptions = config
-        .database_url
-        .parse()
-        .context("DATABASE_URL is not a valid Postgres address")?;
-    let options = options.log_statements(tracing::log::LevelFilter::Off);
-    restore::ensure_no_other_sessions(&options).await?;
-
-    let db = database::connect(config).await?;
-    let report = restore::run(&db, backup, file, Utc::now(), |preview| {
+    let report = database::restore_backup(config, file, |preview| {
         println!("Backup:  {}", preview.file.display());
         println!(
             "         taken {} by server {}, schema version {}, {} rows",
@@ -107,7 +100,7 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
     println!(
         "Start the server again. Devices resync on their own; sessions and passwords are those of the backup."
     );
-    db.close().await;
+
     Ok(())
 }
 

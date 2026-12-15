@@ -71,14 +71,16 @@ See `docs/protocol.md` §7. Device credentials:
   invalidated the moment a new one is issued), bound to `deviceId`, never
   logged, revocable independently of the account.
 - Device revocation immediately invalidates all outstanding access/refresh
-  tokens for that device (checked via `devices.revoked_at` on every
-  request, not just at token issuance). It can be done from the dashboard
+  tokens for that device. Each request checks the device grant, which may
+  be cached. A nonempty sync upload also locks and rechecks the active
+  device in the append transaction. Revocation can be done from the dashboard
   (`POST /devices/:id/revoke`, session plus CSRF token) or by the device
   itself (`POST /devices/self/revoke`, authenticated with its own bearer
   token), which is what the extension's Disconnect does, so a disconnected
-  device doesn't linger on the account. Both revoke the device row and every
-  credential, update the in-memory revocation cache at once, and close the
-  device's WebSocket.
+  device doesn't linger on the account. Both paths and revocation after
+  refresh-token reuse revoke the device and its credentials and remove
+  ruleset assignments in one transaction. After commit the server updates
+  the revocation cache and closes the device's WebSocket.
 
 ### 1.3 WebSocket authentication
 

@@ -6,9 +6,7 @@ use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 use xenon_sync_server::audit;
 use xenon_sync_server::config::Config;
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -47,22 +45,7 @@ fn test_config() -> Config {
 }
 
 fn state_for(pool: PgPool) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, test_config())
 }
 
 /// In-memory `tracing` writer so tests can check log output without a

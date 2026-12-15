@@ -68,20 +68,8 @@ fn harness_for_with_cache(
     device_revocation_cache: Arc<dashmap::DashMap<Uuid, (Instant, bool)>>,
 ) -> Harness {
     let state = AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(xenon_sync_server::middleware::rate_limit::RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
         device_revocation_cache,
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
+        ..AppState::new(pool, config)
     };
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),

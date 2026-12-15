@@ -16,7 +16,6 @@ use xenon_sync_server::middleware::rate_limit::{
     RateLimitPartition, RateLimiter, LOGIN_EMAIL_LIMIT, TOKEN_REFRESH_IP_LIMIT, TOKEN_REFRESH_LIMIT,
 };
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -55,22 +54,7 @@ fn test_config() -> Config {
 }
 
 fn server_for_config(pool: PgPool, config: Config) -> TestServer {
-    let state = AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, config);
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
         save_cookies: true,
@@ -458,22 +442,7 @@ async fn change_password_revokes_other_web_sessions_but_not_the_current_one(pool
     // separate `server_for(pool)` calls would each get their own in-memory
     // cache, which would mask a real revocation behind a stale local cache
     // entry rather than actually exercising it.
-    let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, test_config());
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
         save_cookies: true,
@@ -682,20 +651,8 @@ async fn saturated_untrusted_partition_does_not_block_authenticated_device_refre
     config.behind_proxy = true;
     let rate_limiter = Arc::new(RateLimiter::new());
     let state = AppState {
-        db: pool,
-        config: Arc::new(config),
         rate_limiter: Arc::clone(&rate_limiter),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
+        ..AppState::new(pool, config)
     };
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
@@ -893,22 +850,7 @@ async fn reused_refresh_token_outside_grace_window_revokes_device(pool: PgPool) 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
-    let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, test_config());
     let web_session_cache = Arc::clone(&state.web_session_cache);
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
@@ -979,22 +921,7 @@ async fn web_session_is_cached_and_invalidated_on_revocation(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn logout_immediately_evicts_from_web_session_cache(pool: PgPool) {
-    let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, test_config());
     let web_session_cache = Arc::clone(&state.web_session_cache);
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
@@ -1041,22 +968,7 @@ async fn logout_immediately_evicts_from_web_session_cache(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
-    let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, test_config());
     let web_session_cache = Arc::clone(&state.web_session_cache);
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
@@ -1098,22 +1010,7 @@ async fn expired_cache_entry_revalidates_against_database(pool: PgPool) {
 /// even if the cookie is never used again.
 #[sqlx::test(migrations = "./migrations")]
 async fn stale_cache_entry_is_removed_by_sweep(pool: PgPool) {
-    let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, test_config());
     let web_session_cache = Arc::clone(&state.web_session_cache);
     let test_server_config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::database::Database;
 use dashmap::DashMap;
-use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ pub type WebSessionCache = DashMap<String, (Instant, Option<(Uuid, String)>)>;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub db: PgPool,
+    pub db: Database,
     pub config: Arc<Config>,
     pub rate_limiter: Arc<RateLimiter>,
     pub ws_registry: Arc<ConnectionRegistry>,
@@ -57,5 +57,22 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn notifications(&self) -> &dyn crate::notifications::Notifications {
         self.ws_registry.as_ref()
+    }
+
+    pub fn new(db: impl Into<Database>, config: Config) -> Self {
+        Self {
+            db: db.into(),
+            config: Arc::new(config),
+            rate_limiter: Arc::new(RateLimiter::new()),
+            ws_registry: Arc::new(ConnectionRegistry::new()),
+            last_seen_cache: Arc::new(DashMap::new()),
+            device_revocation_cache: Arc::new(DashMap::new()),
+            web_session_cache: Arc::new(DashMap::new()),
+            upload_locks: Arc::new(DashMap::new()),
+            snapshot_semaphore: Arc::new(Semaphore::new(
+                crate::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
+            )),
+            argon2_semaphore: Arc::new(Semaphore::new(crate::crypto::ARGON2_CONCURRENCY_LIMIT)),
+        }
     }
 }

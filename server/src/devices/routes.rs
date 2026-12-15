@@ -13,10 +13,7 @@ use crate::auth::extractors::{
     write_device_revocation_cache_entry, AuthenticatedDevice, CsrfProtectedUser,
 };
 use crate::auth::request_email;
-use crate::crypto::{
-    generate_opaque_token, hash_password_async, hash_token, validate_auth_key,
-    verify_password_async,
-};
+use crate::crypto::{hash_password_async, hash_token, validate_auth_key, verify_password_async};
 use crate::error::{AppError, AppResult};
 use crate::middleware::client_ip::{client_ip, rate_limit_ip_key};
 use crate::middleware::rate_limit::{
@@ -26,7 +23,7 @@ use crate::middleware::rate_limit::{
 use crate::notifications::Delivery;
 use crate::state::AppState;
 
-use super::model::{DeviceListEntry, DevicePublic};
+use super::model::{DeviceListEntry, DevicePublic, NewDevice};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -201,14 +198,9 @@ async fn register_device(
     let email = request_email(&req.email)?;
     enforce(&state.rate_limiter, DEVICE_REGISTER_EMAIL_LIMIT, &email)?;
 
-    let user = sqlx::query!(
-        "SELECT id, password_hash, wrapped_account_key, account_key_version FROM users WHERE email = $1",
-        email
-    )
-    .fetch_optional(&state.db)
-    .await?;
+    let user = state.db.login_account(&email).await?;
 
-    let Some(user) = user else {
+    let Some((user, password_hash)) = user else {
         // Hash anyway so timing doesn't reveal whether the email exists.
         let _ = hash_password_async(
             "dummy-to-equalize-timing".to_string(),
@@ -219,12 +211,10 @@ async fn register_device(
         return Err(AppError::Unauthorized);
     };
 
-    if !verify_password_async(req.auth_key, user.password_hash, &state.argon2_semaphore).await {
+    if !verify_password_async(req.auth_key, password_hash, &state.argon2_semaphore).await {
         crate::audit::log(&state, Some(user.id), None, "device_registration_failed").await;
         return Err(AppError::Unauthorized);
     }
-
-    let mut tx = state.db.begin().await?;
 
     let new_device = NewDevice {
         name: req.name,
@@ -233,9 +223,11 @@ async fn register_device(
         platform: req.platform,
         extension_version: req.extension_version,
     };
-    let Some(issued) = insert_device(&state, &mut tx, user.id, new_device).await? else {
-        // Nothing written yet; roll back explicitly since we exit early.
-        tx.rollback().await?;
+    let Some(issued) = state
+        .db
+        .register_device(user.id, new_device, &state.config)
+        .await?
+    else {
         crate::audit::log(
             &state,
             Some(user.id),
@@ -245,8 +237,6 @@ async fn register_device(
         .await;
         return Err(AppError::Conflict("device_limit_reached".into()));
     };
-
-    tx.commit().await?;
 
     crate::audit::log(
         &state,
@@ -267,123 +257,6 @@ async fn register_device(
         wrapped_account_key: user.wrapped_account_key,
         account_key_version: user.account_key_version,
     }))
-}
-
-/// What a browser reports about itself when it registers.
-pub(crate) struct NewDevice {
-    pub name: String,
-    pub browser: Option<String>,
-    pub browser_version: Option<String>,
-    pub platform: Option<String>,
-    pub extension_version: Option<String>,
-}
-
-/// A freshly registered device's id and first credentials.
-pub(crate) struct IssuedDevice {
-    pub device_id: Uuid,
-    pub access_token: String,
-    pub refresh_token: String,
-    pub access_token_expires_at: chrono::DateTime<Utc>,
-}
-
-/// Inserts a device for `user_id` and issues its first credentials inside
-/// `tx`. Shared by `register_device` and an approved login-with-device
-/// request (`auth::requests`). Returns `None`, with nothing written, when the
-/// account already has `max_devices_per_account` active devices; the caller
-/// rolls back.
-pub(crate) async fn insert_device(
-    state: &AppState,
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    user_id: Uuid,
-    device: NewDevice,
-) -> AppResult<Option<IssuedDevice>> {
-    // Count and insert under a per-user advisory lock (tag 2), so concurrent
-    // registrations can't exceed the device cap.
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, 2))",
-        user_id.to_string()
-    )
-    .execute(&mut **tx)
-    .await?;
-
-    // Only active devices count, so revoking old ones frees up slots.
-    let active_device_count = sqlx::query_scalar!(
-        "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND revoked_at IS NULL",
-        user_id
-    )
-    .fetch_one(&mut **tx)
-    .await?
-    .unwrap_or(0);
-
-    if active_device_count >= state.config.max_devices_per_account {
-        return Ok(None);
-    }
-
-    let device_id = sqlx::query_scalar!(
-        r#"
-        INSERT INTO devices (user_id, name, browser, browser_version, platform, extension_version)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id
-        "#,
-        user_id,
-        device.name,
-        device.browser,
-        device.browser_version,
-        device.platform,
-        device.extension_version,
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-
-    let (access_token, refresh_token, access_token_expires_at) =
-        issue_credentials(state, &mut **tx, device_id, user_id).await?;
-
-    // A new device starts in the account's Default ruleset.
-    crate::rulesets::assign_to_default(tx, user_id, device_id).await?;
-
-    Ok(Some(IssuedDevice {
-        device_id,
-        access_token,
-        refresh_token,
-        access_token_expires_at,
-    }))
-}
-
-async fn issue_credentials<'e, E>(
-    state: &AppState,
-    executor: E,
-    device_id: Uuid,
-    user_id: Uuid,
-) -> AppResult<(String, String, chrono::DateTime<Utc>)>
-where
-    E: sqlx::PgExecutor<'e>,
-{
-    let (refresh_token, refresh_hash) = generate_opaque_token();
-    let credential_expires_at = Utc::now() + Duration::seconds(state.config.refresh_token_ttl_secs);
-
-    sqlx::query!(
-        r#"
-        INSERT INTO device_credentials (device_id, credential_hash, expires_at)
-        VALUES ($1, $2, $3)
-        "#,
-        device_id,
-        refresh_hash,
-        credential_expires_at
-    )
-    .execute(executor)
-    .await?;
-
-    let access_token = crate::auth::tokens::issue_device_access_token(
-        &state.config.jwt_signing_key,
-        device_id,
-        user_id,
-        state.config.access_token_ttl_secs,
-    )
-    .map_err(AppError::Internal)?;
-
-    let access_expires_at = Utc::now() + Duration::seconds(state.config.access_token_ttl_secs);
-
-    Ok((access_token, refresh_token, access_expires_at))
 }
 
 #[derive(Deserialize)]
@@ -431,26 +304,22 @@ async fn refresh_credentials(
 
     enforce(&state.rate_limiter, TOKEN_REFRESH_LIMIT, &hash)?;
 
-    let cred = sqlx::query!(
-        r#"
-        SELECT dc.id as cred_id, dc.device_id, dc.revoked_at as cred_revoked_at,
-               d.user_id, d.revoked_at as device_revoked_at
-        FROM device_credentials dc
-        JOIN devices d ON d.id = dc.device_id
-        WHERE dc.credential_hash = $1
-          AND dc.expires_at > now()
-        "#,
-        hash
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(AppError::Unauthorized)?;
+    let cred = state.db.credential(&hash).await?;
 
     if let Some(cred_revoked_at) = cred.cred_revoked_at {
         if cred.device_revoked_at.is_none()
             && Utc::now() - cred_revoked_at > Duration::seconds(REFRESH_TOKEN_REUSE_GRACE_SECS)
         {
-            revoke_device_for_token_reuse(&state, cred.user_id, cred.device_id).await;
+            if let Err(e) = revoke(
+                &state,
+                cred.user_id,
+                cred.device_id,
+                "refresh_token_reuse_detected",
+            )
+            .await
+            {
+                tracing::error!(error=%e,device_id=%cred.device_id,"failed to revoke device on refresh token reuse");
+            }
         }
         return Err(AppError::Unauthorized);
     }
@@ -465,35 +334,12 @@ async fn refresh_credentials(
         &cred.device_id.to_string(),
     )?;
 
-    let mut tx = state.db.begin().await?;
-
-    // Only update if not already revoked, so two racing refreshes can't
-    // both succeed.
-    let rotated = sqlx::query!(
-        r#"
-        UPDATE device_credentials
-        SET revoked_at = now(), last_used_at = now()
-        WHERE id = $1 AND revoked_at IS NULL
-        RETURNING id
-        "#,
-        cred.cred_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    if rotated.is_none() {
-        return Err(AppError::Unauthorized);
-    }
-
-    let (access_token, refresh_token, expires_at) =
-        issue_credentials(&state, &mut *tx, cred.device_id, cred.user_id).await?;
-
-    tx.commit().await?;
+    let issued = state.db.rotate_credential(cred, &state.config).await?;
 
     Ok(Json(RefreshResponse {
-        access_token,
-        refresh_token,
-        access_token_expires_at: expires_at,
+        access_token: issued.access_token,
+        refresh_token: issued.refresh_token,
+        access_token_expires_at: issued.access_token_expires_at,
     }))
 }
 
@@ -501,18 +347,7 @@ async fn list_devices(
     user: crate::auth::extractors::AnyAuthenticatedUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<DeviceListEntry>>> {
-    let devices = sqlx::query_as!(
-        DevicePublic,
-        r#"
-        SELECT id, name, browser, browser_version, platform, extension_version, last_seen_at, created_at, revoked_at
-        FROM devices
-        WHERE user_id = $1
-        ORDER BY created_at ASC
-        "#,
-        user.user_id
-    )
-    .fetch_all(&state.db)
-    .await?;
+    let devices = state.db.devices(user.user_id).await?;
 
     let online = state.notifications().online_device_ids(user.user_id);
     let devices = devices
@@ -567,14 +402,7 @@ async fn send_tab(
     }
 
     // Same answer for another user's device and an unknown one.
-    let target_active = sqlx::query_scalar::<_, bool>(
-        "SELECT revoked_at IS NULL FROM devices WHERE id = $1 AND user_id = $2",
-    )
-    .bind(target_id)
-    .bind(device.user_id)
-    .fetch_optional(&state.db)
-    .await?
-    .unwrap_or(false);
+    let target_active = state.db.active_device(target_id, device.user_id).await?;
     if !target_active {
         return Err(AppError::NotFound);
     }
@@ -612,20 +440,7 @@ async fn rename_device(
 ) -> AppResult<Json<DevicePublic>> {
     validate_device_name(&req.name)?;
 
-    let device = sqlx::query_as!(
-        DevicePublic,
-        r#"
-        UPDATE devices SET name = $1
-        WHERE id = $2 AND user_id = $3
-        RETURNING id, name, browser, browser_version, platform, extension_version, last_seen_at, created_at, revoked_at
-        "#,
-        req.name,
-        id,
-        user.user_id
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(AppError::NotFound)?;
+    let device = state.db.rename_device(user.user_id, id, req.name).await?;
 
     Ok(Json(device))
 }
@@ -635,45 +450,9 @@ async fn revoke_device(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> AppResult<Json<DevicePublic>> {
-    let mut tx = state.db.begin().await?;
-
-    let device = sqlx::query_as!(
-        DevicePublic,
-        r#"
-        UPDATE devices SET revoked_at = now()
-        WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
-        RETURNING id, name, browser, browser_version, platform, extension_version, last_seen_at, created_at, revoked_at
-        "#,
-        id,
-        user.user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(AppError::NotFound)?;
-
-    sqlx::query!(
-        "UPDATE device_credentials SET revoked_at = now() WHERE device_id = $1 AND revoked_at IS NULL",
-        id
-    )
-    .execute(&mut *tx)
-    .await?;
-    crate::rulesets::unassign_device(&mut *tx, id).await?;
-
-    tx.commit().await?;
-
-    // Update the revocation cache now so the old access token stops working
-    // immediately. Uses the shared writer so a stale read can't undo it.
-    write_device_revocation_cache_entry(
-        &state.device_revocation_cache,
-        id,
-        std::time::Instant::now(),
-        false,
-    );
-
-    // Close any open websocket for this device too.
-    state.notifications().disconnect_device(user.user_id, id);
-
-    crate::audit::log(&state, Some(user.user_id), Some(id), "device_revoked").await;
+    let device = revoke(&state, user.user_id, id, "device_revoked")
+        .await?
+        .ok_or(AppError::NotFound)?;
 
     Ok(Json(device))
 }
@@ -690,82 +469,28 @@ async fn revoke_self(
     device: AuthenticatedDevice,
     State(state): State<AppState>,
 ) -> AppResult<StatusCode> {
-    // One transaction so a failure can't leave a revoked device with live
-    // refresh credentials.
-    let mut tx = state.db.begin().await?;
-
-    let revoked = sqlx::query!(
-        "UPDATE devices SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id",
-        device.device_id,
-        device.user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    if revoked.is_none() {
-        // Revoked between the auth check (possibly served from the cache) and
-        // here, e.g. from the dashboard. The device is already gone.
-        return Err(AppError::Unauthorized);
-    }
-
-    sqlx::query!(
-        "UPDATE device_credentials SET revoked_at = now() WHERE device_id = $1 AND revoked_at IS NULL",
-        device.device_id
-    )
-    .execute(&mut *tx)
-    .await?;
-    crate::rulesets::unassign_device(&mut *tx, device.device_id).await?;
-
-    tx.commit().await?;
-
-    // Same follow-up as `revoke_device`: make the access token stop working
-    // now instead of when the cache entry expires, and close its websocket.
-    write_device_revocation_cache_entry(
-        &state.device_revocation_cache,
-        device.device_id,
-        std::time::Instant::now(),
-        false,
-    );
-    state
-        .notifications()
-        .disconnect_device(device.user_id, device.device_id);
-
-    crate::audit::log(
+    revoke(
         &state,
-        Some(device.user_id),
-        Some(device.device_id),
+        device.user_id,
+        device.device_id,
         "device_self_revoked",
     )
-    .await;
+    .await?
+    .ok_or(AppError::Unauthorized)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Revokes a device after its refresh token was reused outside the grace
-/// window (SEC-09). Mirrors `revoke_device`'s DB and cache updates, but is
-/// triggered by the server, not the account owner, so it also writes an
-/// audit event tying the revocation to the reuse.
-async fn revoke_device_for_token_reuse(state: &AppState, user_id: Uuid, device_id: Uuid) {
-    let revoked = sqlx::query!(
-        "UPDATE devices SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL",
-        device_id
-    )
-    .execute(&state.db)
-    .await;
-
-    if let Err(e) = revoked {
-        tracing::error!(error = %e, %device_id, "SEC-09: failed to revoke device on refresh token reuse");
-        return;
-    }
-
-    let _ = sqlx::query!(
-        "UPDATE device_credentials SET revoked_at = now() WHERE device_id = $1 AND revoked_at IS NULL",
-        device_id
-    )
-    .execute(&state.db)
-    .await;
-    let _ = crate::rulesets::unassign_device(&state.db, device_id).await;
-
+/// All revocation paths invalidate cached grants and sockets only after commit.
+async fn revoke(
+    state: &AppState,
+    user_id: Uuid,
+    device_id: Uuid,
+    event: &str,
+) -> AppResult<Option<DevicePublic>> {
+    let Some(device) = state.db.revoke_device(user_id, device_id).await? else {
+        return Ok(None);
+    };
     write_device_revocation_cache_entry(
         &state.device_revocation_cache,
         device_id,
@@ -774,27 +499,8 @@ async fn revoke_device_for_token_reuse(state: &AppState, user_id: Uuid, device_i
     );
 
     state.notifications().disconnect_device(user_id, device_id);
-
-    crate::audit::log(
-        state,
-        Some(user_id),
-        Some(device_id),
-        "refresh_token_reuse_detected",
-    )
-    .await;
-}
-
-/// Updates `last_seen_at`, skipping the write if it's under a minute old.
-/// Sync routes call this on every request, so this avoids many useless
-/// updates. Also covers races and restarts that the in-memory cache misses.
-async fn touch_last_seen(state: &AppState, device_id: Uuid) {
-    let _ = sqlx::query!(
-        "UPDATE devices SET last_seen_at = now() \
-         WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - INTERVAL '1 minute')",
-        device_id
-    )
-    .execute(&state.db)
-    .await;
+    crate::audit::log(state, Some(user_id), Some(device_id), event).await;
+    Ok(Some(device))
 }
 
 /// Must match the `INTERVAL '1 minute'` in `touch_last_seen`.
@@ -816,6 +522,6 @@ pub fn touch_last_seen_background(state: &AppState, device_id: Uuid) {
         .insert(device_id, std::time::Instant::now());
     let state = state.clone();
     tokio::spawn(async move {
-        touch_last_seen(&state, device_id).await;
+        state.db.touch_last_seen(device_id).await;
     });
 }

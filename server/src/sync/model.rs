@@ -35,7 +35,7 @@ pub struct OperationIn {
     /// retention through end-to-end encryption. `#[serde(rename_all =
     /// "camelCase")]` on this struct makes the wire field `visitHours`.
     /// Required on `historyVisit` ops and illegal on any other (validated in
-    /// `sync::routes::process_batch`, alongside the existing `visit_count`
+    /// `sync::batch`, alongside the existing `visit_count`
     /// checks). Chrono's `DateTime<Utc>` deserializes the RFC3339
     /// (`"2026-09-23T09:00:00.000Z"`) map keys the extension sends.
     #[serde(default)]
@@ -51,7 +51,7 @@ impl OperationIn {
 }
 
 /// Wire format for an operation returned to a client via the download API.
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationOut {
     pub operation_id: Uuid,

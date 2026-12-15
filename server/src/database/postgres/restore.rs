@@ -17,13 +17,12 @@ use sqlx::postgres::PgConnectOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::mpsc;
 
-use crate::backup::catalog::{self, Catalog};
-use crate::backup::dump;
+use super::catalog::{self, Catalog};
+use super::dump;
+use super::script::{self, Item, Summary};
 use crate::backup::files::{self, Kind};
 use crate::backup::pipeline;
-use crate::backup::script::{self, Item, Summary};
 use crate::config::BackupConfig;
-use crate::database;
 
 /// Chunks queued between the file reader and the database.
 const CHANNEL_DEPTH: usize = 8;
@@ -124,7 +123,7 @@ async fn current_counts(
 
 fn validate_schema(header: &script::Header) -> anyhow::Result<()> {
     let backup_version = header.migration_version;
-    let (version, checksum) = database::backup_schema();
+    let (version, checksum) = super::backup_schema();
     if backup_version != version {
         bail!(
             "this backup has schema version {backup_version}, but this server requires {version}"
@@ -191,13 +190,13 @@ pub async fn run(
 
     // 4. Load.
     if rebuilt_schema {
-        database::run_migrations(pool)
+        super::run_migrations(pool)
             .await
             .context("could not initialize the database")?;
     }
     load(pool, &path, &key, !rebuilt_schema).await?;
 
-    crate::audit::record(
+    super::access::record(
         pool,
         "backup_restored",
         serde_json::json!({

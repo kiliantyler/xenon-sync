@@ -15,10 +15,9 @@ use xenon_sync_server::auth::account::delete_user_by_email;
 use xenon_sync_server::auth::extractors::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME};
 use xenon_sync_server::config::Config;
 use xenon_sync_server::middleware::rate_limit::{
-    RateLimiter, ACCOUNT_DELETE_LIMIT, PASSWORD_CHANGE_LIMIT, REGISTER_LIMIT,
+    ACCOUNT_DELETE_LIMIT, PASSWORD_CHANGE_LIMIT, REGISTER_LIMIT,
 };
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -57,22 +56,7 @@ fn test_config() -> Config {
 }
 
 fn state_for(pool: PgPool, config: Config) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, config)
 }
 
 /// One "browser": its own cookie jar in front of a shared `AppState`, so
@@ -935,7 +919,7 @@ async fn session_request_whose_account_vanished_mid_request_gets_401(pool: PgPoo
     // Caches the session as valid.
     server.get("/api/xenon/v1/auth/me").await.assert_status_ok();
 
-    delete_user_by_email(&pool, "racer@example.com")
+    delete_user_by_email(&pool.clone().into(), "racer@example.com")
         .await
         .unwrap()
         .expect("the account existed");
@@ -955,7 +939,7 @@ async fn device_request_whose_account_vanished_mid_request_gets_401(pool: PgPool
     // Caches the device as active.
     upload_one_op(&server, &device.access_token).await;
 
-    delete_user_by_email(&pool, "racer-device@example.com")
+    delete_user_by_email(&pool.clone().into(), "racer-device@example.com")
         .await
         .unwrap()
         .expect("the account existed");
@@ -981,7 +965,7 @@ async fn operator_delete_removes_the_account_and_frees_the_email(pool: PgPool) {
     let user_id = user_id_for(&pool, "forgotten@example.com").await;
 
     // Looked up like every other email: trimmed and lowercased.
-    let deleted = delete_user_by_email(&pool, "  Forgotten@Example.com ")
+    let deleted = delete_user_by_email(&pool.clone().into(), "  Forgotten@Example.com ")
         .await
         .unwrap()
         .expect("the account exists");
@@ -1007,10 +991,12 @@ async fn operator_delete_of_an_unknown_email_deletes_nothing(pool: PgPool) {
     let state = state_for(pool.clone(), test_config());
     register(&browser(&state), "someone@example.com").await;
 
-    assert!(delete_user_by_email(&pool, "nobody@example.com")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        delete_user_by_email(&pool.clone().into(), "nobody@example.com")
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(count_users(&pool).await, 1);
     assert_eq!(audit_count(&pool, "account_deleted_by_operator").await, 0);
 }

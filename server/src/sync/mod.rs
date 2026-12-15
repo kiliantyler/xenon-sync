@@ -1,3 +1,4 @@
+pub(crate) mod batch;
 pub mod compaction;
 pub mod conflict;
 pub mod model;

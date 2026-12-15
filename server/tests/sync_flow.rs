@@ -14,7 +14,6 @@ use xenon_sync_server::middleware::rate_limit::{
 };
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -52,25 +51,6 @@ fn test_config() -> Config {
     }
 }
 
-fn state_for_config(pool: PgPool, config: Config) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
-}
-
 fn server_for_state(state: AppState) -> TestServer {
     let config = TestServerConfig {
         transport: Some(Transport::HttpRandomPort),
@@ -82,7 +62,7 @@ fn server_for_state(state: AppState) -> TestServer {
 }
 
 fn server_for(pool: PgPool) -> TestServer {
-    server_for_state(state_for_config(pool, test_config()))
+    server_for_state(AppState::new(pool, test_config()))
 }
 
 async fn register_and_login(server: &TestServer, email: &str) {
@@ -143,7 +123,7 @@ async fn register_login_and_device_flow(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn only_committed_uploads_notify_other_devices(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     let email = "notify@example.com";
     register_and_login(&server, email).await;
@@ -529,7 +509,7 @@ async fn settings_report_encryption_required_when_the_server_enforces_it(pool: P
         require_encryption: true,
         ..test_config()
     };
-    let server = server_for_state(state_for_config(pool.clone(), config));
+    let server = server_for_state(AppState::new(pool.clone(), config));
     register_and_login(&server, "settings-on@example.com").await;
     let (_device_id, access_token) =
         register_device(&server, "settings-on@example.com", "Laptop").await;
@@ -592,7 +572,7 @@ async fn global_require_encryption_rejects_plaintext_regardless_of_per_user_sett
         require_encryption: true,
         ..test_config()
     };
-    let server = server_for_state(state_for_config(pool.clone(), config));
+    let server = server_for_state(AppState::new(pool.clone(), config));
     register_and_login(&server, "frank@example.com").await;
     let (_device_id, access_token) = register_device(&server, "frank@example.com", "Laptop").await;
 
@@ -669,7 +649,7 @@ async fn download_returns_operations_after_cursor(pool: PgPool) {
 /// (docs/protocol.md §10.1).
 #[sqlx::test(migrations = "./migrations")]
 async fn cursor_too_old_returns_documented_body(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "tara@example.com").await;
     let (_device_id, access_token) = register_device(&server, "tara@example.com", "Laptop").await;
@@ -1183,7 +1163,7 @@ async fn batch_upload_rejects_once_storage_quota_exceeded(pool: PgPool) {
         max_account_storage_bytes: 50,
         ..test_config()
     };
-    let server = server_for_state(state_for_config(pool.clone(), config));
+    let server = server_for_state(AppState::new(pool.clone(), config));
     register_and_login(&server, "hoarder@example.com").await;
     let (_device_id, access_token) =
         register_device(&server, "hoarder@example.com", "Laptop").await;
@@ -1225,7 +1205,7 @@ async fn batch_upload_rejects_once_storage_quota_exceeded(pool: PgPool) {
 /// holding much at once.
 #[sqlx::test(migrations = "./migrations")]
 async fn storage_bytes_grows_on_upload_and_shrinks_on_compaction_prune(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "shrinker@example.com").await;
     let (device_id, access_token) =
@@ -1381,7 +1361,7 @@ async fn concurrent_uploads_from_one_device_do_not_starve_other_requests(pool: P
         .await
         .unwrap();
 
-    let server = server_for_state(state_for_config(small_pool, test_config()));
+    let server = server_for_state(AppState::new(small_pool, test_config()));
 
     register_and_login(&server, "flood-a@example.com").await;
     let (_device_a, token_a) = register_device(&server, "flood-a@example.com", "Laptop").await;
@@ -1434,7 +1414,7 @@ async fn upload_semaphore_acquire_timeout_rejects_busy_request(pool: PgPool) {
         request_timeout_secs: 30,
         ..test_config()
     };
-    let state = state_for_config(pool, config);
+    let state = AppState::new(pool, config);
     let server = server_for_state(state.clone());
 
     register_and_login(&server, "busy@example.com").await;
@@ -1472,7 +1452,7 @@ async fn upload_semaphore_acquire_timeout_rejects_busy_request(pool: PgPool) {
 /// fires first.
 #[sqlx::test(migrations = "./migrations")]
 async fn route_level_timeout_cuts_off_a_slow_request(pool: PgPool) {
-    let state = state_for_config(pool, test_config());
+    let state = AppState::new(pool, test_config());
 
     // Registering runs Argon2, which is slow in an unoptimized test build and
     // can exceed a 1s route timeout. Set up through an app with the normal
@@ -1536,7 +1516,7 @@ fn history_visit_op(op_id: Uuid, object_id: Uuid, seq: i64, url: &str) -> serde_
 /// `created_at` with SQL.
 #[sqlx::test(migrations = "./migrations")]
 async fn expired_history_visit_is_excluded_from_snapshot_and_stats(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "nora@example.com").await;
     let (_device_id, access_token) = register_device(&server, "nora@example.com", "Laptop").await;
@@ -1668,20 +1648,8 @@ async fn sync_settings_rate_limit_is_independent_per_device(pool: PgPool) {
 async fn sync_stats_rate_limit_is_independent_per_device(pool: PgPool) {
     let rate_limiter = Arc::new(RateLimiter::new());
     let state = AppState {
-        db: pool,
-        config: Arc::new(test_config()),
         rate_limiter: Arc::clone(&rate_limiter),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
+        ..AppState::new(pool, test_config())
     };
     let server = server_for_state(state);
     register_and_login(&server, "priya-two-devices-stats@example.com").await;
@@ -2024,7 +1992,7 @@ async fn stats_decreases_when_object_deleted_in_later_batch(pool: PgPool) {
 /// corrupted first to prove it's overwritten.
 #[sqlx::test(migrations = "./migrations")]
 async fn compaction_reconciles_stats_after_snapshot(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "sana@example.com").await;
     let (_device_id, access_token) = register_device(&server, "sana@example.com", "Laptop").await;
@@ -2716,7 +2684,7 @@ async fn bulk_upload_counts_n_visits_in_stats(pool: PgPool) {
 /// READ and READ ONLY.
 #[sqlx::test(migrations = "./migrations")]
 async fn snapshot_transaction_isolation_is_repeatable_read_read_only(pool: PgPool) {
-    use xenon_sync_server::sync::routes::SNAPSHOT_TX_ISOLATION;
+    use xenon_sync_server::database::postgres::sync::SNAPSHOT_TX_ISOLATION;
 
     let mut tx = pool.begin_with(SNAPSHOT_TX_ISOLATION).await.unwrap();
 
@@ -2827,7 +2795,7 @@ async fn sync_objects_row_exists(
 async fn prunes_ledger_row_for_tab_once_its_close_tombstone_ages_out(pool: PgPool) {
     let mut config = test_config();
     config.ephemeral_tombstone_retention_secs = 60 * 60 * 24 * 30; // 30 days
-    let server = server_for_state(state_for_config(pool.clone(), config.clone()));
+    let server = server_for_state(AppState::new(pool.clone(), config.clone()));
     register_and_login(&server, "opal@example.com").await;
     let (_device_id, access_token) = register_device(&server, "opal@example.com", "Laptop").await;
 
@@ -2871,7 +2839,7 @@ async fn prunes_ledger_row_for_tab_once_its_close_tombstone_ages_out(pool: PgPoo
     assert!(sync_objects_row_exists(&pool, user_id, "tab", recent_tab).await);
     assert!(sync_objects_row_exists(&pool, user_id, "bookmark", old_bookmark).await);
 
-    let state = state_for_config(pool.clone(), config);
+    let state = AppState::new(pool.clone(), config);
     housekeeping::run_once(&state).await;
 
     assert!(
@@ -2895,7 +2863,7 @@ async fn prunes_ledger_row_for_tab_once_its_close_tombstone_ages_out(pool: PgPoo
 async fn late_op_after_ledger_prune_is_rejected_but_live_object_still_works(pool: PgPool) {
     let mut config = test_config();
     config.ephemeral_tombstone_retention_secs = 60 * 60 * 24 * 30; // 30 days
-    let server = server_for_state(state_for_config(pool.clone(), config.clone()));
+    let server = server_for_state(AppState::new(pool.clone(), config.clone()));
     register_and_login(&server, "quinn@example.com").await;
     let (_device_id, access_token) = register_device(&server, "quinn@example.com", "Laptop").await;
 
@@ -2928,7 +2896,7 @@ async fn late_op_after_ledger_prune_is_rejected_but_live_object_still_works(pool
     .await
     .unwrap();
 
-    let state = state_for_config(pool.clone(), config);
+    let state = AppState::new(pool.clone(), config);
     housekeeping::run_once(&state).await;
     assert!(!sync_objects_row_exists(&pool, user_id, "tab", pruned_tab).await);
 
@@ -2984,7 +2952,7 @@ async fn ack_device(server: &TestServer, token: &str) {
 /// and `history_visit_hours` must not double-count it.
 #[sqlx::test(migrations = "./migrations")]
 async fn bulk_reupload_after_compaction_is_duplicate(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "bulk-compact-dup@example.com").await;
     let (_device_id, access_token) =
@@ -3075,7 +3043,7 @@ async fn bulk_reupload_after_compaction_is_duplicate(pool: PgPool) {
 /// duplicate.
 #[sqlx::test(migrations = "./migrations")]
 async fn bulk_reupload_with_different_operation_id_same_object_is_duplicate(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "bulk-object-dup@example.com").await;
     let (_device_id, access_token) =
@@ -3452,7 +3420,7 @@ async fn visit_hours_accepted_ops_respect_retention_window(pool: PgPool) {
 /// pass (fix.md §3).
 #[sqlx::test(migrations = "./migrations")]
 async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
-    let state = state_for_config(pool.clone(), test_config());
+    let state = AppState::new(pool.clone(), test_config());
     let server = server_for_state(state.clone());
     register_and_login(&server, "visit-hours-dup@example.com").await;
     let (_device_id, access_token) =
@@ -3542,4 +3510,136 @@ async fn duplicate_visit_hours_upload_does_not_double_count(pool: PgPool) {
         11,
         "a post-compaction duplicate retry must not add buckets again"
     );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
+    let server = server_for_state(AppState::new(
+        pool.clone(),
+        Config {
+            max_account_storage_bytes: 50,
+            ..test_config()
+        },
+    ));
+    let email = "quota-race@example.com";
+    register_and_login(&server, email).await;
+    let (_, a) = register_device(&server, email, "Laptop").await;
+    let (_, b) = register_device(&server, email, "Phone").await;
+
+    // Hold cursor allocation until both writers reach the database. The
+    // second writer may be waiting for the first, or for the table itself.
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE sync_cursors IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let release = async {
+        loop {
+            sqlx::query("SELECT pg_stat_clear_snapshot()")
+                .execute(&mut *gate)
+                .await
+                .unwrap();
+            let waiting = sqlx::query_scalar::<_, i64>(
+                "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted AND pid IN
+                 (SELECT pid FROM pg_stat_activity WHERE datname = current_database())",
+            )
+            .fetch_one(&mut *gate)
+            .await
+            .unwrap();
+            if waiting >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        gate.commit().await.unwrap();
+    };
+    let upload = |token: String| {
+        server
+            .post("/api/xenon/v1/sync/operations")
+            .add_header("x-protocol-version", "1")
+            .authorization_bearer(&token)
+            .json(&json!({"operations":[sample_bookmark_op(Uuid::now_v7(),Uuid::now_v7(),1,1)]}))
+    };
+    let (a, b, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(upload(a), upload(b), release)
+    })
+    .await
+    .expect("both writers must reach the gate and complete");
+    a.assert_status_ok();
+    b.assert_status_ok();
+    let mut outcomes = [a.json::<serde_json::Value>(), b.json()];
+    outcomes.sort_by_key(|body| body["accepted"].as_array().unwrap().len());
+    assert_eq!(
+        outcomes[0]["rejected"][0]["reason"], "storage_quota_exceeded",
+        "{outcomes:?}"
+    );
+    assert_eq!(outcomes[1]["accepted"].as_array().unwrap().len(), 1);
+    for body in outcomes {
+        assert_eq!(body["serverCursor"], 1);
+    }
+    let committed = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT count(*), sum(payload_bytes)::bigint, max(storage_bytes)
+         FROM sync_operations JOIN sync_stats USING (user_id)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(committed.0, 1);
+    assert_eq!(committed.2, committed.1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
+    let state = AppState::new(pool.clone(), test_config());
+    let server = server_for_state(state.clone());
+    let email = "rollback@example.com";
+    register_and_login(&server, email).await;
+    let (_, token) = register_device(&server, email, "Laptop").await;
+    let (sender, mut hints) = tokio::sync::mpsc::channel(4);
+    state.ws_registry.register(
+        user_id_for_email(&pool, email).await,
+        Uuid::now_v7(),
+        i64::MAX,
+        sender,
+    );
+
+    // Defer failure until COMMIT, after all cursor, sequence and usage writes.
+    sqlx::raw_sql(
+        "CREATE FUNCTION abort_append() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'abort append'; END $$;
+        CREATE CONSTRAINT TRIGGER reject_append AFTER INSERT ON sync_operations
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION abort_append()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1);
+    let send = || {
+        server
+            .post("/api/xenon/v1/sync/operations")
+            .add_header("x-protocol-version", "1")
+            .authorization_bearer(&token)
+            .json(&json!({"operations":[op]}))
+    };
+    send().await.assert_status_internal_server_error();
+    assert!(matches!(
+        hints.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    sqlx::query("DROP TRIGGER reject_append ON sync_operations")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let saved = send().await.json::<serde_json::Value>();
+    assert_eq!(saved["accepted"][0], op["operationId"]);
+    assert_eq!(saved["serverCursor"], 1);
+    let replay = send().await.json::<serde_json::Value>();
+    assert_eq!(replay["duplicate"][0], op["operationId"]);
+    assert_eq!(replay["serverCursor"], 1);
+    let hint: serde_json::Value = serde_json::from_str(&hints.try_recv().unwrap()).unwrap();
+    assert_eq!(hint["cursor"], 1);
+    assert!(matches!(
+        hints.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
 }
