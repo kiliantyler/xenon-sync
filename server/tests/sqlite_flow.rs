@@ -351,7 +351,7 @@ async fn encrypted_backup_restores_compacted_state_rules_and_replay_ceiling() {
         .unwrap();
     assert!(report.safety_backup.unwrap().exists());
     assert!(dir
-        .reconcile(json!({"erasedAccounts":[],"revokedDevices":[]}))
+        .reconcile(json!({"erasedAccounts":[],"revokedDevices":[],"retiredPasswords":[],"retiredRecoveryCodes":[]}))
         .status
         .success());
     let server = server_for(dir.start().await, false);
@@ -369,6 +369,18 @@ async fn encrypted_backup_restores_compacted_state_rules_and_replay_ceiling() {
         .await
         .json::<Value>();
     assert_eq!(data["snapshotCursor"], 3);
+    // An old device may send the exact number now allocated on a different
+    // timeline. Only a client that applied this snapshot can acknowledge it.
+    let stale = changes(&server, &token, 3).await;
+    assert_eq!(stale.json::<Value>()["error"], "cursor_invalid");
+    let generation = data["cursorGeneration"].as_str().unwrap();
+    server
+        .get(&format!(
+            "/api/xenon/v1/sync/changes?cursor=3&cursorGeneration={generation}"
+        ))
+        .authorization_bearer(&token)
+        .await
+        .assert_status_ok();
     assert_eq!(data["objects"].as_array().unwrap().len(), 1);
     assert_eq!(data["objects"][0]["payload"], ops[0]["payload"]);
     assert_eq!(data["tombstones"][0]["objectId"], ops[1]["objectId"]);
@@ -649,7 +661,21 @@ async fn restored_installation_waits_for_erasure_and_revocation_records() {
         .status
         .success());
     assert!(blocked().await);
-    let applied = dir.reconcile(json!({"erasedAccounts":[erased],"revokedDevices":[device]}));
+    let incomplete = dir.reconcile(json!({"erasedAccounts":[erased],"revokedDevices":[device]}));
+    assert!(
+        !incomplete.status.success(),
+        "missing credential retirement record reopened the database"
+    );
+    assert!(blocked().await);
+    let retained = sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email=$1")
+        .bind(ACCOUNT)
+        .fetch_one(&mut dir.probe().await)
+        .await
+        .unwrap();
+    let applied = dir.reconcile(json!({
+        "erasedAccounts":[erased],"revokedDevices":[device],
+        "retiredPasswords":[retained],"retiredRecoveryCodes":[retained]
+    }));
     assert!(
         applied.status.success(),
         "{}",
@@ -661,4 +687,34 @@ async fn restored_installation_waits_for_erasure_and_revocation_records() {
         .assert_status_unauthorized();
     let counts=sqlx::query_as::<_,(i64,i64,i64)>("SELECT (SELECT count(*) FROM users WHERE id=$1), (SELECT count(*) FROM web_sessions), (SELECT count(*) FROM device_credentials WHERE revoked_at IS NULL)").bind(erased).fetch_one(&mut dir.probe().await).await.unwrap();
     assert_eq!(counts, (0, 0, 0));
+    let cleared = sqlx::query_scalar::<_, bool>(
+        "SELECT password_hash='' AND recovery_auth_hash='' AND recovery_code_confirmed_at IS NULL
+         FROM users WHERE id=$1",
+    )
+    .bind(retained)
+    .fetch_one(&mut dir.probe().await)
+    .await
+    .unwrap();
+    assert!(
+        cleared,
+        "retired verifiers must not survive on the retained account"
+    );
+}
+
+#[tokio::test]
+async fn interrupted_directory_claim_is_retryable() {
+    let dir = Installation::new();
+    dir.init();
+    // A previous writer lost power before a complete ID reached disk.
+    std::fs::write(dir.0.join(".xenonsync-sqlite-backup.lock"), b"short").unwrap();
+    let partial = dir.0.join(".xenonsync-sqlite-owner.partial");
+    std::fs::write(&partial, b"short").unwrap();
+    let connection = database::connect(&dir.config()).await;
+    assert!(
+        connection.is_ok(),
+        "an interrupted first directory claim blocked startup"
+    );
+    connection.unwrap().close().await;
+    assert!(!partial.exists(), "unpublished owner survived retry");
+    dir.start().await.db.close().await;
 }

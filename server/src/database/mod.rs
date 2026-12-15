@@ -194,7 +194,7 @@ impl Database {
         pub(crate) fn settings(user_id: Uuid) -> AppResult<UserSettings>;
         pub(crate) fn update_settings(user_id: Uuid, req: UpdateSettingsRequest) -> AppResult<UserSettings>;
         pub(crate) fn append(device: &AuthenticatedDevice, ops: &mut [OperationIn], config: &Config) -> AppResult<UploadResponse>;
-        pub(crate) fn changes(device: &AuthenticatedDevice, cursor: i64, limit: i64, max_payload_bytes: usize) -> AppResult<DownloadResponse>;
+        pub(crate) fn changes(device: &AuthenticatedDevice, cursor: i64, limit: i64, max_payload_bytes: usize, generation: Option<&str>) -> AppResult<DownloadResponse>;
         pub(crate) fn snapshot(user_id: Uuid) -> AppResult<SnapshotResponse>;
     }
 }

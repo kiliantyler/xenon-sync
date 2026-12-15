@@ -212,37 +212,58 @@ pub fn prune(dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
     Format::Postgres.prune(dir, keep_last)
 }
 
-/// Create exclusively so a failed open never removes another writer's file.
-/// Both dump formats keep the final name invisible until publication.
-pub(crate) fn write_partial<T>(
-    path: &Path,
-    publish: impl FnOnce(fs::File) -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
-    use anyhow::Context;
+impl Format {
+    /// Create exclusively so a failed open never removes another writer's file.
+    /// Both dump formats keep the final name invisible until publication.
+    pub(crate) fn write_partial<T>(
+        self,
+        path: &Path,
+        target: &Path,
+        write: impl FnOnce(fs::File) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        use anyhow::Context;
 
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options
-        .open(path)
-        .with_context(|| format!("could not create {}", path.display()))?;
-    let result = publish(file);
-    if result.is_ok() {
-        // A restore may proceed only after its safety copy is durable.
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
-        if let Some(parent) = path.parent() {
-            fs::File::open(parent)?
-                .sync_all()
-                .context("could not sync the backup directory")?;
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-    } else if let Err(error) = fs::remove_file(path) {
-        tracing::warn!(%error, "backup: could not remove partial file");
+        let file = options
+            .open(path)
+            .with_context(|| format!("could not create {}", path.display()))?;
+        let result = write(file).and_then(|value| {
+            fs::rename(path, target)
+                .with_context(|| format!("could not publish {}", target.display()))?;
+            Ok(value)
+        });
+        if result.is_err() {
+            if let Err(error) = fs::remove_file(path) {
+                tracing::warn!(%error, "backup: could not remove partial file");
+            }
+        } else if let Some(parent) = target.parent() {
+            // Only a successfully renamed target belongs to this run. If the
+            // directory cannot be synced, keep it out of scheduler discovery.
+            if let Err(error) = self.sync_directory(parent) {
+                if let Err(remove) = fs::remove_file(target) {
+                    tracing::error!(%remove, "backup: could not remove unsynced publication");
+                }
+                return Err(error).context("could not sync the backup directory");
+            }
+        }
+        result
     }
-    result
+
+    /// SQLite requires durable safety copies on every host. Preserve the
+    /// existing non-Unix PostgreSQL behavior where directory handles are
+    /// unavailable.
+    pub(crate) fn sync_directory(self, dir: &Path) -> io::Result<()> {
+        if cfg!(unix) || matches!(self, Self::Sqlite) {
+            fs::File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    }
 }
 
 /// Resolves the `<file>` argument of `restore-backup`: a bare name is looked

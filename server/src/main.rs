@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -13,8 +14,21 @@ use xenon_sync_server::{app, backup, database};
 /// before exiting anyway (e.g. a compaction pass still running).
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    run_until_shutdown(serve())
+}
+
+fn run_until_shutdown(task: impl Future<Output = anyhow::Result<Duration>>) -> anyhow::Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let result = runtime.block_on(task);
+    // Dropping Tokio normally waits indefinitely for spawn_blocking.
+    // Let started writers finish within the original drain budget only.
+    let remaining = result.as_ref().copied().unwrap_or_default();
+    runtime.shutdown_timeout(remaining);
+    result.map(|_| ())
+}
+
+async fn serve() -> anyhow::Result<Duration> {
     let _ = dotenvy::dotenv();
 
     init_tracing(LogFormat::from_env()?);
@@ -26,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     // starting the server.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
-        return run_command(&config, &args).await;
+        return run_command(&config, &args).await.map(|()| Duration::ZERO);
     }
 
     if !config.require_encryption {
@@ -89,12 +103,17 @@ async fn main() -> anyhow::Result<()> {
     // Graceful shutdown has no deadline of its own, so one open connection
     // could stall it for up to an hour. We race it against a deadline.
     // A `watch` channel is used because late listeners still see the signal.
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
         shutdown_signal().await;
-        let _ = shutdown_tx.send(true);
+        let _ = shutdown_tx.send(Some(std::time::Instant::now()));
     });
 
+    let remaining = || {
+        shutdown_rx.borrow().map_or(Duration::ZERO, |start| {
+            shutdown_deadline.saturating_sub(start.elapsed())
+        })
+    };
     let mut graceful_rx = shutdown_rx.clone();
     let graceful_shutdown_future = async move {
         let _ = graceful_rx.changed().await;
@@ -103,7 +122,10 @@ async fn main() -> anyhow::Result<()> {
     let mut deadline_rx = shutdown_rx.clone();
     let deadline_future = async move {
         let _ = deadline_rx.changed().await;
-        tokio::time::sleep(shutdown_deadline).await;
+        let started = *deadline_rx.borrow();
+        if let Some(start) = started {
+            tokio::time::sleep(shutdown_deadline.saturating_sub(start.elapsed())).await;
+        }
     };
 
     let serve_future = axum::serve(
@@ -118,7 +140,7 @@ async fn main() -> anyhow::Result<()> {
             // Hands connections back to Postgres cleanly instead of dropping
             // them mid-session. Not done after the deadline below: requests
             // still running there hold connections it would wait for.
-            if tokio::time::timeout(POOL_CLOSE_TIMEOUT, db.close()).await.is_err() {
+            if tokio::time::timeout(POOL_CLOSE_TIMEOUT.min(remaining()), db.close()).await.is_err() {
                 tracing::warn!("database connections still in use at exit");
             }
             tracing::info!("shutdown complete");
@@ -131,7 +153,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    Ok(())
+    Ok(remaining())
 }
 
 /// `RUST_LOG` picks what is logged (default `info`); `LOG_FORMAT` how.
@@ -220,4 +242,31 @@ async fn shutdown_signal() {
     }
 
     tracing::info!("shutdown signal received, draining connections");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_shutdown_budget_does_not_join_a_blocked_writer() {
+        let (release, held) = std::sync::mpsc::channel();
+        let (finished, receipt) = std::sync::mpsc::channel();
+        run_until_shutdown(async move {
+            let (started, ready) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                let released = held.recv_timeout(Duration::from_secs(30)).is_ok();
+                finished.send(released).unwrap();
+            });
+            ready.await?;
+            Ok(Duration::ZERO)
+        })
+        .unwrap();
+        let _ = release.send(());
+        assert!(
+            receipt.recv_timeout(Duration::from_secs(30)).unwrap(),
+            "runtime joined the writer before returning control"
+        );
+    }
 }

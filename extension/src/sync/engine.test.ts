@@ -659,14 +659,16 @@ describe("downloadAndApply idle-tick write skip (perf audit P3)", () => {
     vi.mocked(updateSyncState).mockImplementation(async (patch) => {
       Object.assign(state, patch);
     });
-    vi.mocked(fetchSnapshot).mockReset().mockResolvedValue({ snapshotCursor: 10, objects: [], tombstones: [] });
+    vi.mocked(fetchSnapshot)
+      .mockReset()
+      .mockResolvedValue({ snapshotCursor: 10, cursorGeneration: "restored", objects: [], tombstones: [] });
     const conflict = new FakeApiError("restored account", 409, "cursor_invalid");
     vi.mocked(downloadChanges).mockRejectedValue(conflict);
 
     await expect(downloadAndApply()).rejects.toBe(conflict);
     expect(downloadChanges).toHaveBeenCalledTimes(2);
     expect(downloadChanges).toHaveBeenNthCalledWith(1, 12);
-    expect(downloadChanges).toHaveBeenNthCalledWith(2, 10);
+    expect(downloadChanges).toHaveBeenNthCalledWith(2, 10, undefined, "restored");
     expect(fetchSnapshot).toHaveBeenCalledTimes(1);
   });
 

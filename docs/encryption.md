@@ -703,6 +703,14 @@ Bitwarden, changing the password still needs the current one. It keeps a
 new browser or the dashboard usable until the password is reset with the
 recovery code.
 
+After an operator restores a SQLite backup, an independent record must
+identify passwords and recovery codes retired after the backup. The
+[reconciliation command](deployment.md#sqlite-backups-and-recovery)
+invalidates those verifiers before serving traffic. It cannot create a
+replacement key wrap. A surviving recovery code or two trusted devices
+can authorize a password reset (§9.1, §9.4). Keep the service isolated
+when the record is incomplete.
+
 ### 9.3 Operator account delete
 
 When both the password and the recovery code are gone, the data on the

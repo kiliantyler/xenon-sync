@@ -24,6 +24,7 @@ impl Database {
         cursor: i64,
         limit: i64,
         max_payload_bytes: usize,
+        generation: Option<&str>,
     ) -> AppResult<DownloadResponse> {
         // One query that reads the cursor bounds and saves the device's cursor.
         //
@@ -39,6 +40,7 @@ impl Database {
         let mut tx = self.pool.begin_with(super::BEGIN_WRITE).await?;
         let (min_cursor, max_snapshot, max_allocated) = dialect!(
             {
+                let _ = generation;
                 let bounds = sqlx::query!(
                     r#"
         WITH bounds AS (
@@ -83,16 +85,19 @@ impl Database {
                 )
             },
             {
-                let bounds = sqlx::query_as::<_,(Option<i64>,Option<i64>,i64)>(
+                let bounds = sqlx::query_as::<_, (Option<i64>, Option<i64>, i64, Option<String>)>(
                     "SELECT
                      (SELECT MIN(server_cursor) FROM sync_operations WHERE user_id=$1),
                      (SELECT MAX(snapshot_cursor) FROM sync_snapshots WHERE user_id=$1),
                      COALESCE((SELECT cursor_value FROM sync_cursors WHERE user_id=$1 AND device_id IS
-                     NULL),0)",
+                     NULL),0), (SELECT cursor_generation FROM users WHERE id=$1)",
                 )
                 .bind(device.user_id)
                 .fetch_one(&mut *tx)
                 .await?;
+                if bounds.3.as_deref() != generation {
+                    return Err(AppError::Conflict("cursor_invalid".into()));
+                }
                 // A device ahead of a restored allocator has not applied
                 // that timeline. Do not advance its acknowledgement.
                 if cursor <= bounds.2 {
@@ -108,7 +113,7 @@ impl Database {
                     .execute(&mut *tx)
                     .await?;
                 }
-                bounds
+                (bounds.0, bounds.1, bounds.2)
             }
         );
         let raw_floor = min_cursor.map(|m| m - 1).unwrap_or(0);
@@ -212,6 +217,15 @@ impl Database {
         let (snapshot_cursor, objects_map) =
             compute_objects(&mut tx, &self.files, user_id, None, history_cutoff).await?;
         let tombstones = load_active_tombstones(&mut *tx, user_id).await?;
+        let cursor_generation = dialect!(
+            None,
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT cursor_generation FROM users WHERE id=$1"
+            )
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?
+        );
         tx.commit().await?;
         let objects = filter_tombstoned(objects_map, &tombstones);
 
@@ -231,6 +245,7 @@ impl Database {
             .collect();
         Ok(SnapshotResponse {
             snapshot_cursor,
+            cursor_generation,
             encryption_version,
             objects,
             tombstones,

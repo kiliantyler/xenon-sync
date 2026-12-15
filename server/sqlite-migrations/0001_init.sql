@@ -22,6 +22,8 @@ CREATE TABLE users (
     recovery_auth_hash TEXT NOT NULL,
     recovery_wrapped_account_key TEXT NOT NULL,
     account_key_version INTEGER NOT NULL DEFAULT 1,
+    -- Set afresh for every restored account. Never reused from the backup.
+    cursor_generation TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     recovery_code_confirmed_at TEXT

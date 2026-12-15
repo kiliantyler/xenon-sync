@@ -100,7 +100,7 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
         println!("The data it replaced is saved in {}.", safety.display());
     }
     if database::sqlite_path(&config.database_url)?.is_some() {
-        println!("Keep the server offline. Apply the independently retained erasures and device revocations with reconcile-sqlite <record> before restarting.");
+        println!("Keep the server offline. Apply the independent erasure, revocation and credential retirement record with reconcile-sqlite <record> before restarting.");
     } else {
         println!("Reconcile erasures, revocations and sessions before restarting the server.");
     }

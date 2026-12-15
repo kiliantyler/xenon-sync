@@ -176,6 +176,8 @@ pub struct SnapshotTombstone {
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotResponse {
     pub snapshot_cursor: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor_generation: Option<String>,
     /// Highest encryption version among `objects`: the version a client must
     /// support to read this snapshot (docs/protocol.md §10.3). `0` if empty.
     pub encryption_version: i32,

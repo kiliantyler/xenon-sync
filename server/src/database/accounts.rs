@@ -149,7 +149,7 @@ impl Database {
     ) -> AppResult<Option<(LoginAccount, String)>> {
         let user = sqlx::query_as::<_, LoginRow>(
             "SELECT id, email, password_hash, wrapped_account_key, kdf_salt, kdf_params,
-             account_key_version FROM users WHERE email = $1",
+             account_key_version FROM users WHERE email = $1 AND password_hash <> ''",
         )
         .bind(email)
         .fetch_optional(&self.pool)

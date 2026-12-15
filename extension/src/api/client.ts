@@ -407,8 +407,10 @@ export async function uploadOperations(operations: LocalOperation[], timeoutMs?:
   return res.json();
 }
 
-export async function downloadChanges(cursor: number, limit = 500): Promise<DownloadResponse> {
-  const res = await authedFetch(`/sync/changes?cursor=${cursor}&limit=${limit}`);
+export async function downloadChanges(cursor: number, limit = 500, generation?: string): Promise<DownloadResponse> {
+  const query = new URLSearchParams({ cursor: String(cursor), limit: String(limit) });
+  if (generation) query.set("cursorGeneration", generation);
+  const res = await authedFetch(`/sync/changes?${query}`);
   if (!res.ok) {
     throw await buildApiError(res, `download failed (${res.status})`);
   }

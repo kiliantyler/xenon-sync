@@ -22,10 +22,12 @@ pub mod status;
 /// scheduled run find out at 03:00.
 pub fn check_dir_writable(dir: &Path) -> anyhow::Result<()> {
     let probe = dir.join(format!(".xenonsync-write-test-{}", std::process::id()));
-    let result = fs::write(&probe, b"ok").and_then(|()| fs::remove_file(&probe));
+    let result = fs::write(&probe, b"ok")
+        .and_then(|()| fs::remove_file(&probe))
+        .and_then(|()| files::Format::Postgres.sync_directory(dir));
     result.map_err(|e| {
         anyhow::anyhow!(
-            "BACKUP_DIR {} is not writable ({e}). Mount a volume there that the server user (uid 10001) can write to, or set BACKUP_ENABLED=false",
+            "BACKUP_DIR {} is not writable or cannot be synced ({e}). Mount a volume there that the server user (uid 10001) can write to, or set BACKUP_ENABLED=false",
             dir.display()
         )
     })

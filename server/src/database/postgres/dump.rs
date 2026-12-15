@@ -7,7 +7,7 @@
 // that compresses, encrypts and writes them: memory use stays small however
 // large the database is.
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -245,7 +245,7 @@ fn write_file(
     target: &Path,
     key: &str,
 ) -> anyhow::Result<u64> {
-    files::write_partial(partial, |file| {
+    files::Format::Postgres.write_partial(partial, target, |file| {
         let mut sealed = pipeline::seal(BufWriter::with_capacity(256 * 1024, file), key)
             .context("could not start encrypting the backup")?;
         loop {
@@ -268,8 +268,6 @@ fn write_file(
         let size = file.metadata()?.len();
         drop(file);
 
-        fs::rename(partial, target)
-            .with_context(|| format!("could not move the backup to {}", target.display()))?;
         Ok(size)
     })
 }
@@ -277,6 +275,7 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 

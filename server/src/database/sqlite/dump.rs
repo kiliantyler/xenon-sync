@@ -104,13 +104,13 @@ async fn inspect(image: &Path) -> anyhow::Result<Vec<(String, i64)>> {
     Ok(result)
 }
 
-/// The lock file also records which installation owns retention and
-/// automatic restore selection. Hold it until publication finishes.
+/// A stable lock protects owner publication, stale file cleanup and backup
+/// publication. The identity lives in a separate atomically published file.
 pub(crate) async fn backup_lock(pool: &SqlitePool, dir: &Path) -> anyhow::Result<File> {
     let id: Vec<u8> = sqlx::query_scalar("SELECT id FROM installation WHERE singleton=1")
         .fetch_one(pool)
         .await?;
-    let mut lock = File::options()
+    let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
@@ -121,22 +121,37 @@ pub(crate) async fn backup_lock(pool: &SqlitePool, dir: &Path) -> anyhow::Result
         Err(std::fs::TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
         Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
     }
-    let mut owner = Vec::new();
-    (&mut lock).take(17).read_to_end(&mut owner)?;
-    if owner.is_empty() {
-        ensure!(
-            files::Format::Sqlite.list(dir)?.is_empty(),
-            "unowned SQLite backups in BACKUP_DIR; use a new directory and restore by explicit path"
-        );
-        lock.write_all(&id)?;
-        lock.sync_all()?;
-        #[cfg(unix)]
-        File::open(dir)?.sync_all()?;
-    } else {
-        ensure!(
-            owner == id,
-            "BACKUP_DIR belongs to another SQLite installation"
-        );
+    files::Format::Sqlite
+        .sync_directory(dir)
+        .context("SQLite backups require a filesystem that supports directory sync")?;
+    let owner = dir.join(".xenonsync-sqlite-owner");
+    match File::open(&owner) {
+        Ok(file) => {
+            let mut stored = Vec::new();
+            file.take(17).read_to_end(&mut stored)?;
+            ensure!(
+                stored == id,
+                "BACKUP_DIR belongs to another SQLite installation"
+            );
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            ensure!(
+                files::Format::Sqlite.list(dir)?.is_empty(),
+                "unowned SQLite backups in BACKUP_DIR; use a new directory and restore by explicit path"
+            );
+            let temp = owner.with_added_extension("partial");
+            if let Err(e) = std::fs::remove_file(&temp) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(e.into());
+                }
+            }
+            files::Format::Sqlite.write_partial(&temp, &owner, |mut file| {
+                file.write_all(&id)?;
+                file.sync_all()?;
+                Ok(())
+            })?;
+        }
+        Err(e) => return Err(e.into()),
     }
     Ok(lock)
 }
@@ -165,7 +180,7 @@ pub(super) async fn run(
         let _lock = lock;
         let _scratch = scratch;
         let partial = path.with_added_extension("partial");
-        let size = files::write_partial(&partial, |file| {
+        let size = files::Format::Sqlite.write_partial(&partial, &path, |file| {
             let mut stream = pipeline::seal(file, &key)?;
             stream.write_all(MAGIC)?;
             let version = env!("CARGO_PKG_VERSION").as_bytes();
@@ -183,7 +198,6 @@ pub(super) async fn run(
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),
             }
-            std::fs::rename(&partial, &path)?;
             Ok(size)
         })?;
         Ok(Outcome {
@@ -284,6 +298,14 @@ pub(crate) async fn restore(
     ensure!(counts(&mut tx).await? == incoming, "incomplete restore");
     // A backup predates later revocations. Never expose the restored
     // grants until the operator has reconciled the independent record.
+    // A cursor from the discarded timeline can be numerically in range
+    // again after a peer uploads. Bind all future reads to this restore.
+    sqlx::query("UPDATE users SET cursor_generation=lower(hex(randomblob(16)))")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sync_cursors WHERE device_id IS NOT NULL")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM web_sessions")
         .execute(&mut *tx)
         .await?;

@@ -173,6 +173,8 @@ pub async fn reconcile(config: &Config, record: &Path) -> anyhow::Result<()> {
     struct RecoveryRecord {
         erased_accounts: Vec<uuid::Uuid>,
         revoked_devices: Vec<uuid::Uuid>,
+        retired_passwords: Vec<uuid::Uuid>,
+        retired_recovery_codes: Vec<uuid::Uuid>,
     }
 
     let path = path(&config.database_url)?.context("reconcile-sqlite requires SQLite")?;
@@ -198,6 +200,25 @@ pub async fn reconcile(config: &Config, record: &Path) -> anyhow::Result<()> {
             db.revoke_device(user, id).await?;
         }
     }
+    // Verifiers are non-null. An empty string is neither an Argon2 hash
+    // nor a recovery digest. Retire each factor independently so a retained
+    // account can still recover with an unaffected factor or paired devices.
+    let mut tx = db.pool.begin_with(BEGIN_WRITE).await?;
+    for id in record.retired_passwords {
+        sqlx::query("UPDATE users SET password_hash='', updated_at=CURRENT_TIMESTAMP WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for id in record.retired_recovery_codes {
+        sqlx::query(
+            "UPDATE users SET recovery_auth_hash='', recovery_code_confirmed_at=NULL,
+                     updated_at=CURRENT_TIMESTAMP WHERE id=$1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let inconsistent: bool = sqlx::query_scalar(
         "SELECT EXISTS(
            SELECT 1 FROM (
@@ -207,15 +228,16 @@ pub async fn reconcile(config: &Config, record: &Path) -> anyhow::Result<()> {
            ) AS saved LEFT JOIN sync_cursors c ON c.user_id=saved.user_id AND c.device_id IS NULL
            WHERE saved.cursor>coalesce(c.cursor_value,0))",
     )
-    .fetch_one(&db.pool)
+    .fetch_one(&mut *tx)
     .await?;
     ensure!(
         !inconsistent,
         "saved state exceeds the restored cursor allocator"
     );
     sqlx::query("UPDATE installation SET recovery_pending=0 WHERE singleton=1")
-        .execute(&db.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     db.close().await;
     Ok(())
 }

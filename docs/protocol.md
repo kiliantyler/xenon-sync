@@ -829,9 +829,20 @@ Authorization: Bearer <deviceAccessToken>
   "/api/xenon/v1/sync/snapshot" }` instead of silently returning an empty page,
   signaling the client must fall back to snapshot resync (§11).
 
+After a SQLite restore, the server assigns each restored account a fresh
+opaque `cursorGeneration` and clears old device acknowledgements. The
+snapshot (§10.3) supplies the generation. Persist it atomically with the
+cursor only after applying the whole snapshot. Send it as the optional
+`cursorGeneration` query parameter on each subsequent changes request.
+If the snapshot omits it, clear any saved generation and omit the parameter.
+A missing or mismatched generation on a restored account returns
+`409 cursor_invalid` even if the numeric cursor has been reissued.
+The generation identifies a history and grants no access.
+
 The extension retries either cursor conflict from the returned snapshot
 cursor, taking at most one snapshot per download cycle. SQLite never
-advances a device acknowledgement for a cursor above its allocator.
+advances an acknowledgement on a generation mismatch or a cursor above
+its allocator.
 
 ### 10.2 Upload
 
@@ -949,7 +960,8 @@ each field coming from the last operation that set it. `layers` is absent when
 empty, and from objects folded into a stored snapshot before it existed (their
 earlier operations are gone). Readers that don't know it ignore it. After downloading and applying a
 snapshot, the client resumes incremental sync via §10.1 from
-`cursor=snapshotCursor`.
+`cursor=snapshotCursor` and the optional `cursorGeneration` string returned
+alongside `snapshotCursor`. See §10.1 for the restore contract.
 
 A stored snapshot whose bytes are missing or fail their SHA-256 check
 answers `500`. The server never builds a response from part of one, and

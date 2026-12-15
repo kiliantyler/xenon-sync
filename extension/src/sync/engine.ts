@@ -506,7 +506,9 @@ export async function downloadAndApply(): Promise<boolean> {
 
     let response;
     try {
-      response = await downloadChanges(state.cursor);
+      response = state.cursorGeneration
+        ? await downloadChanges(state.cursor, undefined, state.cursorGeneration)
+        : await downloadChanges(state.cursor);
     } catch (err) {
       if (err instanceof ApiError && (err.code === "cursor_too_old" || err.code === "cursor_invalid")) {
         // Compaction moves the floor forward. Restoring an older backup
@@ -773,6 +775,7 @@ export async function applySnapshot(snapshot: SnapshotResponse, device: DeviceRe
 
   await updateSyncState({
     cursor: snapshot.snapshotCursor,
+    cursorGeneration: snapshot.cursorGeneration,
     lastSyncAt: new Date().toISOString(),
   });
 }
