@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-use crate::middleware::deleted_account::{is_missing_row_error, MissingRowError};
+use crate::middleware::deleted_account::MissingRowError;
 
 /// Snapshot URL returned on `cursor_too_old` / `cursor_invalid`
 /// (docs/protocol.md §10.1, §10.3). Update this if the snapshot route moves.
@@ -38,7 +38,10 @@ pub enum AppError {
     #[error("server busy, try again shortly")]
     Busy,
     #[error("database error")]
-    Database(#[from] sqlx::Error),
+    Database {
+        source: anyhow::Error,
+        missing_row: bool,
+    },
     #[error("internal error")]
     Internal(#[from] anyhow::Error),
 }
@@ -73,12 +76,14 @@ impl IntoResponse for AppError {
             AppError::Busy => (StatusCode::SERVICE_UNAVAILABLE, "busy", self.to_string()),
             // Logged by `deleted_account_guard` instead, which first checks
             // whether the request's account was deleted mid-request.
-            AppError::Database(e) if is_missing_row_error(e) => (
+            AppError::Database {
+                missing_row: true, ..
+            } => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 "internal error".to_string(),
             ),
-            AppError::Database(e) => {
+            AppError::Database { source: e, .. } => {
                 tracing::error!(error = %e, "database error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -108,12 +113,14 @@ impl IntoResponse for AppError {
             (status, Json(json!({ "error": code, "message": message }))).into_response()
         };
 
-        if let AppError::Database(e) = &self {
-            if is_missing_row_error(e) {
-                response
-                    .extensions_mut()
-                    .insert(MissingRowError(e.to_string()));
-            }
+        if let AppError::Database {
+            source: e,
+            missing_row: true,
+        } = &self
+        {
+            response
+                .extensions_mut()
+                .insert(MissingRowError(e.to_string()));
         }
 
         // Retry-After is in whole seconds; round up so clients don't retry early.

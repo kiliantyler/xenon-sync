@@ -111,11 +111,12 @@ async fn healthz() -> &'static str {
 /// How long `readyz` waits for the DB. Short so health checks fail fast.
 const READYZ_DB_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Readiness check: runs `SELECT 1` so a load balancer can skip an instance
+/// Readiness checks let a load balancer skip an instance
 /// whose database is unreachable.
 async fn readyz(State(state): State<AppState>) -> Response {
-    let pool = json!({ "size": state.db.size(), "idle": state.db.num_idle() });
-    let query = sqlx::query("SELECT 1").execute(&state.db);
+    let (size, idle) = state.db.pool_usage();
+    let pool = json!({ "size": size, "idle": idle });
+    let query = state.db.ping();
 
     match tokio::time::timeout(READYZ_DB_TIMEOUT, query).await {
         Ok(Ok(_)) => (

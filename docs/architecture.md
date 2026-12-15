@@ -75,7 +75,9 @@ Rust + Axum + Tokio + SQLx + PostgreSQL. Modules:
 - `crypto/` — server-side primitives only (Argon2id hashing, HMAC/token
   signing); never handles E2E payload plaintext.
 - `middleware/` — client IP resolution and rate limiting.
-- `database/` — connection pool and the migrations runner.
+- `database/` — the operations exposed by `AppState.db`. The PostgreSQL
+  implementation owns SQLx, migrations, locking, transactions, cleanup and
+  the backup catalog, dump and restore format.
 - `audit.rs` — security-event audit log.
 - `housekeeping.rs` — periodic cleanup of expired credentials and web sessions,
   old audit rows, ephemeral tombstones, stale history buckets and expired
@@ -112,8 +114,17 @@ reaches the server.
 
 ## Data model
 
-The server uses one PostgreSQL database. [Version 1](../server/migrations/0001_init.sql)
-defines the baseline for future storage adapters. Preserve account ownership,
+The server uses one PostgreSQL database. Existing [version 1](../server/migrations/0001_init.sql)
+installations keep their database configuration, migration history, inline
+payloads, snapshots and restore points. No data copy is needed.
+
+Handlers call a complete operation on `Database`. For an append, the adapter
+reads the account and device state under lock, applies the shared decisions
+in `sync/batch.rs`, and commits the log, cursor, sequence, ledgers and usage
+together. The handler sends a change hint only for a committed append.
+Compaction and snapshot reads use the same conflict resolution code.
+
+Preserve account ownership,
 uniqueness, deletion behavior and transactional updates. Account registration
 creates the empty Default ruleset, device registration assigns it, and
 revocation removes the device’s assignments.

@@ -1,7 +1,5 @@
 mod common;
 
-use std::sync::Arc;
-
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::Utc;
 use serde_json::json;
@@ -9,11 +7,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use xenon_sync_server::config::Config;
 use xenon_sync_server::housekeeping;
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
 use xenon_sync_server::sync::model::SnapshotObject;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 fn test_config() -> Config {
     Config {
@@ -55,85 +51,25 @@ fn test_config() -> Config {
 }
 
 fn state_for(pool: PgPool) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(test_config()),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, test_config())
 }
 
 fn state_with_tombstone_retention(pool: PgPool, retention_secs: i64) -> AppState {
     let mut config = test_config();
     config.tombstone_retention_secs = retention_secs;
-    AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, config)
 }
 
 fn state_with_inactive_device_grace_period(pool: PgPool, grace_period_secs: i64) -> AppState {
     let mut config = test_config();
     config.inactive_device_compaction_grace_period_secs = grace_period_secs;
-    AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, config)
 }
 
 fn state_with_never_synced_device_grace_period(pool: PgPool, grace_period_secs: i64) -> AppState {
     let mut config = test_config();
     config.never_synced_device_compaction_grace_period_secs = grace_period_secs;
-    AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, config)
 }
 
 fn server_for_state(state: AppState) -> TestServer {
@@ -1322,7 +1258,9 @@ async fn prune_compacted_operations_tolerates_preexisting_temp_table_and_connect
 
     // Prune on the same connection. `IF NOT EXISTS` and `TRUNCATE` make this
     // work and op1 gets pruned.
-    compaction::prune_compacted_operations(&state, user_id, 1)
+    state
+        .db
+        .prune_compacted_operations(&state.config, user_id, 1)
         .await
         .expect("prune_compacted_operations must succeed when temporary table already exists");
 
@@ -1343,14 +1281,16 @@ async fn prune_compacted_operations_tolerates_preexisting_temp_table_and_connect
             .unwrap();
     }
 
-    compaction::prune_compacted_operations(&state, user_id, 2)
+    state.db.prune_compacted_operations(&state.config, user_id, 2)
         .await
         .expect("second call to prune_compacted_operations must succeed on same connection without dropping");
 
     assert_eq!(count_operations(&pool, user_id).await, 0);
 
     // 3. Run once more after normal cleanup.
-    compaction::prune_compacted_operations(&state, user_id, 2)
+    state
+        .db
+        .prune_compacted_operations(&state.config, user_id, 2)
         .await
         .expect("subsequent prune_compacted_operations call must succeed");
 }
@@ -1424,7 +1364,9 @@ async fn prune_compacted_operations_respects_per_pass_limit_and_cooperative_yiel
     });
 
     // Pass 1 prunes exactly 50,000 and leaves 5,000.
-    compaction::prune_compacted_operations(&state, user_id, OP_COUNT)
+    state
+        .db
+        .prune_compacted_operations(&state.config, user_id, OP_COUNT)
         .await
         .expect("first pass of prune_compacted_operations should succeed");
 
@@ -1437,7 +1379,9 @@ async fn prune_compacted_operations_respects_per_pass_limit_and_cooperative_yiel
     );
 
     // Pass 2 prunes the rest.
-    compaction::prune_compacted_operations(&state, user_id, OP_COUNT)
+    state
+        .db
+        .prune_compacted_operations(&state.config, user_id, OP_COUNT)
         .await
         .expect("second pass of prune_compacted_operations should succeed");
 
@@ -1609,22 +1553,7 @@ async fn stale_lamport_delete_does_not_erase_a_later_concurrent_update(pool: PgP
 async fn closed_tab_does_not_resurrect_after_its_tombstone_ages_out(pool: PgPool) {
     let mut config = test_config();
     config.ephemeral_tombstone_retention_secs = 60 * 60 * 24 * 30; // 30 days
-    let state = AppState {
-        db: pool.clone(),
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool.clone(), config);
     let server = server_for_state(state.clone());
 
     register_and_login(&server, "zoe@example.com").await;

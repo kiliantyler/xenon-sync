@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use futures::TryStreamExt;
+
 use uuid::Uuid;
 
 use crate::error::AppResult;
@@ -17,22 +17,21 @@ use super::vocabulary;
 /// 30-50MB; this leaves room while stopping a gzip bomb.
 const MAX_DECOMPRESSED_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 
-#[derive(sqlx::FromRow)]
-struct SnapshotSourceRow {
-    object_type: String,
-    object_id: Uuid,
-    operation_type: String,
-    encryption_version: i32,
-    payload: serde_json::Value,
+pub(crate) struct SnapshotSourceRow {
+    pub(crate) object_type: String,
+    pub(crate) object_id: Uuid,
+    pub(crate) operation_type: String,
+    pub(crate) encryption_version: i32,
+    pub(crate) payload: serde_json::Value,
     // Not in the output; used to rebuild each op's `OrderingKey` in Rust.
-    lamport_timestamp: i64,
-    device_id: Uuid,
-    operation_id: Uuid,
+    pub(crate) lamport_timestamp: i64,
+    pub(crate) device_id: Uuid,
+    pub(crate) operation_id: Uuid,
     // Kept so retention can still prune historyVisits stored in a snapshot
     // (see `SnapshotObject::created_at`).
-    created_at: DateTime<Utc>,
+    pub(crate) created_at: DateTime<Utc>,
     // Visit count for bulk history ops (docs/protocol.md §8.3). NULL means one.
-    visit_count: Option<i32>,
+    pub(crate) visit_count: Option<i32>,
 }
 
 impl SnapshotSourceRow {
@@ -289,7 +288,7 @@ fn combine_layered(
 
 /// Sorts one object's rows by `OrderingKey` and merges them into `objects`.
 /// Called once per object while streaming, so each group can be freed early.
-fn flush_object_group(
+pub(crate) fn flush_object_group(
     object_type: String,
     object_id: Uuid,
     mut ops: Vec<SnapshotSourceRow>,
@@ -303,67 +302,9 @@ fn flush_object_group(
     }
 }
 
-/// Streams rows grouped by object and merges each group as soon as the next
-/// one starts. Only one object's rows are in memory at a time.
-async fn fold_new_rows_into_objects(
-    mut rows: impl futures::Stream<Item = Result<SnapshotSourceRow, sqlx::Error>> + Unpin,
-    objects: &mut HashMap<(String, Uuid), SnapshotObject>,
-) -> AppResult<()> {
-    let mut current_key: Option<(String, Uuid)> = None;
-    let mut group: Vec<SnapshotSourceRow> = Vec::new();
-
-    while let Some(row) = rows.try_next().await? {
-        let key = (row.object_type.clone(), row.object_id);
-        if current_key.as_ref() != Some(&key) {
-            if let Some((object_type, object_id)) = current_key.take() {
-                flush_object_group(object_type, object_id, std::mem::take(&mut group), objects);
-            }
-            current_key = Some(key);
-        }
-        group.push(row);
-    }
-    if let Some((object_type, object_id)) = current_key {
-        flush_object_group(object_type, object_id, group, objects);
-    }
-    Ok(())
-}
-
-/// Turns the account's `history_retention` setting into a cutoff time for
-/// `historyVisit` ops. Returns `None` for "unlimited", unknown values, or no
-/// settings (keep data when unsure).
-///
-/// Visits are encrypted, so the cutoff uses upload time
-/// (`sync_operations.created_at`), not the visit's real time.
-///
-/// [`compute_objects`] applies it twice: in SQL on new rows, and in memory
-/// on objects from the saved snapshot.
-pub(super) async fn history_retention_cutoff<'e, E>(
-    executor: E,
-    user_id: Uuid,
-) -> AppResult<Option<DateTime<Utc>>>
-where
-    E: sqlx::PgExecutor<'e>,
-{
-    let retention: Option<String> = sqlx::query_scalar!(
-        "SELECT history_retention FROM user_settings WHERE user_id = $1",
-        user_id
-    )
-    .fetch_optional(executor)
-    .await?;
-
-    let days: i64 = match retention.as_deref() {
-        Some("7d") => 7,
-        Some("30d") => 30,
-        Some("90d") => 90,
-        Some("1y") => 365,
-        _ => return Ok(None),
-    };
-    Ok(Some(Utc::now() - chrono::Duration::days(days)))
-}
-
 /// Serializes objects to JSON and gzips them for storage in `sync_snapshots`.
 /// Snapshots can be 30-50MB of raw JSON.
-pub(super) fn compress_snapshot_data(objects: &[SnapshotObject]) -> AppResult<Vec<u8>> {
+pub(crate) fn compress_snapshot_data(objects: &[SnapshotObject]) -> AppResult<Vec<u8>> {
     use std::io::Write;
 
     let json = serde_json::to_vec(objects).map_err(anyhow::Error::from)?;
@@ -384,7 +325,7 @@ pub(super) fn compress_snapshot_data(objects: &[SnapshotObject]) -> AppResult<Ve
 }
 
 /// Runs compression on the blocking pool so it doesn't stall Tokio.
-pub(super) async fn compress_snapshot_data_async(
+pub(crate) async fn compress_snapshot_data_async(
     objects: Vec<SnapshotObject>,
 ) -> AppResult<Vec<u8>> {
     tokio::task::spawn_blocking(move || compress_snapshot_data(&objects))
@@ -398,7 +339,7 @@ pub(super) async fn compress_snapshot_data_async(
 ///
 /// Tries gzip first. Gzip starts with `0x1f 0x8b` and JSON with `{` or `[`,
 /// so plain JSON always fails gzip right away and we fall back to it.
-pub(super) fn decompress_snapshot_data(bytes: &[u8]) -> AppResult<Vec<SnapshotObject>> {
+pub(crate) fn decompress_snapshot_data(bytes: &[u8]) -> AppResult<Vec<SnapshotObject>> {
     use std::io::Read;
 
     // Read one byte past the limit. `Take` stops silently, so this is how
@@ -422,168 +363,12 @@ pub(super) fn decompress_snapshot_data(bytes: &[u8]) -> AppResult<Vec<SnapshotOb
 }
 
 /// Runs decompression and parsing on the blocking pool so it doesn't stall Tokio.
-pub(super) async fn decompress_snapshot_data_async(
+pub(crate) async fn decompress_snapshot_data_async(
     bytes: Vec<u8>,
 ) -> AppResult<Vec<SnapshotObject>> {
     tokio::task::spawn_blocking(move || decompress_snapshot_data(&bytes))
         .await
         .map_err(|e| anyhow::anyhow!("snapshot decompression task failed: {e}"))?
-}
-
-/// Computes every object's current state as of `ceiling` (or now). Starts
-/// from the latest saved snapshot at or below the ceiling and merges newer
-/// ops on top, so deleted old rows aren't needed.
-///
-/// `history_cutoff` drops older `historyVisit` ops (`None` disables it).
-///
-/// Returns `(resolved_cursor, objects_by_key)`. Callers filter tombstones
-/// themselves.
-pub(super) async fn compute_objects(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    user_id: Uuid,
-    ceiling: Option<i64>,
-    history_cutoff: Option<DateTime<Utc>>,
-) -> AppResult<(i64, HashMap<(String, Uuid), SnapshotObject>)> {
-    let base_row: Option<(i64, Vec<u8>)> = match ceiling {
-        Some(c) => sqlx::query!(
-            "SELECT snapshot_cursor, data FROM sync_snapshots \
-             WHERE user_id = $1 AND snapshot_cursor <= $2 ORDER BY snapshot_cursor DESC LIMIT 1",
-            user_id,
-            c
-        )
-        .fetch_optional(&mut **tx)
-        .await?
-        .map(|r| (r.snapshot_cursor, r.data)),
-        None => sqlx::query!(
-            "SELECT snapshot_cursor, data FROM sync_snapshots \
-             WHERE user_id = $1 ORDER BY snapshot_cursor DESC LIMIT 1",
-            user_id
-        )
-        .fetch_optional(&mut **tx)
-        .await?
-        .map(|r| (r.snapshot_cursor, r.data)),
-    };
-
-    let (base_cursor, mut objects): (i64, HashMap<(String, Uuid), SnapshotObject>) = match base_row
-    {
-        Some((cursor, data)) => {
-            let parsed: Vec<SnapshotObject> = decompress_snapshot_data_async(data).await?;
-            let map = parsed
-                .into_iter()
-                .filter(|o| {
-                    history_cutoff
-                        .is_none_or(|c| o.object_type != "historyVisit" || o.created_at >= c)
-                })
-                .map(|o| ((o.object_type.clone(), o.object_id), o))
-                .collect();
-            (cursor, map)
-        }
-        None => (0, HashMap::new()),
-    };
-
-    let max_op_cursor: i64 = match ceiling {
-        Some(c) => sqlx::query_scalar!(
-            r#"SELECT COALESCE(MAX(server_cursor), 0) as "c!" FROM sync_operations WHERE user_id = $1 AND server_cursor <= $2"#,
-            user_id,
-            c
-        )
-        .fetch_one(&mut **tx)
-        .await?,
-        None => sqlx::query_scalar!(
-            r#"SELECT COALESCE(MAX(server_cursor), 0) as "c!" FROM sync_operations WHERE user_id = $1"#,
-            user_id
-        )
-        .fetch_one(&mut **tx)
-        .await?,
-    };
-    let resolved_cursor = base_cursor.max(max_op_cursor);
-
-    // The history filter only affects historyVisit rows, and does nothing
-    // when `history_cutoff` is None.
-    //
-    // Rows are streamed and ordered by object (not cursor), so only one
-    // object's rows are held at a time. The `(user_id, object_type,
-    // object_id)` index gives this order without a sort. Per-object
-    // `OrderingKey` order is restored in `flush_object_group`.
-    match ceiling {
-        Some(c) => {
-            let rows = sqlx::query_as!(
-                SnapshotSourceRow,
-                r#"
-                SELECT object_type, object_id, operation_type, encryption_version, payload,
-                       lamport_timestamp, device_id, operation_id, created_at, visit_count
-                FROM sync_operations
-                WHERE user_id = $1 AND server_cursor > $2 AND server_cursor <= $3
-                  AND (object_type <> 'historyVisit' OR $4::timestamptz IS NULL OR created_at >= $4::timestamptz)
-                ORDER BY object_type ASC, object_id ASC
-                "#,
-                user_id,
-                base_cursor,
-                c,
-                history_cutoff
-            )
-            .fetch(&mut **tx);
-            fold_new_rows_into_objects(rows, &mut objects).await?;
-        }
-        None => {
-            let rows = sqlx::query_as!(
-                SnapshotSourceRow,
-                r#"
-                SELECT object_type, object_id, operation_type, encryption_version, payload,
-                       lamport_timestamp, device_id, operation_id, created_at, visit_count
-                FROM sync_operations
-                WHERE user_id = $1 AND server_cursor > $2
-                  AND (object_type <> 'historyVisit' OR $3::timestamptz IS NULL OR created_at >= $3::timestamptz)
-                ORDER BY object_type ASC, object_id ASC
-                "#,
-                user_id,
-                base_cursor,
-                history_cutoff
-            )
-            .fetch(&mut **tx);
-            fold_new_rows_into_objects(rows, &mut objects).await?;
-        }
-    }
-
-    // Apply retention to historyVisits that came from the saved snapshot.
-    // They never show up in `new_rows` again, so the SQL filter can't catch
-    // them. Done after the merge so recent ones get merged first.
-    if let Some(cutoff) = history_cutoff {
-        objects.retain(|_, obj| obj.object_type != "historyVisit" || obj.created_at >= cutoff);
-    }
-
-    Ok((resolved_cursor, objects))
-}
-
-/// Active tombstones for `user_id`, keyed by object and valued by the delete
-/// op's ordering key (what `filter_tombstoned` compares against).
-pub(super) async fn load_active_tombstones<'e, E>(
-    executor: E,
-    user_id: Uuid,
-) -> AppResult<HashMap<(String, Uuid), OrderingKey>>
-where
-    E: sqlx::PgExecutor<'e>,
-{
-    let tombstones = sqlx::query!(
-        "SELECT object_type, object_id, lamport_timestamp, device_id, operation_id \
-         FROM tombstones WHERE user_id = $1 AND active = true",
-        user_id
-    )
-    .fetch_all(executor)
-    .await?
-    .into_iter()
-    .map(|r| {
-        (
-            (r.object_type, r.object_id),
-            OrderingKey {
-                lamport_timestamp: r.lamport_timestamp,
-                device_id: r.device_id,
-                operation_id: r.operation_id,
-            },
-        )
-    })
-    .collect();
-    Ok(tombstones)
 }
 
 /// Returns only live objects, given all objects and the active tombstones
@@ -595,7 +380,7 @@ where
 /// Objects whose winning op is itself a delete/close are always dropped.
 /// Tab/window tombstones get cleaned up by housekeeping, so without this a
 /// closed tab could reappear in snapshots.
-pub(super) fn filter_tombstoned(
+pub(crate) fn filter_tombstoned(
     mut objects_map: HashMap<(String, Uuid), SnapshotObject>,
     tombstones: &HashMap<(String, Uuid), OrderingKey>,
 ) -> Vec<SnapshotObject> {

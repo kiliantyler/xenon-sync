@@ -124,19 +124,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         // Taken before the DB query so a racing revocation always wins.
         let read_started_at = Instant::now();
 
-        let row = sqlx::query!(
-            r#"
-            SELECT u.id as "user_id!", u.email as "email!"
-            FROM web_sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.session_hash = $1
-              AND s.revoked_at IS NULL
-              AND s.expires_at > now()
-            "#,
-            session_hash
-        )
-        .fetch_optional(&state.db)
-        .await?;
+        let row = state.db.session_user(&session_hash).await?;
 
         let row = match row {
             Some(row) => row,
@@ -159,10 +147,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         );
 
         record_request_user(parts, row.user_id);
-        Ok(AuthenticatedUser {
-            user_id: row.user_id,
-            email: row.email,
-        })
+        Ok(row)
     }
 }
 
@@ -225,15 +210,7 @@ impl FromRequestParts<AppState> for AuthenticatedDevice {
                 // Taken before the DB query so a racing revocation always wins.
                 let read_started_at = Instant::now();
 
-                let active = sqlx::query_scalar!(
-                    "SELECT revoked_at IS NULL FROM devices WHERE id = $1 AND user_id = $2",
-                    claims.sub,
-                    claims.user_id
-                )
-                .fetch_optional(&state.db)
-                .await?
-                .flatten()
-                .unwrap_or(false);
+                let active = state.db.active_device(claims.sub, claims.user_id).await?;
 
                 write_device_revocation_cache_entry(
                     &state.device_revocation_cache,

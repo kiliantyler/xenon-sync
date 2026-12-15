@@ -1,0 +1,275 @@
+use super::stats::lock_user_stats;
+use super::Database;
+use crate::auth::model::AuthenticatedDevice;
+use crate::config::Config;
+use crate::error::{AppError, AppResult};
+use crate::restore_points::model::{RestorePointMeta, UploadRequest};
+use uuid::Uuid;
+
+// Keep the projection shared and the left join nullable even for a
+// device whose name is non-null in the devices table.
+macro_rules! point_metadata {
+    ($clause:literal, $($arg:expr),+) => {
+        sqlx::query_as!(RestorePointMeta,
+            r#"SELECT p.id, p.kind, p.bookmark_count, p.encryption_version, p.codec, p.size_bytes,
+                      p.pinned, p.created_at, p.last_restored_at, p.device_id, d.name AS "device_name?"
+               FROM bookmark_restore_points p
+               LEFT JOIN devices d ON d.id = p.device_id
+               WHERE p.user_id = $1 "# + $clause, $($arg),+)
+    };
+}
+
+async fn fetch_meta<'e, E>(
+    executor: E,
+    user_id: Uuid,
+    id: Uuid,
+) -> AppResult<Option<RestorePointMeta>>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    Ok(point_metadata!("AND p.id = $2", user_id, id)
+        .fetch_optional(executor)
+        .await?)
+}
+
+/// Adds `delta` (may be negative) to `sync_stats.restore_point_bytes`,
+/// creating the row if the account has none yet.
+async fn adjust_restore_point_bytes(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    delta: i64,
+) -> AppResult<()> {
+    sqlx::query!(
+        r#"INSERT INTO sync_stats (user_id, restore_point_bytes) VALUES ($1, GREATEST($2::bigint, 0))
+           ON CONFLICT (user_id) DO UPDATE
+           SET restore_point_bytes = GREATEST(sync_stats.restore_point_bytes + $2::bigint, 0),
+               updated_at = now()"#,
+        user_id,
+        delta
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+impl Database {
+    pub(crate) async fn save_restore_point(
+        &self,
+        device: &AuthenticatedDevice,
+        req: &UploadRequest,
+        config: &Config,
+    ) -> AppResult<RestorePointMeta> {
+        let limits = &config.restore_points;
+        let envelope_text = req.envelope.get();
+        let size = envelope_text.len() as i64;
+        let mut tx = self.pool.begin().await?;
+        lock_user_stats(&mut tx, device.user_id).await?;
+
+        // The same id again is the same point (a retried upload).
+        if let Some(existing) = fetch_meta(&mut *tx, device.user_id, req.id).await? {
+            return Ok(existing);
+        }
+
+        let settings = sqlx::query!(
+            "SELECT require_encryption, restore_points_automatic FROM user_settings WHERE user_id = $1",
+            device.user_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+        if req.encryption_version == 0 && (config.require_encryption || settings.require_encryption)
+        {
+            return Err(AppError::Validation("encryption required".into()));
+        }
+        if req.kind != "manual" && !settings.restore_points_automatic {
+            return Err(AppError::Conflict("restore_points_disabled".into()));
+        }
+        if req.kind == "scheduled" {
+            let recent = sqlx::query_scalar!(
+                r#"SELECT EXISTS(
+                SELECT 1 FROM bookmark_restore_points
+                WHERE user_id = $1 AND kind = 'scheduled'
+                  AND created_at > now() - make_interval(secs => $2::double precision)
+            ) AS "exists!""#,
+                device.user_id,
+                limits.scheduled_min_interval_secs as f64
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if recent {
+                return Err(AppError::Conflict("restore_point_recent".into()));
+            }
+        }
+
+        sqlx::query!(
+            r#"INSERT INTO bookmark_restore_points
+            (id, user_id, device_id, kind, bookmark_count, encryption_version, codec, envelope, size_bytes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#,
+            req.id,
+            device.user_id,
+            device.device_id,
+            req.kind,
+            req.bookmark_count as i32,
+            req.encryption_version,
+            req.codec,
+            envelope_text.as_bytes(),
+            size as i32
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        let mut delta = size;
+        // A victim may vanish to a concurrent prune; re-count once before giving up.
+        let mut retried = false;
+        loop {
+            let usage = sqlx::query!(
+                r#"SELECT COUNT(*) AS "count!", COALESCE(SUM(size_bytes), 0)::bigint AS "bytes!"
+               FROM bookmark_restore_points WHERE user_id = $1"#,
+                device.user_id
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if usage.count <= limits.max_per_account && usage.bytes <= limits.max_account_bytes {
+                break;
+            }
+            // Oldest unpinned first, automatic kinds before manual ones. The new
+            // point is never its own victim.
+            let evicted = sqlx::query_scalar!(
+                r#"DELETE FROM bookmark_restore_points
+               WHERE (user_id, id) = (
+                   SELECT user_id, id FROM bookmark_restore_points
+                   WHERE user_id = $1 AND NOT pinned AND id <> $2
+                   ORDER BY (kind = 'manual') ASC, created_at ASC, id ASC
+                   LIMIT 1
+               )
+               RETURNING size_bytes"#,
+                device.user_id,
+                req.id
+            )
+            .fetch_optional(&mut *tx)
+            .await?;
+            match evicted {
+                Some(evicted_size) => {
+                    delta -= i64::from(evicted_size);
+                    retried = false;
+                }
+                None if !retried => retried = true,
+                // Only pinned points (and the new one) are left. Dropping `tx`
+                // rolls the insert back.
+                None => return Err(AppError::Conflict("restore_point_limit".into())),
+            }
+        }
+
+        adjust_restore_point_bytes(&mut tx, device.user_id, delta).await?;
+        let meta = fetch_meta(&mut *tx, device.user_id, req.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        tx.commit().await?;
+
+        Ok(meta)
+    }
+
+    pub(crate) async fn restore_points(&self, user_id: Uuid) -> AppResult<Vec<RestorePointMeta>> {
+        let points = point_metadata!("ORDER BY p.created_at DESC, p.id DESC", user_id)
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(points)
+    }
+
+    pub(crate) async fn load_restore_point(
+        &self,
+        user_id: Uuid,
+        id: Uuid,
+    ) -> AppResult<(RestorePointMeta, Vec<u8>)> {
+        let meta = fetch_meta(&self.pool, user_id, id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let bytes = sqlx::query_scalar!(
+            "SELECT envelope FROM bookmark_restore_points WHERE user_id = $1 AND id = $2",
+            user_id,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+        Ok((meta, bytes))
+    }
+
+    pub(crate) async fn pin_restore_point(
+        &self,
+        user_id: Uuid,
+        id: Uuid,
+        pin: bool,
+        max_pinned: i64,
+    ) -> AppResult<(RestorePointMeta, bool)> {
+        let mut tx = self.pool.begin().await?;
+        lock_user_stats(&mut tx, user_id).await?;
+        let current = fetch_meta(&mut *tx, user_id, id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+        if pin == current.pinned {
+            return Ok((current, false));
+        }
+        if pin {
+            let pinned = sqlx::query_scalar!(
+                r#"SELECT COUNT(*) AS "count!" FROM bookmark_restore_points WHERE user_id = $1 AND pinned"#,
+                user_id
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if pinned >= max_pinned {
+                return Err(AppError::Conflict("restore_point_pin_limit".into()));
+            }
+        }
+        sqlx::query!(
+            "UPDATE bookmark_restore_points SET pinned = $3 WHERE user_id = $1 AND id = $2",
+            user_id,
+            id,
+            pin
+        )
+        .execute(&mut *tx)
+        .await?;
+        let meta = fetch_meta(&mut *tx, user_id, id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        tx.commit().await?;
+
+        Ok((meta, true))
+    }
+
+    pub(crate) async fn delete_restore_point(&self, user_id: Uuid, id: Uuid) -> AppResult<()> {
+        let mut tx = self.pool.begin().await?;
+        lock_user_stats(&mut tx, user_id).await?;
+        let size = sqlx::query_scalar!(
+            "DELETE FROM bookmark_restore_points WHERE user_id = $1 AND id = $2 RETURNING size_bytes",
+            user_id,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+        adjust_restore_point_bytes(&mut tx, user_id, -i64::from(size)).await?;
+        tx.commit().await?;
+
+        Ok(())
+    }
+
+    pub(crate) async fn mark_restored(&self, user_id: Uuid, id: Uuid) -> AppResult<()> {
+        let updated = sqlx::query!(
+            "UPDATE bookmark_restore_points SET last_restored_at = now() WHERE user_id = $1 AND id = $2",
+            user_id,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+
+        Ok(())
+    }
+}

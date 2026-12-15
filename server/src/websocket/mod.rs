@@ -240,16 +240,8 @@ async fn device_active_status(state: &AppState, device_id: Uuid, user_id: Uuid) 
     // Taken before the DB query so a racing revocation always wins.
     let read_started_at = Instant::now();
 
-    match sqlx::query_scalar!(
-        "SELECT revoked_at IS NULL FROM devices WHERE id = $1 AND user_id = $2",
-        device_id,
-        user_id
-    )
-    .fetch_optional(&state.db)
-    .await
-    {
-        Ok(row) => {
-            let active = row.flatten().unwrap_or(false);
+    match state.db.active_device(device_id, user_id).await {
+        Ok(active) => {
             write_device_revocation_cache_entry(
                 &state.device_revocation_cache,
                 device_id,

@@ -36,15 +36,6 @@ pub fn record_request_user(parts: &Parts, user_id: Uuid) {
     }
 }
 
-/// Whether a database error could mean the row was deleted mid-request.
-pub fn is_missing_row_error(error: &sqlx::Error) -> bool {
-    match error {
-        sqlx::Error::RowNotFound => true,
-        sqlx::Error::Database(db) => db.is_foreign_key_violation(),
-        _ => false,
-    }
-}
-
 pub async fn deleted_account_guard(
     State(state): State<AppState>,
     mut request: Request,
@@ -64,11 +55,7 @@ pub async fn deleted_account_guard(
     };
 
     if let Some(user_id) = slot.0.get().copied() {
-        let exists =
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
-                .bind(user_id)
-                .fetch_one(&state.db)
-                .await;
+        let exists = state.db.account_exists(user_id).await;
         if let Ok(false) = exists {
             tracing::info!(
                 %user_id,

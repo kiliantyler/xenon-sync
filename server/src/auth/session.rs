@@ -19,19 +19,10 @@ pub async fn create_session(
 
     let expires_at = Utc::now() + Duration::seconds(state.config.web_session_ttl_secs);
 
-    sqlx::query!(
-        r#"
-        INSERT INTO web_sessions (user_id, session_hash, expires_at, user_agent, ip_address)
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-        user_id,
-        session_hash,
-        expires_at,
-        user_agent,
-        ip_address
-    )
-    .execute(&state.db)
-    .await?;
+    state
+        .db
+        .save_session(user_id, &session_hash, expires_at, user_agent, ip_address)
+        .await?;
 
     let csrf_token = random_urlsafe_token::<24>();
 
@@ -60,12 +51,7 @@ pub async fn create_session(
 
 pub async fn revoke_session(state: &AppState, raw_token: &str) -> anyhow::Result<()> {
     let session_hash = hash_token(raw_token);
-    sqlx::query!(
-        "UPDATE web_sessions SET revoked_at = now() WHERE session_hash = $1",
-        session_hash
-    )
-    .execute(&state.db)
-    .await?;
+    state.db.revoke_session(&session_hash).await?;
     // Write a tombstone instead of removing the entry. A slower in-flight
     // auth check could otherwise re-cache the revoked session.
     write_web_session_cache_entry(

@@ -2,7 +2,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use axum::http::StatusCode;
 use axum_test::{TestServer, TestServerConfig, Transport};
@@ -12,9 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 use xenon_sync_server::backup::files::{self, Kind};
 use xenon_sync_server::config::{BackupConfig, Config};
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 
@@ -76,22 +73,7 @@ fn server_with(pool: PgPool, backup: BackupConfig) -> TestServer {
         restore_points: Default::default(),
         backup,
     };
-    let state = AppState {
-        db: pool,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(pool, config);
     TestServer::new_with_config(
         xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
         TestServerConfig {
@@ -165,15 +147,18 @@ async fn it_lists_files_and_outcomes_newest_first(pool: PgPool) {
     let server = server_with(pool.clone(), config.clone());
     sign_up(&server, "on@example.com").await;
 
-    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(10))
+    xenon_sync_server::database::Database::from(pool.clone())
+        .run_backup(&config, Kind::Scheduled, t(10))
         .await
         .unwrap();
-    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(20))
+    xenon_sync_server::database::Database::from(pool.clone())
+        .run_backup(&config, Kind::Manual, t(20))
         .await
         .unwrap();
     // A run that cannot write: its file name is taken by a folder.
     std::fs::create_dir(dir.path().join(files::file_name(t(30), Kind::Manual))).unwrap();
-    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(30))
+    xenon_sync_server::database::Database::from(pool.clone())
+        .run_backup(&config, Kind::Manual, t(30))
         .await
         .unwrap_err();
 

@@ -1,14 +1,11 @@
 use std::io::Write;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use xenon_sync_server::auth::account::delete_user_by_email;
 use xenon_sync_server::auth::normalize_email;
 use xenon_sync_server::config::{BackupOff, Config, LogFormat};
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 use xenon_sync_server::{app, backup, database};
 
 /// How long shutdown waits for in-use database connections to be returned
@@ -56,28 +53,13 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let db = database::connect(&config).await?;
-    database::run_migrations(&db).await?;
+    db.migrate().await?;
     tracing::info!("database migrations applied");
 
     let addr = config.bind_addr;
     let shutdown_deadline = Duration::from_secs(config.shutdown_deadline_secs);
 
-    let state = AppState {
-        db,
-        config: Arc::new(config),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    };
+    let state = AppState::new(db, config);
 
     xenon_sync_server::sync::compaction::spawn(state.clone());
     xenon_sync_server::housekeeping::spawn(state.clone());

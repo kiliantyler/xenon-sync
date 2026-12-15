@@ -3,12 +3,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{patch, post};
 use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use uuid::Uuid;
 
-use crate::auth::account::delete_user;
+use super::model::{PasswordChange, PasswordReset};
 use crate::auth::request_email;
 use crate::crypto::{
     fake_kdf_salt_for_unknown_email, hash_password_async, hash_token, token_hash_matches,
@@ -28,7 +27,7 @@ use super::extractors::{
     write_device_revocation_cache_entry, write_web_session_cache_entry, AuthenticatedUser,
     CsrfProtectedUser, CSRF_COOKIE_NAME, SESSION_COOKIE_NAME,
 };
-use super::model::UserPublic;
+use super::model::{RecoveryAccount, UserPublic, WebSessionPublic};
 use super::session::{create_session, expired_cookie, revoke_session};
 
 /// Routes that are safe to compress. See [`sensitive_router`] for the others.
@@ -113,15 +112,10 @@ async fn prelogin(
     let email = request_email(&req.email)?;
     enforce(&state.rate_limiter, PRELOGIN_EMAIL_LIMIT, &email)?;
 
-    let user = sqlx::query!(
-        "SELECT kdf_salt, kdf_params FROM users WHERE email = $1",
-        email
-    )
-    .fetch_optional(&state.db)
-    .await?;
+    let user = state.db.prelogin(&email).await?;
 
     let (kdf_salt, kdf_params) = match user {
-        Some(user) => (user.kdf_salt, user.kdf_params),
+        Some(fields) => fields,
         None => (
             fake_kdf_salt_for_unknown_email(&state.config.jwt_signing_key, &email),
             default_kdf_params(),
@@ -192,60 +186,27 @@ async fn register(
         .await
         .map_err(AppError::Internal)?;
 
-    let mut tx = state.db.begin().await?;
-
-    let insert_result = sqlx::query!(
-        r#"
-        INSERT INTO users (
-            email, password_hash, kdf_salt, kdf_params, wrapped_account_key,
-            recovery_auth_hash, recovery_wrapped_account_key
+    let Some(user) = state
+        .db
+        .register(
+            &email,
+            PasswordReset {
+                password: PasswordChange {
+                    password_hash,
+                    kdf_salt: req.kdf_salt,
+                    kdf_params: req.kdf_params,
+                    wrapped_ak: req.wrapped_ak,
+                },
+                recovery_hash: hash_token(&req.recovery_auth_key),
+                recovery_wrapped_ak: req.recovery_wrapped_ak,
+            },
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id, email, kdf_salt, kdf_params, wrapped_account_key, account_key_version
-        "#,
-        email.clone(),
-        password_hash,
-        req.kdf_salt,
-        req.kdf_params,
-        req.wrapped_ak,
-        hash_token(&req.recovery_auth_key),
-        req.recovery_wrapped_ak,
-    )
-    .fetch_one(&mut *tx)
-    .await;
-
-    let user = match insert_result {
-        Ok(user) => user,
-        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
-            // Same status/message shape as any other registration
-            // failure: don't confirm that the email is already
-            // registered (SEC-11). The attempt is still audited
-            // server-side, keyed to the existing account when we can
-            // find it, so the operator can see enumeration/lockout
-            // attempts even though the client response stays generic.
-            let existing = sqlx::query!("SELECT id FROM users WHERE email = $1", email)
-                .fetch_optional(&state.db)
-                .await?;
-            crate::audit::log(
-                &state,
-                existing.map(|u| u.id),
-                None,
-                "registration_duplicate_attempt",
-            )
-            .await;
-            return Err(AppError::Validation("registration failed".into()));
-        }
-        Err(other) => return Err(AppError::Database(other)),
+        .await?
+    else {
+        let existing = state.db.account_id(&email).await?;
+        crate::audit::log(&state, existing, None, "registration_duplicate_attempt").await;
+        return Err(AppError::Validation("registration failed".into()));
     };
-
-    sqlx::query!("INSERT INTO user_settings (user_id) VALUES ($1)", user.id)
-        .execute(&mut *tx)
-        .await?;
-
-    // Every account has a Default ruleset (docs/protocol.md §17).
-    crate::rulesets::create_default(&mut tx, user.id).await?;
-
-    tx.commit().await?;
 
     crate::audit::log(&state, Some(user.id), None, "account_registered").await;
 
@@ -288,14 +249,9 @@ async fn login(
 
     validate_request_auth_key(&req.auth_key)?;
 
-    let user = sqlx::query!(
-        "SELECT id, email, password_hash, wrapped_account_key, kdf_salt, kdf_params, account_key_version FROM users WHERE email = $1",
-        email
-    )
-    .fetch_optional(&state.db)
-    .await?;
+    let user = state.db.login_account(&email).await?;
 
-    let Some(user) = user else {
+    let Some((user, password_hash)) = user else {
         // Constant-shape response: don't leak whether the email exists.
         let _ = hash_password_async(
             "dummy-to-equalize-timing".to_string(),
@@ -306,7 +262,7 @@ async fn login(
         return Err(AppError::Unauthorized);
     };
 
-    if !verify_password_async(req.auth_key, user.password_hash, &state.argon2_semaphore).await {
+    if !verify_password_async(req.auth_key, password_hash, &state.argon2_semaphore).await {
         crate::audit::log(&state, Some(user.id), None, "login_failed").await;
         return Err(AppError::Unauthorized);
     }
@@ -410,19 +366,18 @@ async fn delete_account(
 
     validate_request_auth_key(&req.auth_key)?;
 
-    let row = sqlx::query!(
-        "SELECT password_hash FROM users WHERE id = $1",
-        user.user_id
-    )
-    .fetch_one(&state.db)
-    .await?;
+    let password_hash = state.db.password_hash(user.user_id).await?;
 
-    if !verify_password_async(req.auth_key, row.password_hash, &state.argon2_semaphore).await {
+    if !verify_password_async(req.auth_key, password_hash, &state.argon2_semaphore).await {
         crate::audit::log(&state, Some(user.user_id), None, "account_delete_failed").await;
         return Err(AppError::Unauthorized);
     }
 
-    let Some(deleted) = delete_user(&state.db, user.user_id, "account_deleted").await? else {
+    let Some(deleted) = state
+        .db
+        .delete_user(user.user_id, "account_deleted")
+        .await?
+    else {
         // A concurrent delete of this same account won the race.
         return Err(AppError::Unauthorized);
     };
@@ -478,16 +433,7 @@ struct MeResponse {
 /// already return, and it's meaningless without the password to unwrap it.
 async fn me(user: AuthenticatedUser, State(state): State<AppState>) -> AppResult<Json<MeResponse>> {
     let (wrapped_account_key, kdf_salt, kdf_params, account_key_version, recovery_code_confirmed) =
-        sqlx::query_as::<_, (String, String, serde_json::Value, i32, bool)>(
-            r#"
-            SELECT wrapped_account_key, kdf_salt, kdf_params, account_key_version,
-                   recovery_code_confirmed_at IS NOT NULL
-            FROM users WHERE id = $1
-            "#,
-        )
-        .bind(user.user_id)
-        .fetch_one(&state.db)
-        .await?;
+        state.db.account_details(user.user_id).await?;
 
     Ok(Json(MeResponse {
         user: UserPublic {
@@ -540,20 +486,9 @@ async fn change_password(
     validate_kdf_params("newKdfParams", &req.new_kdf_params)?;
     validate_wrapped_key("newWrappedAk", &req.new_wrapped_ak)?;
 
-    let row = sqlx::query!(
-        "SELECT password_hash FROM users WHERE id = $1",
-        user.user_id
-    )
-    .fetch_one(&state.db)
-    .await?;
+    let password_hash = state.db.password_hash(user.user_id).await?;
 
-    if !verify_password_async(
-        req.current_auth_key,
-        row.password_hash,
-        &state.argon2_semaphore,
-    )
-    .await
-    {
+    if !verify_password_async(req.current_auth_key, password_hash, &state.argon2_semaphore).await {
         crate::audit::log(&state, Some(user.user_id), None, "password_change_failed").await;
         return Err(AppError::Unauthorized);
     }
@@ -567,43 +502,25 @@ async fn change_password(
         .get(SESSION_COOKIE_NAME)
         .map(|c| crate::crypto::hash_token(c.value()));
 
-    let mut tx = state.db.begin().await?;
-
-    sqlx::query!(
-        r#"
-        UPDATE users
-        SET password_hash = $1, kdf_salt = $2, kdf_params = $3, wrapped_account_key = $4, updated_at = now()
-        WHERE id = $5
-        "#,
-        new_hash,
-        req.new_kdf_salt,
-        req.new_kdf_params,
-        req.new_wrapped_ak,
-        user.user_id
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    let revoked_sessions = sqlx::query!(
-        r#"
-        UPDATE web_sessions
-        SET revoked_at = now()
-        WHERE user_id = $1 AND revoked_at IS NULL AND session_hash IS DISTINCT FROM $2
-        RETURNING session_hash
-        "#,
-        user.user_id,
-        current_session_hash
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
+    let revoked_sessions = state
+        .db
+        .change_password(
+            user.user_id,
+            PasswordChange {
+                password_hash: new_hash,
+                kdf_salt: req.new_kdf_salt,
+                kdf_params: req.new_kdf_params,
+                wrapped_ak: req.new_wrapped_ak,
+            },
+            current_session_hash,
+        )
+        .await?;
 
     let revoked_at = std::time::Instant::now();
-    for row in revoked_sessions {
+    for session_hash in revoked_sessions {
         super::extractors::write_web_session_cache_entry(
             &state.web_session_cache,
-            row.session_hash,
+            session_hash,
             revoked_at,
             None,
         );
@@ -643,20 +560,9 @@ async fn regenerate_recovery_code(
     validate_request_auth_key(&req.recovery_auth_key)?;
     validate_wrapped_key("recoveryWrappedAk", &req.recovery_wrapped_ak)?;
 
-    let row = sqlx::query!(
-        "SELECT password_hash FROM users WHERE id = $1",
-        user.user_id
-    )
-    .fetch_one(&state.db)
-    .await?;
+    let password_hash = state.db.password_hash(user.user_id).await?;
 
-    if !verify_password_async(
-        req.current_auth_key,
-        row.password_hash,
-        &state.argon2_semaphore,
-    )
-    .await
-    {
+    if !verify_password_async(req.current_auth_key, password_hash, &state.argon2_semaphore).await {
         crate::audit::log(
             &state,
             Some(user.user_id),
@@ -669,19 +575,14 @@ async fn regenerate_recovery_code(
 
     // A new code is unconfirmed until the user types it back, in the same
     // statement that replaces it.
-    sqlx::query(
-        r#"
-        UPDATE users
-        SET recovery_auth_hash = $1, recovery_wrapped_account_key = $2,
-            recovery_code_confirmed_at = NULL, updated_at = now()
-        WHERE id = $3
-        "#,
-    )
-    .bind(hash_token(&req.recovery_auth_key))
-    .bind(&req.recovery_wrapped_ak)
-    .bind(user.user_id)
-    .execute(&state.db)
-    .await?;
+    state
+        .db
+        .replace_recovery(
+            user.user_id,
+            hash_token(&req.recovery_auth_key),
+            &req.recovery_wrapped_ak,
+        )
+        .await?;
 
     crate::audit::log(
         &state,
@@ -716,11 +617,7 @@ async fn confirm_recovery_code(
     )?;
     validate_request_auth_key(&req.recovery_auth_key)?;
 
-    let hash =
-        sqlx::query_scalar::<_, String>("SELECT recovery_auth_hash FROM users WHERE id = $1")
-            .bind(user.user_id)
-            .fetch_one(&state.db)
-            .await?;
+    let hash = state.db.recovery_hash(user.user_id).await?;
     if !token_hash_matches(&req.recovery_auth_key, &hash) {
         crate::audit::log(
             &state,
@@ -734,13 +631,7 @@ async fn confirm_recovery_code(
 
     // Matching on the hash keeps a confirm that raced a regeneration from
     // marking the new code confirmed.
-    sqlx::query(
-        "UPDATE users SET recovery_code_confirmed_at = now() WHERE id = $1 AND recovery_auth_hash = $2",
-    )
-    .bind(user.user_id)
-    .bind(&hash)
-    .execute(&state.db)
-    .await?;
+    state.db.confirm_recovery(user.user_id, hash).await?;
 
     crate::audit::log(&state, Some(user.user_id), None, "recovery_code_confirmed").await;
 
@@ -750,24 +641,12 @@ async fn confirm_recovery_code(
 /// The account behind `email` if `recovery_auth_key` matches its recovery
 /// code, or `None` for an unknown email and a wrong code alike. A failure on
 /// a real account is audited against it.
-struct RecoveryAccount {
-    id: Uuid,
-    recovery_auth_hash: String,
-    recovery_wrapped_account_key: String,
-}
-
 async fn verify_recovery_code(
     state: &AppState,
     email: &str,
     recovery_auth_key: &str,
 ) -> AppResult<Option<RecoveryAccount>> {
-    let account = sqlx::query_as!(
-        RecoveryAccount,
-        "SELECT id, recovery_auth_hash, recovery_wrapped_account_key FROM users WHERE email = $1",
-        email
-    )
-    .fetch_optional(&state.db)
-    .await?;
+    let account = state.db.recovery_account(email).await?;
 
     match account {
         Some(account) if token_hash_matches(recovery_auth_key, &account.recovery_auth_hash) => {
@@ -873,46 +752,22 @@ async fn recover_complete(
         .await
         .map_err(AppError::Internal)?;
 
-    let mut tx = state.db.begin().await?;
-
-    // Matching on the old recovery hash makes the code single-use even when
-    // two completions race: only the first one finds the row.
-    let updated = sqlx::query(
-        r#"
-        UPDATE users
-        SET password_hash = $1, kdf_salt = $2, kdf_params = $3, wrapped_account_key = $4,
-            recovery_auth_hash = $5, recovery_wrapped_account_key = $6,
-            recovery_code_confirmed_at = NULL, updated_at = now()
-        WHERE id = $7 AND recovery_auth_hash = $8
-        "#,
-    )
-    .bind(new_hash)
-    .bind(&req.new_kdf_salt)
-    .bind(&req.new_kdf_params)
-    .bind(&req.new_wrapped_ak)
-    .bind(hash_token(&req.new_recovery_auth_key))
-    .bind(&req.new_recovery_wrapped_ak)
-    .bind(account.id)
-    .bind(&account.recovery_auth_hash)
-    .execute(&mut *tx)
-    .await?;
-    if updated.rows_affected() == 0 {
-        return Err(AppError::Unauthorized);
-    }
-
-    let revoked_sessions = sqlx::query_scalar!(
-        r#"
-        UPDATE web_sessions
-        SET revoked_at = now()
-        WHERE user_id = $1 AND revoked_at IS NULL
-        RETURNING session_hash
-        "#,
-        account.id
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-
-    tx.commit().await?;
+    let revoked_sessions = state
+        .db
+        .recover(
+            &account,
+            PasswordReset {
+                password: PasswordChange {
+                    password_hash: new_hash,
+                    kdf_salt: req.new_kdf_salt,
+                    kdf_params: req.new_kdf_params,
+                    wrapped_ak: req.new_wrapped_ak,
+                },
+                recovery_hash: hash_token(&req.new_recovery_auth_key),
+                recovery_wrapped_ak: req.new_recovery_wrapped_ak,
+            },
+        )
+        .await?;
 
     // Tombstones, not removals; see `revoke_session`.
     let revoked_at = std::time::Instant::now();
@@ -925,17 +780,6 @@ async fn recover_complete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebSessionPublic {
-    id: Uuid,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    user_agent: Option<String>,
-    ip_address: Option<String>,
-    current: bool,
-}
-
 async fn list_sessions(
     user: AuthenticatedUser,
     jar: CookieJar,
@@ -945,29 +789,7 @@ async fn list_sessions(
         .get(SESSION_COOKIE_NAME)
         .map(|c| crate::crypto::hash_token(c.value()));
 
-    let rows = sqlx::query!(
-        r#"
-        SELECT id, session_hash, created_at, expires_at, user_agent, ip_address
-        FROM web_sessions
-        WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
-        ORDER BY created_at DESC
-        "#,
-        user.user_id
-    )
-    .fetch_all(&state.db)
-    .await?;
-
-    let sessions = rows
-        .into_iter()
-        .map(|r| WebSessionPublic {
-            id: r.id,
-            created_at: r.created_at,
-            expires_at: r.expires_at,
-            user_agent: r.user_agent,
-            ip_address: r.ip_address,
-            current: current_hash.as_deref() == Some(r.session_hash.as_str()),
-        })
-        .collect();
+    let sessions = state.db.web_sessions(user.user_id, current_hash).await?;
 
     Ok(Json(sessions))
 }
@@ -977,20 +799,12 @@ async fn revoke_session_route(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let row = sqlx::query!(
-        "UPDATE web_sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING session_hash",
-        id,
-        user.user_id
-    )
-    .fetch_optional(&state.db)
-    .await?;
-
-    let row = row.ok_or(AppError::NotFound)?;
+    let session_hash = state.db.revoke_web_session(user.user_id, id).await?;
 
     // Tombstone, not `.remove()`; see `revoke_session`.
     super::extractors::write_web_session_cache_entry(
         &state.web_session_cache,
-        row.session_hash,
+        session_hash,
         std::time::Instant::now(),
         None,
     );

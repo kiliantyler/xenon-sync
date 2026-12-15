@@ -1,0 +1,353 @@
+use super::devices::insert_device;
+use super::Database;
+use crate::auth::{
+    model::{AuthenticatedDevice, LoginAccount, PasswordReset},
+    requests::{AuthRequestPublic, DeviceApproval, NewRequest, RequestStatus},
+};
+use crate::config::Config;
+use crate::devices::model::NewDevice;
+use crate::error::{AppError, AppResult};
+use uuid::Uuid;
+
+impl Database {
+    pub(crate) async fn request_approval(
+        &self,
+        email: &str,
+        req: NewRequest,
+    ) -> AppResult<Option<(Uuid, Uuid)>> {
+        let user_id = self.account_id(email).await?;
+        let NewRequest {
+            kind,
+            secret_hash,
+            public_key,
+            device_name,
+            ip,
+            user_agent,
+            expires_at,
+        } = req;
+        let Some(user_id) = user_id else {
+            // The same statement and audit write as a real request, but selecting
+            // from no user, so nothing is stored and the timing doesn't reveal
+            // whether the email exists.
+            sqlx::query(
+                r#"
+            INSERT INTO auth_requests
+                (user_id, kind, secret_hash, public_key, device_name, request_ip, user_agent, expires_at)
+            SELECT id, $1, $2, $3, $4, $5, $6, $7 FROM users WHERE FALSE
+            "#,
+            )
+            .bind(kind)
+            .bind(&secret_hash)
+            .bind(&public_key)
+            .bind(&device_name)
+            .bind(ip)
+            .bind(&user_agent)
+            .bind(expires_at)
+            .execute(&self.pool)
+            .await?;
+            return Ok(None);
+        };
+        let id = sqlx::query_scalar!(
+            r#"
+        INSERT INTO auth_requests
+            (user_id, kind, secret_hash, public_key, device_name, request_ip, user_agent, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING id
+        "#,
+            user_id,
+            kind,
+            secret_hash,
+            public_key,
+            device_name,
+            ip,
+            user_agent,
+            expires_at
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(Some((id, user_id)))
+    }
+
+    pub(crate) async fn request_status(&self, id: Uuid) -> AppResult<Option<RequestStatus>> {
+        let row = sqlx::query_as!(RequestStatus,
+            "SELECT kind, secret_hash, status, expires_at, consumed_at FROM auth_requests WHERE id = $1",
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row)
+    }
+
+    pub(crate) async fn claim_web_login(&self, id: Uuid) -> AppResult<Option<LoginAccount>> {
+        let claimed = sqlx::query_as!(LoginAccount,
+            r#"
+        UPDATE auth_requests r SET consumed_at = now()
+        FROM users u
+        WHERE r.id = $1 AND r.user_id = u.id AND r.status = 'approved'
+          AND r.consumed_at IS NULL AND r.expires_at > now()
+        RETURNING u.id, u.email, u.wrapped_account_key, u.kdf_salt, u.kdf_params, u.account_key_version
+        "#,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(claimed)
+    }
+
+    pub(crate) async fn reset_approval(
+        &self,
+        id: Uuid,
+    ) -> AppResult<Option<(Option<String>, Option<String>)>> {
+        let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            r#"
+        SELECT encrypted_account_key, approver_public_key FROM auth_requests
+        WHERE id = $1 AND kind = 'reset' AND status = 'approved'
+          AND consumed_at IS NULL AND expires_at > now()
+        "#,
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row)
+    }
+
+    pub(crate) async fn claim_device_login(
+        &self,
+        id: Uuid,
+        config: &Config,
+        new_device: impl FnOnce(String) -> NewDevice,
+    ) -> AppResult<Option<DeviceApproval>> {
+        // Claiming the approval and registering the device share a transaction,
+        // so an account at its device cap keeps the approval collectable once a
+        // device is revoked.
+        let mut tx = self.pool.begin().await?;
+
+        let claimed = sqlx::query!(
+            r#"
+        UPDATE auth_requests r SET consumed_at = now()
+        FROM users u
+        WHERE r.id = $1 AND r.user_id = u.id AND r.status = 'approved'
+          AND r.consumed_at IS NULL AND r.expires_at > now()
+        RETURNING r.user_id, r.device_name, r.encrypted_account_key, r.approver_public_key,
+                  u.account_key_version
+        "#,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(claimed) = claimed else {
+            return Ok(None);
+        };
+        // All three are set for every device request `respond_auth_request` approved.
+        let (Some(device_name), Some(encrypted_account_key), Some(approver_public_key)) = (
+            claimed.device_name,
+            claimed.encrypted_account_key,
+            claimed.approver_public_key,
+        ) else {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "approved device request {id} is missing its key material"
+            )));
+        };
+
+        let issued =
+            insert_device(config, &mut tx, claimed.user_id, new_device(device_name)).await?;
+        if issued.is_some() {
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+
+        Ok(Some(DeviceApproval {
+            user_id: claimed.user_id,
+            issued,
+            encrypted_account_key,
+            approver_public_key,
+            account_key_version: claimed.account_key_version,
+        }))
+    }
+
+    pub(crate) async fn pending_requests(
+        &self,
+        device: &AuthenticatedDevice,
+    ) -> AppResult<Vec<AuthRequestPublic>> {
+        let requests = sqlx::query_as!(AuthRequestPublic,
+            r#"
+        SELECT r.id, r.kind, r.public_key, r.device_name, r.request_ip, r.user_agent,
+               r.created_at, r.expires_at,
+               (SELECT count(*) FROM auth_request_approvals a WHERE a.request_id = r.id) AS "approvals!"
+        FROM auth_requests r
+        WHERE r.user_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+          AND NOT EXISTS (
+              SELECT 1 FROM auth_request_approvals a
+              WHERE a.request_id = r.id AND a.device_id = $2
+          )
+        ORDER BY r.created_at DESC
+        "#,
+            device.user_id, device.device_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(requests)
+    }
+
+    pub(crate) async fn request_kind(&self, user_id: Uuid, id: Uuid) -> AppResult<String> {
+        let kind = sqlx::query_scalar!(
+            "SELECT kind FROM auth_requests WHERE id = $1 AND user_id = $2 AND status = 'pending' AND expires_at > now()",
+            id,
+            user_id
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+        Ok(kind)
+    }
+
+    pub(crate) async fn respond(
+        &self,
+        device: &AuthenticatedDevice,
+        id: Uuid,
+        status: &str,
+        encrypted_account_key: Option<String>,
+        approver_public_key: Option<String>,
+    ) -> AppResult<()> {
+        let updated = sqlx::query!(
+            r#"
+        UPDATE auth_requests
+        SET status = $1, responded_by_device_id = $2, responded_at = now(),
+            encrypted_account_key = $3, approver_public_key = $4
+        WHERE id = $5 AND user_id = $6 AND status = 'pending' AND expires_at > now()
+        "#,
+            status,
+            device.device_id,
+            encrypted_account_key,
+            approver_public_key,
+            id,
+            device.user_id
+        )
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            // Answered by another device, or expired, since the lookup above.
+            return Err(AppError::NotFound);
+        }
+
+        Ok(())
+    }
+
+    pub(crate) async fn approve_reset(
+        &self,
+        device: &AuthenticatedDevice,
+        id: Uuid,
+        material: impl FnOnce(bool) -> AppResult<Option<(String, String)>>,
+    ) -> AppResult<bool> {
+        let mut tx = self.pool.begin().await?;
+
+        let locked = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        SELECT id FROM auth_requests
+        WHERE id = $1 AND user_id = $2 AND kind = 'reset' AND status = 'pending'
+          AND expires_at > now()
+        FOR UPDATE
+        "#,
+        )
+        .bind(id)
+        .bind(device.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if locked.is_none() {
+            return Err(AppError::NotFound);
+        }
+
+        let approvers = sqlx::query_scalar::<_, Uuid>(
+            "SELECT device_id FROM auth_request_approvals WHERE request_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if approvers.contains(&device.device_id) {
+            return Err(AppError::Conflict("already_approved".into()));
+        }
+
+        let keys = material(approvers.is_empty())?;
+        sqlx::query("INSERT INTO auth_request_approvals (request_id, device_id) VALUES ($1, $2)")
+            .bind(id)
+            .bind(device.device_id)
+            .execute(&mut *tx)
+            .await?;
+        let Some((encrypted_account_key, approver_public_key)) = keys else {
+            tx.commit().await?;
+            return Ok(true);
+        };
+        sqlx::query(
+            r#"
+        UPDATE auth_requests
+        SET status = 'approved', responded_by_device_id = $1, responded_at = now(),
+            encrypted_account_key = $2, approver_public_key = $3
+        WHERE id = $4
+        "#,
+        )
+        .bind(device.device_id)
+        .bind(encrypted_account_key)
+        .bind(approver_public_key)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        Ok(false)
+    }
+
+    pub(crate) async fn reset_secret_hash(&self, id: Uuid) -> AppResult<Option<String>> {
+        let secret_hash = sqlx::query_scalar::<_, String>(
+            "SELECT secret_hash FROM auth_requests WHERE id = $1 AND kind = 'reset'",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(secret_hash)
+    }
+
+    pub(crate) async fn complete_reset(
+        &self,
+        id: Uuid,
+        reset: PasswordReset,
+    ) -> AppResult<(Uuid, Vec<String>)> {
+        let mut tx = self.pool.begin().await?;
+
+        // The single claim: approved, unconsumed, unexpired and two distinct
+        // active approving devices, all checked in the statement that consumes it.
+        let user_id = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        UPDATE auth_requests r SET consumed_at = now()
+        WHERE r.id = $1 AND r.kind = 'reset' AND r.status = 'approved'
+          AND r.consumed_at IS NULL AND r.expires_at > now()
+          AND (
+              SELECT count(DISTINCT a.device_id)
+              FROM auth_request_approvals a
+              JOIN devices d ON d.id = a.device_id AND d.revoked_at IS NULL
+              WHERE a.request_id = r.id
+          ) >= 2
+        RETURNING r.user_id
+        "#,
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(user_id) = user_id else {
+            return Err(AppError::Unauthorized);
+        };
+
+        let revoked_sessions =
+            super::accounts::replace_password(&mut tx, user_id, reset, None).await?;
+        tx.commit().await?;
+
+        Ok((user_id, revoked_sessions))
+    }
+}

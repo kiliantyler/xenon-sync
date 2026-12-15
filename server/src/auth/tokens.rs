@@ -48,6 +48,30 @@ pub fn verify_device_access_token(
     Ok(data.claims)
 }
 
+pub(crate) fn issue_credentials(
+    config: &crate::config::Config,
+    device_id: Uuid,
+    user_id: Uuid,
+    refresh_token: String,
+) -> crate::error::AppResult<crate::devices::model::IssuedDevice> {
+    let access_token = issue_device_access_token(
+        &config.jwt_signing_key,
+        device_id,
+        user_id,
+        config.access_token_ttl_secs,
+    )
+    .map_err(crate::error::AppError::Internal)?;
+
+    let access_expires_at = Utc::now() + chrono::Duration::seconds(config.access_token_ttl_secs);
+
+    Ok(crate::devices::model::IssuedDevice {
+        device_id,
+        access_token,
+        refresh_token,
+        access_token_expires_at: access_expires_at,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

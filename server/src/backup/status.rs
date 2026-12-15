@@ -5,12 +5,12 @@
 // the recent outcomes. It carries no secret and no file content, and nothing
 // here can start, change or restore a backup; that stays a command on the
 // host.
+use crate::database::AuditRow;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::FromRow;
 
 use crate::auth::extractors::AuthenticatedUser;
 use crate::backup::files;
@@ -65,13 +65,6 @@ pub struct HistoryEntry {
     pub file: Option<String>,
     pub bytes: Option<i64>,
     pub rows: Option<i64>,
-}
-
-#[derive(FromRow)]
-struct AuditRow {
-    event_type: String,
-    metadata: serde_json::Value,
-    created_at: DateTime<Utc>,
 }
 
 impl From<AuditRow> for HistoryEntry {
@@ -141,20 +134,13 @@ async fn status(user: AuthenticatedUser, State(state): State<AppState>) -> AppRe
     };
     entries.reverse();
 
-    let history = sqlx::query_as::<_, AuditRow>(
-        "SELECT event_type, metadata, created_at FROM audit_logs
-         WHERE user_id IS NULL
-           AND event_type IN ('backup_completed', 'backup_failed', 'backup_restored')
-         ORDER BY created_at DESC, id DESC
-         LIMIT $1",
-    )
-    .bind(HISTORY_LIMIT)
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .map(HistoryEntry::from)
-    .collect();
-
+    let history = state
+        .db
+        .backup_history(HISTORY_LIMIT)
+        .await?
+        .into_iter()
+        .map(HistoryEntry::from)
+        .collect();
     let next_run_at = scheduler::parse_cron(&config.cron)
         .ok()
         .and_then(|cron| scheduler::next_run(&cron, Utc::now()).ok());

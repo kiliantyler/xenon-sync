@@ -168,7 +168,7 @@ pub async fn migration_version(conn: &mut PgConnection) -> anyhow::Result<Option
     if applied.is_empty() {
         return Ok(None);
     }
-    let expected = crate::database::MIGRATOR.iter();
+    let expected = super::MIGRATOR.iter();
     if applied.len() != expected.len() {
         bail!("database migration history does not match this server");
     }

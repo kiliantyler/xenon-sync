@@ -4,24 +4,21 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use axum_test::{TestServer, TestServerConfig, Transport};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use uuid::Uuid;
-use xenon_sync_server::backup::catalog;
-use xenon_sync_server::backup::dump::{self, AlreadyRunning};
 use xenon_sync_server::backup::files::{self, Kind};
 use xenon_sync_server::backup::pipeline;
-use xenon_sync_server::backup::restore;
 use xenon_sync_server::backup::scheduler;
 use xenon_sync_server::config::{BackupConfig, Config};
 use xenon_sync_server::database;
-use xenon_sync_server::middleware::rate_limit::RateLimiter;
+use xenon_sync_server::database::postgres::catalog;
+use xenon_sync_server::database::postgres::dump::{self, AlreadyRunning};
+use xenon_sync_server::database::postgres::restore;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::websocket::ConnectionRegistry;
 
 const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 
@@ -93,22 +90,7 @@ fn full_config(backup: BackupConfig) -> Config {
 }
 
 fn state_for(pool: PgPool, backup: BackupConfig) -> AppState {
-    AppState {
-        db: pool,
-        config: Arc::new(full_config(backup)),
-        rate_limiter: Arc::new(RateLimiter::new()),
-        ws_registry: Arc::new(ConnectionRegistry::new()),
-        last_seen_cache: Arc::new(dashmap::DashMap::new()),
-        device_revocation_cache: Arc::new(dashmap::DashMap::new()),
-        web_session_cache: Arc::new(dashmap::DashMap::new()),
-        upload_locks: Arc::new(dashmap::DashMap::new()),
-        snapshot_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::sync::routes::SNAPSHOT_CONCURRENCY_LIMIT,
-        )),
-        argon2_semaphore: Arc::new(tokio::sync::Semaphore::new(
-            xenon_sync_server::crypto::ARGON2_CONCURRENCY_LIMIT,
-        )),
-    }
+    AppState::new(pool, full_config(backup))
 }
 
 /// A string full of what COPY text has to escape.
@@ -727,7 +709,10 @@ async fn files_that_cannot_be_trusted_are_refused_before_any_change(pool: PgPool
 
 #[sqlx::test(migrations = false)]
 async fn startup_records_the_baseline_once(pool: PgPool) {
-    database::run_migrations(&pool).await.unwrap();
+    database::Database::from(pool.clone())
+        .migrate()
+        .await
+        .unwrap();
     let history = || {
         sqlx::query_scalar::<_, String>(
             "SELECT row_to_json(m)::text FROM _sqlx_migrations m ORDER BY version",
@@ -742,7 +727,10 @@ async fn startup_records_the_baseline_once(pool: PgPool) {
             .unwrap();
     assert_eq!(versions, [1]);
     let id = insert_user(&pool, "kept@example.com").await;
-    database::run_migrations(&pool).await.unwrap();
+    database::Database::from(pool.clone())
+        .migrate()
+        .await
+        .unwrap();
     assert_eq!(history().await.unwrap(), first);
     let kept: Uuid = sqlx::query_scalar("SELECT id FROM users")
         .fetch_one(&pool)
@@ -1064,7 +1052,8 @@ async fn pruning_keeps_exactly_the_configured_number_and_leaves_foreign_files(po
     }
 
     for i in 0..6 {
-        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::database::Database::from(pool.clone())
+            .run_backup(&config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }
@@ -1091,7 +1080,8 @@ async fn the_newest_safety_backup_survives_pruning(pool: PgPool) {
     assert_eq!(file_count(dir.path(), Kind::PreRestore), 1);
 
     for i in 2..6 {
-        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::database::Database::from(pool.clone())
+            .run_backup(&config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }
@@ -1103,11 +1093,13 @@ async fn the_newest_safety_backup_survives_pruning(pool: PgPool) {
 async fn manual_backups_neither_count_nor_get_pruned(pool: PgPool) {
     let dir = TempDir::new();
     let config = backup_config(dir.path(), 2);
-    xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(0))
+    xenon_sync_server::database::Database::from(pool.clone())
+        .run_backup(&config, Kind::Scheduled, t(0))
         .await
         .unwrap();
     for i in 1..5 {
-        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Manual, t(i * 10))
+        xenon_sync_server::database::Database::from(pool.clone())
+            .run_backup(&config, Kind::Manual, t(i * 10))
             .await
             .unwrap();
     }
@@ -1119,7 +1111,8 @@ async fn manual_backups_neither_count_nor_get_pruned(pool: PgPool) {
     );
 
     for i in 5..8 {
-        xenon_sync_server::backup::run_audited(&pool, &config, Kind::Scheduled, t(i * 10))
+        xenon_sync_server::database::Database::from(pool.clone())
+            .run_backup(&config, Kind::Scheduled, t(i * 10))
             .await
             .unwrap();
     }
