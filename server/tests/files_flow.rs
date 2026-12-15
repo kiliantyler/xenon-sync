@@ -65,6 +65,8 @@ struct MemoryStore {
     files: Mutex<HashMap<Uuid, Vec<u8>>>,
     fail_stage: AtomicBool,
     fail_remove: AtomicBool,
+    /// Set to make every transfer hang after part of the bytes arrived.
+    stalled: AtomicBool,
     /// What happens in the database while a transfer is under way: this
     /// statement runs before the bytes arrive.
     meanwhile: Mutex<Option<(PgPool, &'static str)>>,
@@ -85,6 +87,11 @@ impl FileStore for MemoryStore {
             if let Some((pool, statement)) = meanwhile {
                 sqlx::query(statement).execute(&pool).await?;
             }
+            if self.stalled.load(Ordering::SeqCst) {
+                let half = bytes[..bytes.len() / 2].to_vec();
+                self.files.lock().unwrap().insert(id, half);
+                std::future::pending::<()>().await;
+            }
             {
                 let mut files = self.files.lock().unwrap();
                 if self.fail_stage.load(Ordering::SeqCst) {
@@ -98,6 +105,15 @@ impl FileStore for MemoryStore {
             }
             Ok(())
         })
+    }
+
+    /// A stalled store allows no time at all, so the test never waits.
+    fn stage_deadline(&self) -> std::time::Duration {
+        if self.stalled.load(Ordering::SeqCst) {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_secs(60)
+        }
     }
 
     fn read(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> {
@@ -589,6 +605,27 @@ async fn an_upload_that_outlives_its_reservation_is_not_published(pool: PgPool) 
     assert_eq!(adapter.run(&step("stored")).await, 0);
     assert_eq!(adapter.run(&step("upload")).await, "published");
     assert_eq!(adapter.run(&step("read")).await, "file");
+}
+
+/// A transfer that never finishes is dropped at its deadline, inside its
+/// reservation, so cleanup cannot run while it is still writing.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_transfer_that_hangs_is_dropped_at_its_deadline(pool: PgPool) {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let mut adapter = Adapter::new(pool, Some(store.clone()), &fixture, 154).await;
+    let step = |action: &str| json!({ "action": action, "file": "a" });
+
+    store.stalled.store(true, Ordering::SeqCst);
+    assert_eq!(adapter.run(&step("upload")).await, "interrupted");
+    assert_eq!(adapter.run(&step("read")).await, "missing");
+    assert_eq!(adapter.run(&step("usage")).await, json!([0, 94]));
+    assert_eq!(adapter.run(&step("stored")).await, 1);
+
+    // The partial bytes go once the reservation runs out.
+    adapter.run(&step("expire")).await;
+    adapter.run(&step("sweep")).await;
+    assert_eq!(adapter.run(&step("stored")).await, 0);
 }
 
 /// The grant is checked again where the point commits, so a device revoked

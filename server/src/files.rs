@@ -4,6 +4,7 @@
 //! No id, path, URL or credential from here reaches a client.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use sha2::{Digest, Sha256};
@@ -16,8 +17,15 @@ use crate::error::AppResult;
 /// reference is left.
 pub trait FileStore: Send + Sync {
     /// Stores all of `bytes` under `id`, or fails. An id is written once:
-    /// the same bytes again succeed, other bytes fail.
+    /// the same bytes again succeed, other bytes fail. Dropping the future
+    /// stops the transfer: nothing is written under `id` afterwards.
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>>;
+    /// The longest one `stage` call may run before the server drops it. The
+    /// server caps this well under a reservation's lifetime, so cleanup
+    /// never removes a file while its transfer is still writing.
+    fn stage_deadline(&self) -> Duration {
+        Duration::from_secs(10 * 60)
+    }
     /// The bytes under `id`, or `None` when the store holds none.
     fn read(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>>;
     /// Removes the bytes under `id`. Removing an absent id succeeds.

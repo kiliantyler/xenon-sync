@@ -224,8 +224,9 @@ The Rust server meets the Files row this way. Every deletion path, the
 account cascade included, passes through one delete trigger per referencing
 table, which queues the file in `unreferenced_files` in the transaction that
 hides the reference. An upload to a separate store commits a reservation
-there before any byte is staged, and the transaction that inserts the
-reference deletes it, after checking the device's grant again. A failure on
+there before any byte is staged, drops a transfer that runs past a deadline
+well inside that reservation, and deletes the reservation in the transaction
+that inserts the reference, after checking the device's grant again. A failure on
 either side of that commit leaves a record
 behind, never a readable file. Housekeeping removes the bytes once their
 reference has been gone for an hour, so a read already in flight finishes,

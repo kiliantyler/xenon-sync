@@ -12,10 +12,15 @@ use super::Database;
 use crate::error::{AppError, AppResult};
 use crate::files::{sha256, Files};
 use crate::housekeeping::DELETE_CHUNK_SIZE;
+use std::time::Duration;
 use uuid::Uuid;
 
 /// How long staged bytes may wait for their reference to commit.
 const STAGE_TTL_SECS: f64 = 60.0 * 60.0;
+
+/// No transfer may run longer than this, whatever its store allows: half a
+/// reservation's lifetime, so the record always outlives the transfer.
+const MAX_STAGE: Duration = Duration::from_secs(30 * 60);
 
 /// Bytes ready to be referenced by the row the caller inserts.
 pub(super) struct Staged {
@@ -85,10 +90,13 @@ impl Database {
         .await?;
         tx.commit().await?;
 
-        let staged = store.stage(file_id, bytes).await;
-        // A transfer that outlasted its reservation may have written after
-        // the sweep cleared the record, so put the cleanup obligation back.
-        // This changes nothing while the reservation is still there.
+        let deadline = store.stage_deadline().min(MAX_STAGE);
+        let staged = tokio::time::timeout(deadline, store.stage(file_id, bytes))
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("a file transfer ran past its deadline")));
+        // The deadline keeps a transfer inside its reservation. Should bytes
+        // land after the sweep cleared the record all the same, put the
+        // cleanup obligation back. While the record is there this is a no-op.
         sqlx::query!(
             "INSERT INTO unreferenced_files (file_id, user_id, expires_at) VALUES ($1, $2, now()) \
              ON CONFLICT (file_id) DO NOTHING",
