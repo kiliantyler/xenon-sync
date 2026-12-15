@@ -738,8 +738,7 @@ async fn startup_records_the_baseline_once(pool: PgPool) {
     assert_eq!(kept, id);
 }
 
-#[sqlx::test(migrations = false)]
-async fn restore_rejects_a_different_database_checksum_before_confirmation(pool: PgPool) {
+async fn install_incompatible_schema(pool: &PgPool) {
     // Let SQLx record a real but incompatible version with data to protect.
     let dir = TempDir::new();
     std::fs::write(
@@ -750,9 +749,29 @@ async fn restore_rejects_a_different_database_checksum_before_confirmation(pool:
     sqlx::migrate::Migrator::new(dir.path())
         .await
         .unwrap()
-        .run(&pool)
+        .run(pool)
         .await
         .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn dump_reports_a_database_checksum_mismatch_before_writing(pool: PgPool) {
+    install_incompatible_schema(&pool).await;
+    let dir = TempDir::new();
+    let err = dump::run(&pool, &backup_config(dir.path(), 7), Kind::Manual, t(0))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("database migration checksum"),
+        "{err:#}"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn restore_rejects_a_different_database_checksum_before_confirmation(pool: PgPool) {
+    install_incompatible_schema(&pool).await;
+    let dir = TempDir::new();
     let before = fingerprint(&pool).await;
     let name = write_script(dir.path(), &baseline_script(), t(0));
     let err = restore::run(

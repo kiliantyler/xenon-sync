@@ -87,6 +87,12 @@ pub async fn run(
         return Err(AlreadyRunning.into());
     }
 
+    // Reject incompatible history before cleanup or opening a file. Otherwise
+    // the writer's aborted-stream error hides the database error.
+    let migration_version = catalog::migration_version(&mut tx)
+        .await?
+        .ok_or_else(|| anyhow!("the database has no migrations applied; nothing to back up"))?;
+
     // The lock is ours, so any `.partial` file is from a run that died.
     let leftovers = files::remove_partials(&dir)
         .with_context(|| format!("could not clean up {}", dir.display()))?;
@@ -107,7 +113,7 @@ pub async fn run(
         move || write_file(receiver, &partial, &target, &key)
     });
 
-    let produced = produce(&mut tx, &sender, created_at).await;
+    let produced = produce(&mut tx, &sender, created_at, migration_version).await;
     drop(sender);
     // A read-only transaction has nothing to commit.
     let _ = tx.rollback().await;
@@ -125,14 +131,13 @@ pub async fn run(
         size,
         tables: produced.tables,
         rows: produced.rows,
-        migration_version: produced.migration_version,
+        migration_version,
     })
 }
 
 struct Produced {
     tables: usize,
     rows: u64,
-    migration_version: i64,
 }
 
 async fn send(sender: &mpsc::Sender<Message>, message: Message) -> anyhow::Result<()> {
@@ -152,12 +157,9 @@ async fn produce(
     conn: &mut PgConnection,
     sender: &mpsc::Sender<Message>,
     created_at: DateTime<Utc>,
+    migration_version: i64,
 ) -> anyhow::Result<Produced> {
     let catalog: Catalog = catalog::discover(conn).await?;
-    let migration_version = catalog::migration_version(conn)
-        .await?
-        .ok_or_else(|| anyhow!("the database has no migrations applied; nothing to back up"))?;
-
     send_text(
         sender,
         script::header_text(&Header {
@@ -230,7 +232,6 @@ async fn produce(
     Ok(Produced {
         tables: counts.len(),
         rows: counts.iter().map(|(_, rows)| rows).sum(),
-        migration_version,
     })
 }
 
