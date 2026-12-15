@@ -9,6 +9,7 @@ use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use chrono::Utc;
 use dashmap::DashMap;
+use futures::{Sink, SinkExt};
 use serde::Serialize;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -283,16 +284,29 @@ async fn send_with_timeout(
     }
 }
 
-/// Sends a close frame. axum 0.8 has no `WebSocket::close`: a close message is
-/// sent like any other, and the connection ends when the socket is dropped.
-async fn close_socket(socket: &mut WebSocket) {
-    let _ = socket.send(Message::Close(None)).await;
+/// The final status and close share one deadline. If either write stalls,
+/// drop the socket so the task can unregister without another write.
+async fn close_socket(
+    socket: &mut (impl Sink<Message> + Unpin),
+    timeout: Duration,
+    status: Option<serde_json::Value>,
+) {
+    let _ = tokio::time::timeout(timeout, async {
+        if let Some(frame) = status {
+            socket.send(Message::Text(frame.to_string().into())).await?;
+        }
+        socket.send(Message::Close(None)).await
+    })
+    .await;
 }
 
-async fn send_session_expired(socket: &mut WebSocket, timeout: Duration) {
-    let frame = serde_json::json!({"type": "session_expired"});
-    let _ = send_with_timeout(socket, Message::Text(frame.to_string().into()), timeout).await;
-    close_socket(socket).await;
+async fn send_session_expired(socket: &mut (impl Sink<Message> + Unpin), timeout: Duration) {
+    close_socket(
+        socket,
+        timeout,
+        Some(serde_json::json!({"type": "session_expired"})),
+    )
+    .await;
 }
 
 // Dropping the last sender closes a replaced or revoked subscription,
@@ -308,7 +322,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     let auth_result = tokio::time::timeout(std::time::Duration::from_secs(10), socket.recv()).await;
 
     let Ok(Some(Ok(Message::Text(token)))) = auth_result else {
-        close_socket(&mut socket).await;
+        close_socket(&mut socket, send_timeout, None).await;
         return;
     };
 
@@ -318,13 +332,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     ) {
         Ok(c) => c,
         Err(_) => {
-            let _ = send_with_timeout(
+            close_socket(
                 &mut socket,
-                Message::Text(serde_json::json!({"type": "auth_error"}).to_string().into()),
                 send_timeout,
+                Some(serde_json::json!({"type": "auth_error"})),
             )
             .await;
-            close_socket(&mut socket).await;
             return;
         }
     };
@@ -337,26 +350,21 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         &claims.sub.to_string(),
     ) {
         // Tell the client when to retry, so it doesn't reconnect in a loop.
-        let _ = send_with_timeout(
+        close_socket(
             &mut socket,
-            Message::Text(
-                serde_json::json!({
-                    "type": "rate_limited",
-                    "retryAfterMs": retry_after.as_millis() as u64,
-                })
-                .to_string()
-                .into(),
-            ),
             send_timeout,
+            Some(serde_json::json!({
+                "type": "rate_limited",
+                "retryAfterMs": retry_after.as_millis() as u64,
+            })),
         )
         .await;
-        close_socket(&mut socket).await;
         return;
     }
 
     // Make sure the device isn't revoked (cache first, like HTTP auth).
     if !device_is_active(&state, claims.sub, claims.user_id).await {
-        close_socket(&mut socket).await;
+        close_socket(&mut socket, send_timeout, None).await;
         return;
     }
 
@@ -369,7 +377,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
     // A revocation may have completed between the initial lookup and registration.
     if cached_device_active(&state.device_revocation_cache, claims.sub) == Some(false) {
         state.ws_registry.unregister(claims.user_id, conn_id);
-        close_socket(&mut socket).await;
+        close_socket(&mut socket, send_timeout, None).await;
         return;
     }
 
@@ -418,7 +426,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                     Some(Ok(Message::Text(_))) | Some(Ok(Message::Binary(_))) => {
                         // Clients shouldn't send data after auth. Close the
                         // connection.
-                        close_socket(&mut socket).await;
+                        close_socket(&mut socket, send_timeout, None).await;
                         break;
                     }
                     Some(Ok(Message::Ping(_))) => {} // axum answers Pings automatically
@@ -458,6 +466,46 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stalled_expiry_does_not_attempt_another_write() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        // The peer stops reading during the first flush. Record any further
+        // frame before returning an error so a regression cannot hang the test.
+        struct Stalled(Vec<Message>);
+        impl Sink<Message> for Stalled {
+            type Error = ();
+
+            fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn start_send(mut self: Pin<&mut Self>, frame: Message) -> Result<(), ()> {
+                self.0.push(frame);
+                Ok(())
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                if self.0.len() == 1 {
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Err(()))
+                }
+            }
+
+            fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), ()>> {
+                self.poll_flush(cx)
+            }
+        }
+        let mut socket = Stalled(Vec::new());
+        send_session_expired(&mut socket, Duration::ZERO).await;
+        assert_eq!(
+            socket.0,
+            [Message::Text(r#"{"type":"session_expired"}"#.into())]
+        );
+    }
 
     // Like `revoke_device`: the connection is removed and its channel
     // closes, which is what makes `handle_socket` exit.

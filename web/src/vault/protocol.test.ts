@@ -150,7 +150,7 @@ function reference(limit: number, initiallyConnected = true) {
     ) {
       winner = id;
     }
-    if (online && !otherAccount && op.device !== "b") signals.push(head);
+    if (online && !revoked && !otherAccount && op.device !== "b") signals.push(head);
     return "accepted";
   }
 
@@ -173,6 +173,7 @@ function reference(limit: number, initiallyConnected = true) {
 
   return async (step: Step) => {
     const id = step.op as Operation;
+    if (step.generation !== undefined && step.generation !== generation) return "denied";
     if (step.action === "pair" || step.action === "collect") {
       // Only the requester has the one-time proof, even within the account.
       if (step.as !== undefined && step.as !== "requester") return "denied";
@@ -185,8 +186,9 @@ function reference(limit: number, initiallyConnected = true) {
     if (callback && (!online || (step.listener !== undefined && step.listener !== listener))) return "ignored";
     const reader = callback || ["switchAccount", "reconnect", "approve"].includes(step.action);
     const actor = step.as ?? (id ? vectors.operations[id].device : reader ? "b" : "a");
+    // This trace has exactly one subscriber. A writer cannot reopen its listener.
+    if (reader && actor !== "b") return "denied";
     if (actor !== "a" && (actor !== "b" || revoked)) return "denied";
-    if (step.generation !== undefined && step.generation !== generation) return "denied";
     switch (step.action) {
       case "append":
         return append(id, step.abort === true);
@@ -258,9 +260,12 @@ function reference(limit: number, initiallyConnected = true) {
         published = undefined;
         return "removed";
       case "rotate":
+        // The one-use request and any approval belong to the old generation.
+        pairing = "expired";
         return ++generation;
       case "revoke":
         revoked = true;
+        pairing = "expired";
         disconnect();
         return "revoked";
       case "send":

@@ -483,9 +483,14 @@ it; the receiver builds the AAD from the frame's `id` and `fromDeviceId` and its
 own device id. The `id` is client generated, and `sentAt` inside the ciphertext
 lets a receiver reject a stale replay. The envelope format is unchanged (`v: 2`).
 An envelope of any other version is dropped, not retried: a sent tab is
-ephemeral. Discard pending delivery on listener replacement, account
-switch, expiry or revocation. Never copy the envelope into the operation
-log or retry it on a new connection ([protocol §18.5](protocol.md#185-delivery-and-reconciliation)).
+ephemeral. The server discards frames still in its queue on listener
+replacement, expiry or revocation. It cannot recall a write in progress
+or a frame already received. The AAD binds devices, so it cannot distinguish
+two connections from the same device. Clients implementing the
+[subscription contract](protocol.md#185-delivery-and-reconciliation) must
+carry the local listener identity through asynchronous processing and
+check it again before opening a tab, including after an account switch.
+Never copy the envelope into the operation log or retry it on a new connection.
 
 **What the server sees.** That a device sent something to another at a given
 time, and the envelope's size. The URL and title are inside the ciphertext.

@@ -197,6 +197,16 @@
       { "action": "approve", "expect": "expired" },
       { "action": "collect", "expect": "expired" }
     ] },
+    { "name": "hosted rotation invalidates an uncollected approval", "profile": "hosted", "limit": 100, "steps": [
+      { "action": "pair", "expect": "pending" },
+      { "action": "approve", "expect": "approved" },
+      { "action": "rotate", "expect": 2 },
+      { "action": "collect", "generation": 1, "expect": "denied" },
+      { "action": "collect", "expect": "expired" },
+      { "action": "pair", "expect": "pending" },
+      { "action": "rotate", "expect": 3 },
+      { "action": "approve", "expect": "expired" }
+    ] },
     { "name": "revocation ends live delivery and rejects resubscription", "limit": 100, "steps": [
       { "action": "send", "expect": "delivered" },
       { "action": "revoke", "expect": "revoked" },
@@ -204,6 +214,9 @@
       { "action": "send", "expect": "denied" },
       { "action": "pull", "expect": "ignored" },
       { "action": "reconnect", "expect": "denied" },
+      { "action": "reconnect", "as": "a", "expect": "denied" },
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "signals", "expect": [] },
       { "action": "pullCount", "expect": 0 }
     ] },
     { "name": "later arrival loses a Lamport tie to the offline delete", "limit": 90, "steps": [

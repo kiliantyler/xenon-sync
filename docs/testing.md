@@ -110,7 +110,10 @@ state. Fixed keys and nonces are synthetic. Never use them for live data.
   IDs for that trace. `b` listens and pulls, `a` manages the file and sends
   to `b`. The `session` principal has account access only. Start at generation
   1. `rotate` installs the next generation for remaining devices. An omitted
-  generation uses the current grant. An operation's device is its writer. `as` overrides the principal.
+  generation uses the current grant. Rotation invalidates pending requests
+  and uncollected approvals. Explicitly stale grants return `denied`.
+  An operation's device is its writer. `as` overrides the principal, but
+  only b can resume b's subscription.
   Feed each step **without** `expect` to the adapter and compare its
   normalized result to that field. Fail on missing cases or unexpected skips.
 

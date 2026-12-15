@@ -1034,8 +1034,11 @@ then pushes one frame to the target's open socket only:
 response is `200 { "delivered": true | false }`. `delivered` means the frame
 was queued on the target's open socket: `false` when the target has no active
 socket, its token expired or its send queue is full. Replacing or revoking
-a connection discards its remaining buffered frames. A successful enqueue
-does not mean the tab was opened. Older extensions silently ignore the frame.
+a connection discards frames still queued on the server. A successful
+enqueue does not mean the tab was opened. Older extensions silently ignore
+the frame. The current extension queues received frames by arrival without
+tracking listener identity. The client-side check in §18.5 is a requirement
+for subscription adapters and cannot be enforced by a server upgrade.
 
 The envelope's plaintext is `{ "url": string, "title"?: string, "sentAt": <ms> }`,
 encrypted under the account's SDEK with its own AAD
