@@ -73,3 +73,56 @@ one client's real output and test the other against it:
 
 Each fixture's `_comment` says how it was produced. Change a fixture only together with the encryption or matching
 behavior it pins, and keep the web and extension copies identical.
+
+### Portable Sync vectors
+
+Run `pnpm --dir web test src/vault/protocol.test.ts` from the repository
+root. The existing cross-client Vitest suite runs the
+[offline harness](../web/src/vault/protocol.test.ts) in CI. It opens real
+encrypted fixtures with the existing crypto implementation and exercises
+a reference model of [protocol §18](protocol.md#18-sync-profiles). A pass
+establishes the contract. Provider availability requires separate integration tests.
+
+Read [protocol-v1.json](../web/src/vault/fixtures/protocol-v1.json) and its
+sibling [extension-vectors.json](../web/src/vault/fixtures/extension-vectors.json)
+as UTF-8 JSON. The extension, Swift and backend compatibility suites can
+consume the same files without importing dashboard code. Use only disposable
+state. Fixed keys and nonces are synthetic. Never use them for live data.
+
+- Reject unknown `schema` values, sources, actions and results. Version 1
+  uses exact integers and unpadded base64url. Each named case is independent.
+  Run common cases on both profiles and honor explicit `profile` restrictions.
+- For `negotiation`, overlay `patch` on the named `offers` entry. Given
+  `selected`, compare the transport or refusal to `expect`. The baseline
+  matches the custom Xenon Sync v1 response in `server/src/lib.rs`.
+- `customAccount.registration` is the complete custom request body. The
+  adjacent password and recovery code are offline client inputs. Verify
+  each proof and unwrap the same `extension-vectors.json` AK via both paths.
+  For `records`, use that AK and the named bookmark or visit. A visit uses
+  `historyVisit` and `visit`. Source `rotated` replaces the bookmark envelope,
+  key `rotated` selects the independent AK. Check the pinned SDEK and AAD
+  bytes. Override `v` or `operationType` where given. `flipFirstBit` XORs
+  byte zero with 1 after decoding. Compare `plaintext` structurally against
+  the original record. `unreadable` means authentication failed, distinct
+  from `upgrade_required`. Apply the profile's cursor policy separately.
+- For each trace start with an empty account, devices `a` and `b` (ordered
+  by ID), and an unrelated principal `foreign`. Bind aliases to stable fresh
+  IDs for that trace. `b` listens and pulls, `a` manages the file and sends
+  to `b`. The `session` principal has account access only. Start at generation
+  1. `rotate` installs the next generation for remaining devices. An omitted
+  generation uses the current grant. An operation's device is its writer. `as` overrides the principal.
+  Feed each step **without** `expect` to the adapter and compare its
+  normalized result to that field. Fail on missing cases or unexpected skips.
+
+| Trace action | Adapter contract |
+| --- | --- |
+| `append`, `usage` | Operation names are idempotency keys on one bookmark. Map sequence, Lamport value and kind to §3. The edit changes one field. Use the specified charge in bytes and account limit at the data boundary. `abort` rolls back before commit. Usage returns [committed, reserved]. |
+| `pull`, `apply`, `disconnect`, `reconnect`, `hint` | Pull returns ordered IDs after the applied cursor. Apply persists the fetched page and returns the acknowledgement. Disconnect loses uncommitted progress. Reconnect and injected hint both pull from the acknowledgement, regardless of hint cursor. |
+| `compact`, `snapshot` | Advance the fixture past retention with required acknowledgements satisfied and the stale reader outside the active set. Replace the log with a snapshot of the specified byte charge and return the floor. Snapshot reconciles and returns [cursor, winning edit ID or deleted]. |
+| `reserve`, `write`, `publish`, `readFile`, `expire`, `remove` | Use the file fixture's length and digest. Write the indicated prefix of the decoded bookmark ciphertext. Only a complete verified publication reads back as `file` (exact bytes). Expire abandons the stage. A new reservation after expiry gets a fresh upload ID. Remove deletes the publication. |
+| `signals`, `revoke`, `send`, `receive` | Drain committed cursor hints for b under reliable test delivery, revoke b (including completion of hosted key rotation before subsequent writes), send a live tab, or drain b's live inbox. Simulate loss and delay separately. No durable sent-tab record. |
+
+The production compatibility suite must drive the same cases through each
+[provider combination](architecture.md#profile-capabilities) and exercise
+real transactions, subscription loss, cleanup and restart. This harness
+does not start a service, provision accounts or change either client.
