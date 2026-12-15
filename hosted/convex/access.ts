@@ -1,9 +1,10 @@
 import { type ObjectType, v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { limit } from "./policy";
-import { grant } from "./schema";
+import { grant, proof } from "./schema";
 
-const maxDevices = 100;
+export const maxDevices = 100;
 export const deviceLimit = () => limit("MAX_DEVICES", 8, maxDevices);
 export const accountBytes = () => limit("ACCOUNT_BYTES", 10 * 1024 * 1024);
 export const findAccount = (db: DatabaseReader, accountId: string) =>
@@ -23,7 +24,7 @@ export async function deviceCount(db: DatabaseReader, accountId: string) {
 }
 
 type Grant = ObjectType<typeof grant>;
-function findDevice(db: DatabaseReader, { accountId, deviceId }: Grant) {
+export function findDevice(db: DatabaseReader, { accountId, deviceId }: Pick<Grant, "accountId" | "deviceId">) {
   return db
     .query("devices")
     .withIndex("by_account_device", (q) => q.eq("accountId", accountId).eq("deviceId", deviceId))
@@ -51,19 +52,46 @@ export const storeGrant = internalMutation({
   },
 });
 
+export function activeGrant(device: Doc<"devices"> | null, generation: number): device is Doc<"devices"> {
+  return !!device && device.generation === generation && device.expiresAt > Date.now();
+}
+
 // Run in the transaction that reads or changes the resource. A previous
 // authorization result must never authorize a later transaction.
 export async function authorizeDevice(db: DatabaseReader, proof: Grant) {
   const device = await findDevice(db, proof);
-  if (
-    !device ||
-    device.expiresAt <= Date.now() ||
-    device.verifier !== proof.verifier ||
-    device.generation !== proof.generation
-  )
-    return null;
+  if (!activeGrant(device, proof.generation) || device.verifier !== proof.verifier) return null;
   const account = await findAccount(db, proof.accountId);
-  return account?.generation === proof.generation ? account : null;
+  return account?.generation === proof.generation ? { account, device } : null;
+}
+
+// Public callers prove possession. The stored verifier is never a bearer credential.
+export async function authenticate(db: DatabaseReader, { token, ...identity }: ObjectType<typeof proof>) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token) || identity.accountId.length > 64 || identity.deviceId.length > 64)
+    return null;
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  const verifier = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+  return authorizeDevice(db, { ...identity, verifier });
+}
+
+export const globalBytes = () => limit("GLOBAL_BYTES", 1024 ** 3);
+
+export async function adjustUsage(db: DatabaseWriter, accountId: string, delta: number) {
+  const account = await findAccount(db, accountId);
+  const capacity = await db.query("capacity").unique();
+  if (
+    !account ||
+    !capacity ||
+    !Number.isSafeInteger(delta) ||
+    account.usedBytes + delta < 0 ||
+    capacity.usedBytes + delta < 0
+  )
+    throw Error("Invalid usage");
+  if (delta > 0 && (delta > accountBytes() - account.usedBytes || delta > globalBytes() - capacity.usedBytes))
+    return false;
+  await db.patch(account._id, { usedBytes: account.usedBytes + delta });
+  await db.patch(capacity._id, { usedBytes: capacity.usedBytes + delta });
+  return true;
 }
 
 // The caller supplies the canonical resource identity and measured size, and
@@ -77,15 +105,7 @@ export async function charge(db: DatabaseWriter, proof: Grant, resourceId: strin
     .withIndex("by_account_resource", (q) => q.eq("accountId", accountId).eq("resourceId", resourceId))
     .unique();
   if (receipt) return receipt.bytes === bytes && receipt.deviceId === deviceId ? "duplicate" : "denied";
-  const capacity = await db.query("capacity").unique();
-  if (
-    !capacity ||
-    bytes > accountBytes() - account.usedBytes ||
-    bytes > limit("GLOBAL_BYTES", 1024 ** 3) - capacity.usedBytes
-  )
-    return "quota";
+  if (!(await adjustUsage(db, accountId, bytes))) return "quota";
   await db.insert("charges", { accountId, deviceId, resourceId, bytes });
-  await db.patch(account._id, { usedBytes: account.usedBytes + bytes });
-  await db.patch(capacity._id, { usedBytes: capacity.usedBytes + bytes });
   return "accepted";
 }

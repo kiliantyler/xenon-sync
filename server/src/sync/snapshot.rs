@@ -171,6 +171,16 @@ struct Link {
     key: OrderingKey,
 }
 
+impl SnapshotLayer {
+    fn ordering_key(&self) -> OrderingKey {
+        OrderingKey {
+            lamport_timestamp: self.lamport_timestamp,
+            device_id: self.device_id,
+            operation_id: self.operation_id,
+        }
+    }
+}
+
 impl Link {
     fn from_row(row: SnapshotSourceRow) -> Self {
         Link {
@@ -199,11 +209,7 @@ fn combine_layered(
     if let Some(base) = base {
         for layer in base.layers {
             links.push(Link {
-                key: OrderingKey {
-                    lamport_timestamp: layer.lamport_timestamp,
-                    device_id: layer.device_id,
-                    operation_id: layer.operation_id,
-                },
+                key: layer.ordering_key(),
                 operation_type: layer.operation_type,
                 encryption_version: base.encryption_version,
                 payload: layer.payload,
@@ -389,6 +395,14 @@ pub(crate) fn filter_tombstoned(
             return false;
         }
         match tombstones.get(key) {
+            // An encrypted move only changes position. Compare the delete
+            // with the last content edit, even after folding a snapshot.
+            Some(deleted) if obj.operation_type == "move" => obj
+                .layers
+                .iter()
+                .rev()
+                .find(|layer| layer.operation_type != "move")
+                .is_some_and(|layer| *deleted < layer.ordering_key()),
             Some(tombstone_key) => *tombstone_key < obj.ordering_key(),
             None => true,
         }

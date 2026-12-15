@@ -1,0 +1,480 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { expect, test, vi } from "vitest";
+import vectors from "../../web/src/vault/fixtures/protocol-v1.json";
+import { api, internal } from "../convex/_generated/api";
+import { backend, stored, trace as fixture } from "./backend";
+
+const token = () => randomBytes(32).toString("base64url");
+const envelope = (bytes = 48) => ({
+  v: 2,
+  keyVersion: 1,
+  alg: "xchacha20poly1305",
+  nonce: randomBytes(24).toString("base64url"),
+  ciphertext: randomBytes(bytes).toString("base64url"),
+});
+
+async function setup() {
+  const t = backend();
+  const accountId = token();
+  await t.run(async ({ db }) => {
+    await db.insert("capacity", { accounts: 1, usedBytes: 0 });
+    await db.insert("accounts", { accountId, generation: 1, usedBytes: 0 });
+  });
+  async function enroll(deviceId: string) {
+    const secret = token();
+    const verifier = createHash("sha256").update(secret).digest("hex");
+    expect(
+      await t.mutation(internal.access.storeGrant, {
+        accountId,
+        deviceId,
+        generation: 1,
+        verifier,
+        expiresAt: Date.now() + 86400000,
+      }),
+    ).toBe("accepted");
+    return { accountId, deviceId, generation: 1, token: secret };
+  }
+  const [first, second] = [randomUUID(), randomUUID()].sort();
+  const a = await enroll(first),
+    b = await enroll(second);
+  return { t, a, b };
+}
+
+test("negotiated live send has no offline queue", async () => {
+  const { t, a, b } = await setup();
+  const offer = await t.query(api.version.version, {});
+  expect(offer.sendTab).toBe(true);
+  const trace = fixture("live send has no offline queue");
+  const frame = { id: randomUUID(), envelope: envelope() };
+  let listener = await t.mutation(api.live.open, b);
+  for (const { action, expect: expected } of trace.steps) {
+    switch (action) {
+      case "send":
+        expect(await t.mutation(api.live.send, { ...a, target: b.deviceId, ...frame })).toBe(expected);
+        break;
+      case "receive": {
+        const signal = await t.query(api.live.watch, { ...b, listener: listener! });
+        const received = await t.mutation(api.live.take, { ...b, listener: listener! });
+        if (received) expect(received).toEqual({ ...frame, fromDeviceId: a.deviceId });
+        expect(signal?.tab).toBe(received?.id ?? null);
+        expect(received ? ["tab"] : []).toEqual(expected);
+        break;
+      }
+      case "disconnect":
+        expect(await t.mutation(api.live.close, { ...b, listener: listener! })).toBe(expected);
+        break;
+      case "reconnect":
+        listener = await t.mutation(api.live.open, b);
+        expect(listener).toBeTruthy();
+        expect((await t.query(api.sync.changes, { ...b, cursor: 0 }))?.operations).toEqual(expected);
+        break;
+      default:
+        throw Error(action);
+    }
+  }
+  const rows = await stored(t);
+  expect(JSON.stringify(rows)).not.toContain(frame.envelope.ciphertext);
+});
+
+function operation(
+  deviceSequence = 1,
+  objectType = "bookmark",
+  operationType = "create",
+  objectId = randomUUID().replace(/^(.{14})./, "$17"),
+) {
+  return {
+    operationId: randomUUID(),
+    objectId,
+    objectType,
+    operationType,
+    deviceSequence,
+    lamportTimestamp: deviceSequence,
+    encryptionVersion: 1,
+    payload: envelope(),
+  };
+}
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+async function replicas() {
+  const ctx = await setup();
+  for (const device of [ctx.a, ctx.b])
+    expect(await ctx.t.mutation(api.sync.select, { ...device, collections: ["bookmarks"] })).toBe(true);
+  return ctx;
+}
+
+async function compact({ t, a, b }: Setup, cursor: number) {
+  for (const device of [a, b]) expect(await t.mutation(api.sync.acknowledge, { ...device, cursor })).toBe(cursor);
+  return t.mutation(api.sync.compact, a);
+}
+
+const traces = [
+  "offline delete survives tie, move and stale replay",
+  "later arrival loses a Lamport tie to the offline delete",
+  "reconnect after missed and reordered hints",
+  "restart replays only unapplied changes and recovers past compaction",
+];
+test.each(traces)("portable replication: %s", async (name) => {
+  const { t, a, b } = await replicas();
+  const trace = fixture(name);
+  const objectId = operation().objectId;
+  const ops = Object.entries(vectors.operations).map(([alias, spec]) => ({
+    alias,
+    device: spec.device === "a" ? a : b,
+    op: { ...operation(spec.sequence, "bookmark", spec.kind, objectId), lamportTimestamp: spec.lamport },
+  }));
+  const identify = (id: string) => ops.find((row) => row.op.operationId === id)!.alias;
+  let applied = 0,
+    fetched = 0,
+    head = 0;
+  let listener = await t.mutation(api.live.open, b);
+  for (const step of trace.steps) {
+    const { action, expect: expected } = step;
+    switch (action) {
+      case "append": {
+        const { op, device } = ops.find((row) => row.alias === step.op)!;
+        const result = await t.mutation(api.sync.append, { ...device, operations: [op] });
+        expect(
+          result?.accepted.length ? "accepted" : result?.duplicate.length ? "duplicate" : result?.rejected,
+        ).toEqual(expected);
+        head = result!.serverCursor;
+        break;
+      }
+      case "disconnect":
+        expect(await t.mutation(api.live.close, { ...b, listener: listener! })).toBe(expected);
+        listener = null;
+        break;
+      case "restart":
+      case "reconnect":
+      case "pull":
+      case "hint": {
+        if (action === "restart" || action === "reconnect") {
+          listener = await t.mutation(api.live.open, b);
+          fetched = applied;
+        }
+        expect((await t.query(api.live.watch, { ...b, listener: listener! }))?.head).toBe(head);
+        const page = await t.query(api.sync.changes, { ...b, cursor: applied });
+        expect(page?.error ?? page?.operations.map((op) => identify(op.operationId))).toEqual(expected);
+        fetched = page!.nextCursor;
+        break;
+      }
+      case "apply":
+        expect(await t.mutation(api.sync.acknowledge, { ...b, cursor: fetched })).toBe(expected);
+        applied = fetched;
+        break;
+      case "compact":
+        expect(await compact({ t, a, b }, head)).toBe(expected);
+        break;
+      case "usage": {
+        // Hosted snapshots retain the authenticated layers, not the model's
+        // synthetic fixed-size replacement file.
+        const used = ops.reduce((sum, item) => sum + JSON.stringify(item.op.payload).length, 0);
+        expect((await t.query(api.sync.usage, b))?.used).toBe(used);
+        break;
+      }
+      case "snapshot": {
+        if (!(await t.query(api.sync.readSnapshot, b))?.snapshotCursor) await compact({ t, a, b }, head);
+        const page = (await t.query(api.sync.readSnapshot, b))!;
+        const [item] = page.objects;
+        expect([page.snapshotCursor, item.deleted ? "deleted" : identify(item.layers.at(-1)!.operationId)]).toEqual(
+          expected,
+        );
+        applied = fetched = page.snapshotCursor;
+        break;
+      }
+      default:
+        throw Error(action);
+    }
+  }
+});
+
+test("an aborted commit and lost acknowledgement produce one head change", async () => {
+  const { t, a, b } = await replicas();
+  const listener = (await t.mutation(api.live.open, b))!;
+  const watch = () => t.query(api.live.watch, { ...b, listener });
+  const op = operation();
+  const args = { ...a, operations: [op] };
+  const trace = fixture("rollback and lost append response");
+  const abort = Error("abort commit");
+  expect(await watch()).toEqual({ head: 0, tab: null });
+  await expect(
+    t.run(async (ctx) => {
+      const pending = await ctx.runMutation(api.sync.append, args);
+      expect(pending?.accepted).toEqual([op.operationId]);
+      throw abort;
+    }),
+  ).rejects.toThrow(abort);
+  expect(await watch()).toEqual({ head: 0, tab: null });
+  expect((await t.query(api.sync.changes, { ...b, cursor: 0 }))?.operations).toEqual([]);
+  expect((await t.query(api.sync.usage, b))?.used).toBe(0);
+  const signals = [];
+  let seen = 0;
+  for (const step of trace.steps.filter((step) => step.action === "append" && step.op === "create" && !step.abort)) {
+    const result = await t.mutation(api.sync.append, args);
+    expect(result?.accepted.length ? "accepted" : result?.duplicate.length ? "duplicate" : null).toBe(step.expect);
+    const head = (await watch())!.head;
+    if (head !== seen) signals.push(head);
+    seen = head;
+  }
+  expect(signals).toEqual(trace.steps.filter((s) => s.action === "signals")[1].expect);
+  expect((await t.query(api.sync.usage, b))?.used).toBe(JSON.stringify(op.payload).length);
+});
+
+test.each(["ACCOUNT_BYTES", "GLOBAL_BYTES"])("concurrent writers share the last %s reservation", async (key) => {
+  const { t, a, b } = await replicas();
+  const left = operation(),
+    right = operation();
+  vi.stubEnv("XENON_" + key, String(JSON.stringify(left.payload).length));
+  const results = await Promise.all(
+    [a, b].map((device, i) => t.mutation(api.sync.append, { ...device, operations: [i ? right : left] })),
+  );
+  expect(results.flatMap((row) => row!.accepted)).toHaveLength(1);
+  expect(results.flatMap((row) => row!.rejected)).toMatchObject([{ reason: "storage_quota_exceeded" }]);
+  const winner = results[0]!.accepted.length ? { ...a, operations: [left] } : { ...b, operations: [right] };
+  expect(await t.mutation(api.sync.append, winner)).toMatchObject({
+    duplicate: [winner.operations[0].operationId],
+    serverCursor: 1,
+  });
+  expect((await t.query(api.sync.usage, a))?.remaining).toBe(0);
+});
+
+test("compaction waits for acknowledgements and charges only surviving settings", async () => {
+  const { t, a, b } = await setup();
+  for (const d of [a, b]) await t.mutation(api.sync.select, { ...d, collections: ["settings", "rules"] });
+  const first = operation(1, "settings", "set");
+  const newer = operation(2, "settings", "set", first.objectId);
+  const rules = { ...operation(3, "ruleset", "set"), revision: 1 };
+  const operations = [first, newer, rules];
+  expect((await t.mutation(api.sync.append, { ...a, operations }))?.accepted).toEqual(
+    operations.map((op) => op.operationId),
+  );
+  expect(await t.mutation(api.sync.acknowledge, { ...a, cursor: 4 })).toBeNull();
+  expect(await t.mutation(api.sync.acknowledge, { ...a, cursor: 3 })).toBe(3);
+  expect(await t.mutation(api.sync.acknowledge, { ...a, cursor: 1 })).toBe(3);
+  expect(await t.mutation(api.sync.compact, a)).toBe(0);
+  const size = JSON.stringify(first.payload).length;
+  expect((await t.query(api.sync.usage, b))?.used).toBe(3 * size);
+  expect(await compact({ t, a, b }, 3)).toBe(3);
+  const page = await t.query(api.sync.readSnapshot, b);
+  expect(
+    page?.objects.flatMap((o) => o.layers.map((l) => l.payload)).sort((x, y) => x.nonce.localeCompare(y.nonce)),
+  ).toEqual([newer.payload, rules.payload].sort((x, y) => x.nonce.localeCompare(y.nonce)));
+  expect((await t.query(api.sync.usage, b))?.used).toBe(2 * size);
+  expect((await t.run(({ db }) => db.query("capacity").unique()))?.usedBytes).toBe(2 * size);
+});
+
+test("oversize, disallowed and plaintext records consume no sequence, quota or notification", async () => {
+  const { t, a, b } = await replicas();
+  const marker = "https://example.invalid/private-marker";
+  const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+  const listener = (await t.mutation(api.live.open, b))!;
+  const op = operation();
+  const operations = [
+    operation(1, "historyVisit", "visit"),
+    operation(1, "historyVisit", "bulkImport"),
+    { ...op, encryptionVersion: 0 },
+    { ...op, payload: { ...op.payload, ciphertext: marker } },
+    { ...op, payload: { ...op.payload, v: 3 } },
+    { ...op, payload: envelope(18433) },
+    { ...op, objectId: marker },
+    { ...op, deviceSequence: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  const result = await t.mutation(api.sync.append, { ...a, operations });
+  expect(result?.rejected).toHaveLength(operations.length);
+  expect(await t.mutation(api.sync.append, { ...a, operations: Array(17).fill(op) })).toBeNull();
+  const signal = await t.query(api.live.watch, { ...b, listener });
+  expect(signal).toEqual({ head: 0, tab: null });
+  expect((await t.query(api.sync.usage, b))?.used).toBe(0);
+  const rows = await stored(t);
+  expect(JSON.stringify([signal, rows, result, logs.map((spy) => spy.mock.calls)])).not.toContain(marker);
+  expect(await t.mutation(api.sync.append, { ...a, operations: [op] })).toMatchObject({
+    accepted: [op.operationId],
+    serverCursor: 1,
+  });
+});
+
+test.each(["tab", "window", "tabGroup"])(
+  "only the originating device can change an opted-in %s",
+  async (objectType) => {
+    const { t, a, b } = await replicas();
+    const op = operation(1, objectType);
+    expect((await t.mutation(api.sync.append, { ...a, operations: [op] }))?.accepted).toEqual([]);
+    await t.mutation(api.sync.select, { ...a, collections: ["tabs"] });
+    expect((await t.mutation(api.sync.append, { ...a, operations: [op] }))?.accepted).toEqual([op.operationId]);
+    expect(await t.query(api.sync.changes, { ...b, cursor: 0 })).toMatchObject({ operations: [], nextCursor: 1 });
+    await t.mutation(api.sync.select, { ...b, collections: ["tabs"] });
+    const edit = operation(1, objectType, "update", op.objectId);
+    expect((await t.mutation(api.sync.append, { ...b, operations: [edit] }))?.rejected).toEqual([
+      { operationId: edit.operationId, reason: "invalid_owner" },
+    ]);
+    expect((await t.query(api.sync.changes, { ...b, cursor: 0 }))?.operations).toEqual([
+      { ...op, deviceId: a.deviceId, generation: 1, serverCursor: 1 },
+    ]);
+  },
+);
+
+test("simultaneous edits have stable tie ordering across page and snapshot boundaries", async () => {
+  const { t, a, b } = await replicas();
+  const base = operation();
+  const batch = Array.from({ length: 8 }, (_, i) => (i === 0 ? base : operation(i + 1)));
+  await t.mutation(api.sync.append, { ...a, operations: batch });
+  const right = operation(9, "bookmark", "update", base.objectId);
+  const left = operation(9, "bookmark", "update", base.objectId);
+  const results = await Promise.all(
+    (
+      [
+        [a, left],
+        [b, right],
+      ] as const
+    ).map(([device, op]) => t.mutation(api.sync.append, { ...device, operations: [op] })),
+  );
+  expect(results.map((row) => row?.serverCursor).sort((x, y) => x! - y!)).toEqual([9, 10]);
+  const page = await t.query(api.sync.changes, { ...a, cursor: 0 });
+  expect(page?.operations.map((op) => op.serverCursor)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(page?.hasMore).toBe(true);
+  expect(
+    (await t.query(api.sync.changes, { ...a, cursor: page!.nextCursor }))?.operations.map((o) => o.serverCursor),
+  ).toEqual([9, 10]);
+  expect(await compact({ t, a, b }, 10)).toBe(8);
+  const first = (await t.query(api.sync.readSnapshot, b))!;
+  expect(first.objects).toHaveLength(4);
+  expect(await t.mutation(api.sync.compact, a)).toBe(10);
+  expect(
+    await t.query(api.sync.readSnapshot, { ...b, afterId: first.nextId!, floor: first.snapshotCursor }),
+  ).toBeNull();
+  const next = (await t.query(api.sync.readSnapshot, b))!;
+  const rest = (await t.query(api.sync.readSnapshot, { ...b, afterId: next.nextId!, floor: 10 }))!;
+  const all = [...next.objects, ...rest.objects];
+  expect(all).toHaveLength(8);
+  expect(all.find((o) => o.objectId === base.objectId)?.layers.map((layer) => layer.operationId)).toEqual([
+    base.operationId,
+    left.operationId,
+    right.operationId,
+  ]);
+});
+
+test.each(["revoke", "rotate", "expire"])(
+  "%s fences subsequent hints, replay, writes and buffered delivery",
+  async (action) => {
+    const { t, a, b } = await replicas();
+    const listener = (await t.mutation(api.live.open, b))!;
+    const watch = () => t.query(api.live.watch, { ...b, listener });
+    const op = operation();
+    const send = () => t.mutation(api.live.send, { ...a, target: b.deviceId, id: randomUUID(), envelope: envelope() });
+    expect(await send()).toBe("delivered");
+    expect((await watch())?.tab).toBeTruthy();
+    await t.run(async ({ db }) => {
+      const row = (await db
+        .query("devices")
+        .withIndex("by_account_device", (q) => q.eq("accountId", b.accountId).eq("deviceId", b.deviceId))
+        .unique())!;
+      if (action === "revoke") await db.delete(row._id);
+      else if (action === "expire") await db.patch(row._id, { expiresAt: 0 });
+      else {
+        const account = (await db.query("accounts").unique())!;
+        await db.patch(account._id, { generation: 2 });
+        const writer = (await db
+          .query("devices")
+          .withIndex("by_account_device", (q) => q.eq("accountId", a.accountId).eq("deviceId", a.deviceId))
+          .unique())!;
+        await db.patch(writer._id, { generation: 2 });
+        a.generation = 2;
+      }
+    });
+    expect((await t.mutation(api.sync.append, { ...a, operations: [op] }))?.accepted).toEqual([op.operationId]);
+    expect(await watch()).toBeNull();
+    expect(await send()).toBe("denied");
+    expect(await t.mutation(api.live.open, b)).toBeNull();
+    expect(await t.mutation(api.live.take, { ...b, listener })).toBeNull();
+    expect(await t.query(api.sync.changes, { ...b, cursor: 0 })).toBeNull();
+    expect(await t.query(api.sync.readSnapshot, b)).toBeNull();
+    expect(await t.mutation(api.sync.append, { ...b, operations: [op] })).toBeNull();
+    expect(await t.mutation(api.sync.acknowledge, { ...b, cursor: 1 })).toBeNull();
+  },
+);
+
+test("a different account cannot use a listener or read another account's changes", async () => {
+  const { t, a, b } = await replicas();
+  const foreign = { ...b, accountId: token(), token: token() };
+  await t.run(async ({ db }) => {
+    await db.insert("accounts", { accountId: foreign.accountId, generation: 1, usedBytes: 0 });
+  });
+  const { token: secret, ...identity } = foreign;
+  await t.mutation(internal.access.storeGrant, {
+    ...identity,
+    verifier: createHash("sha256").update(secret).digest("hex"),
+    expiresAt: Date.now() + 86400000,
+  });
+  await t.mutation(api.sync.select, { ...foreign, collections: ["bookmarks"] });
+  const listener = (await t.mutation(api.live.open, b))!;
+  await t.mutation(api.sync.append, { ...a, operations: [operation()] });
+  expect((await t.query(api.live.watch, { ...b, listener }))?.head).toBe(1);
+  expect(await t.query(api.live.watch, { ...foreign, listener })).toBeNull();
+  expect(await t.query(api.sync.changes, { ...foreign, cursor: 0 })).toMatchObject({ operations: [], nextCursor: 0 });
+  expect(await t.query(api.sync.changes, { ...foreign, accountId: a.accountId, cursor: 0 })).toBeNull();
+});
+
+test("replacing the listener discards a full slot and fences a delayed close", async () => {
+  const { t, a, b } = await setup();
+  const old = (await t.mutation(api.live.open, b))!;
+  const send = () => t.mutation(api.live.send, { ...a, target: b.deviceId, id: randomUUID(), envelope: envelope() });
+  expect(await send()).toBe("delivered");
+  expect(await send()).toBe("unavailable");
+  const listener = (await t.mutation(api.live.open, b))!;
+  expect(await t.mutation(api.live.close, { ...b, listener: old })).toBeNull();
+  expect(await t.mutation(api.live.take, { ...b, listener })).toBeNull();
+  expect(await send()).toBe("delivered");
+  expect(await t.mutation(api.live.take, { ...b, listener: old })).toBeNull();
+  const results = await Promise.all([1, 2].map(() => t.mutation(api.live.take, { ...b, listener })));
+  expect(results.filter(Boolean)).toHaveLength(1);
+});
+
+test("renewing the listener cannot extend frame expiry or revive a dead connection", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { t, a, b } = await setup();
+  const listener = (await t.mutation(api.live.open, b))!;
+  const frame = envelope();
+  expect(await t.mutation(api.live.send, { ...a, target: b.deviceId, id: randomUUID(), envelope: frame })).toBe(
+    "delivered",
+  );
+  const expiry = (await t.run(({ db }) => db.get(listener)))!.frameExpiry!;
+  vi.setSystemTime(expiry - 10000);
+  expect(await t.mutation(api.live.renew, { ...b, listener })).toBe(true);
+  vi.setSystemTime(expiry);
+  expect(await t.query(api.live.watch, { ...b, listener })).toEqual({ head: 0, tab: null });
+  await t.mutation(internal.live.sweep, {});
+  expect(JSON.stringify(await stored(t))).not.toContain(frame.ciphertext);
+  vi.setSystemTime(expiry + 30000);
+  expect(await t.mutation(api.live.renew, { ...b, listener })).toBe(false);
+  expect(await t.mutation(api.live.send, { ...a, target: b.deviceId, id: randomUUID(), envelope: frame })).toBe(
+    "unavailable",
+  );
+  await t.mutation(internal.live.sweep, {});
+  expect(await t.run(({ db }) => db.get(listener))).toBeNull();
+});
+
+test("an over-quota operation can retry before a smaller batch suffix", async () => {
+  const { t, a } = await replicas();
+  const small = operation(2);
+  const large = { ...operation(), payload: envelope(1024) };
+  vi.stubEnv("XENON_ACCOUNT_BYTES", String(JSON.stringify(small.payload).length));
+  const args = { ...a, operations: [large, small] };
+  const refused = await t.mutation(api.sync.append, args);
+  expect(refused?.serverCursor).toBe(0);
+  vi.stubEnv("XENON_ACCOUNT_BYTES", undefined);
+  expect((await t.mutation(api.sync.append, args))?.accepted).toEqual([large.operationId, small.operationId]);
+});
+
+test("a concurrent ruleset change must rebase on the committed revision", async () => {
+  const { t, a, b } = await setup();
+  for (const d of [a, b]) await t.mutation(api.sync.select, { ...d, collections: ["rules"] });
+  const first = operation(1, "ruleset", "set");
+  expect((await t.mutation(api.sync.append, { ...a, operations: [first] }))?.accepted).toEqual([]);
+  const create = { ...first, revision: 1 };
+  expect((await t.mutation(api.sync.append, { ...a, operations: [create] }))?.accepted).toEqual([create.operationId]);
+  const stale = { ...operation(1, "ruleset", "set", first.objectId), revision: 1 };
+  expect((await t.mutation(api.sync.append, { ...b, operations: [stale] }))?.rejected).toMatchObject([
+    { reason: "revision_conflict" },
+  ]);
+  const update = { ...stale, revision: 2, payload: envelope() };
+  expect((await t.mutation(api.sync.append, { ...b, operations: [update] }))?.accepted).toEqual([update.operationId]);
+});
