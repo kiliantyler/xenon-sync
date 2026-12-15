@@ -513,6 +513,7 @@ impl Config {
         let database_url =
             env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is required"))?;
         validate_database_url(&database_url)?;
+        let sqlite = crate::database::sqlite_path(&database_url)?.is_some();
         let jwt_signing_key_str = env::var("JWT_SIGNING_KEY")
             .map_err(|_| anyhow::anyhow!("JWT_SIGNING_KEY is required (min 32 bytes)"))?;
         validate_jwt_signing_key(&jwt_signing_key_str)?;
@@ -600,8 +601,15 @@ impl Config {
             parse_nonnegative_secs,
         )?;
 
-        let database_max_connections =
-            env_parse("DATABASE_MAX_CONNECTIONS", 50, parse_positive_u32)?;
+        let database_max_connections = env_parse(
+            "DATABASE_MAX_CONNECTIONS",
+            if sqlite { 1 } else { 50 },
+            parse_positive_u32,
+        )?;
+        anyhow::ensure!(
+            !sqlite || database_max_connections == 1,
+            "SQLite requires DATABASE_MAX_CONNECTIONS=1"
+        );
 
         let websocket_ping_interval_secs = env_parse(
             "WEBSOCKET_PING_INTERVAL_SECS",

@@ -124,7 +124,7 @@ async fn sleep_until(target: DateTime<Utc>) {
 /// time. Returns false only when a due run failed.
 pub async fn catch_up(state: &AppState, cron: &Cron, now: DateTime<Utc>) -> bool {
     let config = &state.config.backup;
-    let existing = match files::list(&config.dir) {
+    let existing = match state.db.backup_format().list(&config.dir) {
         Ok(existing) => existing,
         Err(e) => {
             tracing::error!(error = %e, dir = %config.dir.display(), "backup: could not read the backup folder");

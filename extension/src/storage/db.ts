@@ -95,6 +95,7 @@ export interface DeviceRecord {
 }
 
 export interface SyncStateRecord {
+  cursorGeneration?: string;
   id: "self";
   cursor: number;
   lamportClock: number;
@@ -554,7 +555,7 @@ export async function getSyncState(): Promise<SyncStateRecord> {
  * that queued or uploaded operations already hold (docs/protocol.md §4.1).
  * The patch type leaves the counters out for that reason. */
 export async function updateSyncState(
-  patch: Partial<Pick<SyncStateRecord, "cursor" | "lastSyncAt" | "lastMaintenanceAt">>,
+  patch: Partial<Pick<SyncStateRecord, "cursor" | "cursorGeneration" | "lastSyncAt" | "lastMaintenanceAt">>,
 ): Promise<void> {
   const db = await getDb();
   const tx = db.transaction("sync_state", "readwrite");

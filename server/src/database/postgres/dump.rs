@@ -7,7 +7,7 @@
 // that compresses, encrypts and writes them: memory use stays small however
 // large the database is.
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -94,7 +94,8 @@ pub async fn run(
         .ok_or_else(|| anyhow!("the database has no migrations applied; nothing to back up"))?;
 
     // The lock is ours, so any `.partial` file is from a run that died.
-    let leftovers = files::remove_partials(&dir)
+    let leftovers = files::Format::Postgres
+        .remove_partials(&dir)
         .with_context(|| format!("could not clean up {}", dir.display()))?;
     if leftovers > 0 {
         tracing::warn!(
@@ -244,66 +245,37 @@ fn write_file(
     target: &Path,
     key: &str,
 ) -> anyhow::Result<u64> {
-    let result = write_file_inner(&mut receiver, partial, target, key);
-    if result.is_err() {
-        let _ = fs::remove_file(partial);
-    }
-    result
-}
-
-fn write_file_inner(
-    receiver: &mut mpsc::Receiver<Message>,
-    partial: &Path,
-    target: &Path,
-    key: &str,
-) -> anyhow::Result<u64> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options
-        .open(partial)
-        .with_context(|| format!("could not create {}", partial.display()))?;
-
-    let mut sealed = pipeline::seal(BufWriter::with_capacity(256 * 1024, file), key)
-        .context("could not start encrypting the backup")?;
-    loop {
-        match receiver.blocking_recv() {
-            Some(Message::Data(bytes)) => sealed
-                .write_all(&bytes)
-                .with_context(|| format!("could not write {}", partial.display()))?,
-            Some(Message::Finish) => break,
-            None => bail!("backup was aborted before it was complete"),
+    files::Format::Postgres.write_partial(partial, target, |file| {
+        let mut sealed = pipeline::seal(BufWriter::with_capacity(256 * 1024, file), key)
+            .context("could not start encrypting the backup")?;
+        loop {
+            match receiver.blocking_recv() {
+                Some(Message::Data(bytes)) => sealed
+                    .write_all(&bytes)
+                    .with_context(|| format!("could not write {}", partial.display()))?,
+                Some(Message::Finish) => break,
+                None => bail!("backup was aborted before it was complete"),
+            }
         }
-    }
-    let buffered = pipeline::finish_seal(sealed)
-        .with_context(|| format!("could not write {}", partial.display()))?;
-    let file: File = buffered
-        .into_inner()
-        .map_err(|e| e.into_error())
-        .with_context(|| format!("could not write {}", partial.display()))?;
-    file.sync_all()
-        .with_context(|| format!("could not sync {}", partial.display()))?;
-    let size = file.metadata()?.len();
-    drop(file);
+        let buffered = pipeline::finish_seal(sealed)
+            .with_context(|| format!("could not write {}", partial.display()))?;
+        let file: File = buffered
+            .into_inner()
+            .map_err(|e| e.into_error())
+            .with_context(|| format!("could not write {}", partial.display()))?;
+        file.sync_all()
+            .with_context(|| format!("could not sync {}", partial.display()))?;
+        let size = file.metadata()?.len();
+        drop(file);
 
-    fs::rename(partial, target)
-        .with_context(|| format!("could not move the backup to {}", target.display()))?;
-    // Make the rename itself durable.
-    if let Some(dir) = target.parent() {
-        if let Ok(dir) = File::open(dir) {
-            let _ = dir.sync_all();
-        }
-    }
-    Ok(size)
+        Ok(size)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
 

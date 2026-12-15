@@ -13,7 +13,6 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::auth::extractors::AuthenticatedUser;
-use crate::backup::files;
 use crate::backup::scheduler;
 use crate::error::{AppError, AppResult};
 use crate::middleware::rate_limit::{enforce, BACKUP_STATUS_LIMIT};
@@ -112,7 +111,8 @@ async fn status(user: AuthenticatedUser, State(state): State<AppState>) -> AppRe
     }
 
     let dir = config.dir.clone();
-    let listed = tokio::task::spawn_blocking(move || files::list(&dir))
+    let format = state.db.backup_format();
+    let listed = tokio::task::spawn_blocking(move || format.list(&dir))
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!("backup listing stopped: {e}")))?;
     let mut entries: Vec<FileEntry> = match listed {

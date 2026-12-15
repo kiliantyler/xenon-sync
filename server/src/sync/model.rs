@@ -53,6 +53,7 @@ impl OperationIn {
 /// Wire format for an operation returned to a client via the download API.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct OperationOut {
     pub operation_id: Uuid,
     pub device_id: Uuid,
@@ -175,6 +176,8 @@ pub struct SnapshotTombstone {
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotResponse {
     pub snapshot_cursor: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor_generation: Option<String>,
     /// Highest encryption version among `objects`: the version a client must
     /// support to read this snapshot (docs/protocol.md §10.3). `0` if empty.
     pub encryption_version: i32,

@@ -14,6 +14,7 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct UserSettings {
     pub sync_bookmarks: bool,
     pub sync_history: bool,

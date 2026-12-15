@@ -15,7 +15,7 @@ that suits you:
 | [B. Docker Compose, build from source](#b-docker-compose-built-from-source) | Trying local changes, auditing what you run | Docker, a repo checkout |
 | [C. Portainer or another stack UI](#c-portainer-or-another-stack-ui) | Managing containers through a UI, no checkout on the host | Docker, Portainer |
 | [D. Behind a reverse proxy with HTTPS](#d-reverse-proxy-with-https) | Any use from another machine | A domain name, a TLS proxy |
-| [E. Without Docker](#e-without-docker) | Bare-metal or VM installs | Rust, Node.js, PostgreSQL 16 |
+| [E. Without Docker](#e-without-docker) | Bare-metal or VM installs | Rust, Node.js, SQLite or PostgreSQL 16 |
 | [F. Local trial on `localhost`](#f-local-trial-on-localhost) | Looking around before committing | Docker |
 
 **HTTPS is required for anything but `localhost`.** The dashboard's session
@@ -171,25 +171,14 @@ real client IPs reach the rate limiter and when to narrow
 
 ### E. Without Docker
 
-For a fresh installation, run the server binary and PostgreSQL directly, and serve the dashboard's
-static files from a web server of your choice. You need a stable Rust
-toolchain with a C compiler, Node.js (the major in `.node-version`) with pnpm
-(`corepack enable pnpm`), and PostgreSQL 16.
+Use a stable Rust toolchain with a C compiler, Node.js (the major in
+`.node-version`) and pnpm (`corepack enable pnpm`). Build the same binary
+for either database and serve the dashboard from a web server.
 
 ```bash
 git clone https://github.com/xenonbrowser/sync.git xenon-sync
-cd xenon-sync
-
-# 1. Database (run as the PostgreSQL superuser; use a plain alphanumeric password)
-sudo -u postgres createuser xenonsync
-sudo -u postgres createdb -O xenonsync xenonsync
-sudo -u postgres psql -c "ALTER ROLE xenonsync PASSWORD 'choose-a-password'"
-
-# 2. Server. Builds offline from the committed query cache: no database is needed to compile.
-cd server
+cd xenon-sync/server
 SQLX_OFFLINE=true cargo build --release --locked
-
-# 3. Dashboard: builds static files into web/dist
 cd ..
 pnpm install --frozen-lockfile
 pnpm --dir web run build
@@ -205,12 +194,30 @@ if [ ! -e .env ] && [ ! -L .env ]; then
 fi
 ```
 
-For a new configuration only, set `DATABASE_URL` in `.env` to
-`postgres://xenonsync:choose-a-password@127.0.0.1:5432/xenonsync`, set
-`JWT_SIGNING_KEY` to the output of `openssl rand -base64 48`, and add
-`BEHIND_PROXY=true` and `CORS_ALLOWED_ORIGINS=https://sync.example.com`. Keep
-`BIND_ADDR=127.0.0.1:8080`, so the proxy below is the only way in. Then start
-it:
+For a new configuration, set `JWT_SIGNING_KEY` to the output of
+`openssl rand -base64 48` and add `BEHIND_PROXY=true` and
+`CORS_ALLOWED_ORIGINS=https://sync.example.com`. Keep
+`BIND_ADDR=127.0.0.1:8080` so only the proxy can reach it.
+
+Choose one database before starting the server.
+
+- **SQLite**, for one server on persistent local disk. Create the private
+  directory and replace the PostgreSQL URL in `.env` with
+  `DATABASE_URL=sqlite:///var/lib/xenon/sync.db`. Follow the
+  [SQLite volume and configuration requirements](deployment.md#sqlite).
+  Run `./target/release/xenon-sync-server init-sqlite` once for a new file.
+- **PostgreSQL 16**. Create the database and role below with a unique
+  alphanumeric password, then save the matching
+  `DATABASE_URL=postgres://xenonsync:choose-a-password@127.0.0.1:5432/xenonsync`
+  in `.env`.
+
+```bash
+sudo -u postgres createuser xenonsync
+sudo -u postgres createdb -O xenonsync xenonsync
+sudo -u postgres psql -c "ALTER ROLE xenonsync PASSWORD 'choose-a-password'"
+```
+
+Start either configuration from `server/` with the saved environment.
 
 ```bash
 ./target/release/xenon-sync-server

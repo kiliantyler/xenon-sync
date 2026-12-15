@@ -151,6 +151,8 @@ async fn process_batch(
 #[derive(Debug, Deserialize)]
 pub struct DownloadQuery {
     cursor: Option<i64>,
+    #[serde(rename = "cursorGeneration")]
+    cursor_generation: Option<String>,
     limit: Option<i64>,
 }
 
@@ -176,7 +178,13 @@ async fn download(
     Ok(Json(
         state
             .db
-            .changes(&device, cursor, limit, MAX_DOWNLOAD_PAYLOAD_BYTES)
+            .changes(
+                &device,
+                cursor,
+                limit,
+                MAX_DOWNLOAD_PAYLOAD_BYTES,
+                q.cursor_generation.as_deref(),
+            )
             .await?,
     ))
 }

@@ -97,6 +97,7 @@ export interface SnapshotTombstone {
 
 export interface SnapshotResponse {
   snapshotCursor: number;
+  cursorGeneration?: string;
   objects: SnapshotObject[];
   tombstones: SnapshotTombstone[];
 }

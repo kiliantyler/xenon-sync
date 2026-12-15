@@ -17,6 +17,7 @@ use super::vocabulary;
 /// 30-50MB; this leaves room while stopping a gzip bomb.
 const MAX_DECOMPRESSED_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct SnapshotSourceRow {
     pub(crate) object_type: String,
     pub(crate) object_id: Uuid,
@@ -321,9 +322,12 @@ pub(crate) fn flush_object_group(
 /// Serializes objects to JSON and gzips them for storage in `sync_snapshots`.
 /// Snapshots can be 30-50MB of raw JSON.
 pub(crate) fn compress_snapshot_data(objects: &[SnapshotObject]) -> AppResult<Vec<u8>> {
-    use std::io::Write;
-
     let json = serde_json::to_vec(objects).map_err(anyhow::Error::from)?;
+    compress_json(&json)
+}
+
+fn compress_json(json: &[u8]) -> AppResult<Vec<u8>> {
+    use std::io::Write;
 
     // Enforce the same cap as `decompress_snapshot_data`, so we never save
     // a snapshot we can't read back.
@@ -336,8 +340,38 @@ pub(crate) fn compress_snapshot_data(objects: &[SnapshotObject]) -> AppResult<Ve
     }
 
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(&json).map_err(anyhow::Error::from)?;
+    encoder.write_all(json).map_err(anyhow::Error::from)?;
     Ok(encoder.finish().map_err(anyhow::Error::from)?)
+}
+
+/// Group whole objects into independently readable JSON arrays. A bulk
+/// history object can exceed the target on its own (up to 96 MiB). The
+/// same hard read/write cap still applies to every individual array.
+pub(crate) async fn compress_snapshot_parts(
+    objects: Vec<SnapshotObject>,
+) -> AppResult<Vec<Vec<u8>>> {
+    tokio::task::spawn_blocking(move || {
+        const TARGET: usize = 1024 * 1024;
+        let mut parts = Vec::new();
+        let mut json = vec![b'['];
+        for object in objects {
+            let encoded = serde_json::to_vec(&object).map_err(anyhow::Error::from)?;
+            if json.len() > 1 && json.len() + encoded.len() + 2 > TARGET {
+                json.push(b']');
+                parts.push(compress_json(&json)?);
+                json.truncate(1);
+            }
+            if json.len() > 1 {
+                json.push(b',');
+            }
+            json.extend_from_slice(&encoded);
+        }
+        json.push(b']');
+        parts.push(compress_json(&json)?);
+        Ok(parts)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("snapshot compression task failed: {e}"))?
 }
 
 /// Runs compression on the blocking pool so it doesn't stall Tokio.

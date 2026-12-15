@@ -11,7 +11,7 @@ groups across your devices, through a server you run yourself.
 Works with **Helium** and other Chromium browsers (116+), and **Firefox**
 desktop (159+).
 
-- **You own the data.** Everything lives in PostgreSQL on your server.
+- **You own the data.** Keep data in PostgreSQL or run one server with [SQLite on local disk](docs/deployment.md#sqlite).
 - **End-to-end encrypted.** The server only stores ciphertext; your password
   never leaves your devices.
 - **Multi-device.** Connect any number of browsers; manage them from the web

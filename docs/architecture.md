@@ -33,6 +33,7 @@ planned combinations and defines where providers can be exchanged.
                             |
                      +------v------+
                      | PostgreSQL  |
+                     | or SQLite   |
                      +-------------+
 
 
@@ -55,7 +56,7 @@ publish no ports to the host in the Compose stacks. See
 
 ### Server (`server/`)
 
-Rust + Axum + Tokio + SQLx + PostgreSQL. Modules:
+Rust + Axum + Tokio + SQLx with PostgreSQL or SQLite. Modules:
 
 - `auth/` — account authentication (Argon2id, sessions, CSRF), and the
   signing and verification of device access tokens.
@@ -75,9 +76,9 @@ Rust + Axum + Tokio + SQLx + PostgreSQL. Modules:
 - `crypto/` — server-side primitives only (Argon2id hashing, HMAC/token
   signing); never handles E2E payload plaintext.
 - `middleware/` — client IP resolution and rate limiting.
-- `database/` — the operations exposed by `AppState.db`. The PostgreSQL
-  implementation owns SQLx, migrations, locking, transactions, cleanup and
-  the backup catalog, dump and restore format.
+- `database/` — the operations exposed by `AppState.db`. SQLx compiles shared
+  transactions for each concrete driver. The adapters own schema migrations,
+  locking, batch writes, pruning and backup formats.
 - `files.rs` — where snapshot and restore point bytes are kept: the
   `FileStore` interface, the provider `FILE_STORAGE` selects, and the checked
   read every stored file passes through.
@@ -117,7 +118,20 @@ reaches the server.
 
 ## Data model
 
-The server uses one PostgreSQL database. Existing [version 1](../server/migrations/0001_init.sql)
+The server uses one database selected by `DATABASE_URL`. PostgreSQL is
+the default in Compose. [SQLite](deployment.md#sqlite) uses a separate
+[migration history](../server/sqlite-migrations), a unique partial index
+for the account cursor, and one connection per installation. A write
+transaction takes the database writer lock before checking account limits.
+SQLite stores files inline and has no separate file cleanup queue.
+Its snapshots consist of ordered, independently compressed JSON arrays at
+one cursor. Parts target 1 MiB before compression. A single larger object
+gets its own part under the existing 256 MiB decode cap. Publication is
+atomic. Readers and pruning verify the count, contiguous indices and each
+digest. The client still sees one snapshot. The merge and response still
+require enough memory for the account's live objects.
+
+Existing PostgreSQL [version 1](../server/migrations/0001_init.sql)
 installations keep their database configuration, migration history, inline
 payloads, snapshots and restore points. No data copy is needed.
 [Version 2](../server/migrations/0002_file_storage.sql) adds a file reference
@@ -188,7 +202,7 @@ can be advertised.
 | Custom, single Rust instance | PostgreSQL | Same database | WebSocket | Current default |
 | Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Planned |
 | Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Planned |
-| Custom, single Rust instance | SQLite | Same database | WebSocket | Planned |
+| Custom, single Rust instance | SQLite | Same database | WebSocket | Supported |
 | Custom, single Rust instance | SQLite | Filesystem | WebSocket | Planned |
 | Custom, single Rust instance | SQLite | S3-compatible | WebSocket | Planned |
 

@@ -360,7 +360,7 @@ its working directory). The Compose files pass through the ones marked
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `DATABASE_URL` | required | PostgreSQL connection URL. **C** (built from `POSTGRES_*`) |
+| `DATABASE_URL` | required | PostgreSQL connection URL or [SQLite](#sqlite) absolute file URL. **C** (built from `POSTGRES_*`) |
 | `JWT_SIGNING_KEY` | required | At least 32 characters, never a `.env.example` placeholder. **C** |
 | `BIND_ADDR` | `127.0.0.1:8080` | `ip:port` to listen on. The Docker image sets `0.0.0.0:8080`. **C** |
 | `BEHIND_PROXY` | `false` | Trust `X-Real-IP` / `X-Forwarded-For` for rate limiting. **C** (always `true`) |
@@ -369,7 +369,7 @@ its working directory). The Compose files pass through the ones marked
 | `ALLOW_REGISTRATION` | `true` | Accept new accounts. **C** |
 | `MAX_ACCOUNT_STORAGE_BYTES` | `5368709120` | Stored payload bytes per account. **C** |
 | `MAX_DEVICES_PER_ACCOUNT` | `25` | Connected browsers per account. **C** |
-| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in PostgreSQL beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
+| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in the configured database beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
 | `RESTORE_POINT_MAX_BYTES` | `33554432` | Max size of one bookmark restore point (32 MiB). **C** |
 | `RESTORE_POINT_MAX_ACCOUNT_BYTES` | `1073741824` | Restore point bytes per account (1 GiB), separate from `MAX_ACCOUNT_STORAGE_BYTES`. **C** |
 | `RESTORE_POINT_MAX_PER_ACCOUNT` | `50` | Restore points per account, pinned included. **C** |
@@ -394,12 +394,12 @@ its working directory). The Compose files pass through the ones marked
 | `HOUSEKEEPING_INTERVAL_SECS` | `86400` | How often expired credentials, sessions and old audit rows are deleted |
 | `DEVICE_CREDENTIAL_RETENTION_SECS` | `604800` | How long an expired refresh token row is kept |
 | `EPHEMERAL_TOMBSTONE_RETENTION_SECS` | `2592000` | How long tab and window tombstones are kept |
-| `DATABASE_MAX_CONNECTIONS` | `50` | Connection pool size; keep it under PostgreSQL's `max_connections` |
+| `DATABASE_MAX_CONNECTIONS` | `50` | PostgreSQL pool size, below `max_connections`. SQLite defaults to 1 and rejects any other value |
 | `WEBSOCKET_PING_INTERVAL_SECS` | `30` | WebSocket keep-alive and re-authorization interval |
 | `REQUEST_TIMEOUT_SECS` | `30` | Longest an HTTP request may run |
 | `WEBSOCKET_SEND_TIMEOUT_SECS` | `10` | Longest one WebSocket send may block |
 | `UPLOAD_SEMAPHORE_ACQUIRE_TIMEOUT_SECS` | `20` | Longest an upload waits behind the same device's previous one |
-| `SHUTDOWN_DEADLINE_SECS` | `30` | Longest a graceful shutdown waits for open requests |
+| `SHUTDOWN_DEADLINE_SECS` | `30` | Shared shutdown budget for requests, pool closure and background writers |
 
 On/off settings accept `true`, `false`, `1` or `0`. A value that doesn't
 parse, or is out of range (a zero interval, for example), stops the server at
@@ -493,6 +493,126 @@ other headers from [`web/security-headers.conf`](../web/security-headers.conf)
 (see [`security.md`](security.md) §4). Without the image you have to add them in
 your own proxy, or the dashboard loses that protection.
 
+## SQLite
+
+Use SQLite for one Rust server with a private, writable directory on a
+persistent local disk. The directory must support file locks and shared
+memory. Mount the entire directory, including the WAL, shared memory
+and lock files. Network shares, multiple replicas and ephemeral container
+filesystems are unsupported. Existing Compose stacks keep PostgreSQL.
+Changing the URL does not convert data.
+
+For a **new** installation, first [build the server](installation.md#e-without-docker).
+Create the database directory with mode 0700, owned by the server account.
+Save these settings alongside a persistent `JWT_SIGNING_KEY` in a private
+`server/.env` file. Replace the PostgreSQL URL if you copied the sample.
+Set the service working directory to `server/` and run all manual commands
+there as the service account. Both then load the same `.env`. Remove
+conflicting variables from the shell and service environment first because
+exported values take precedence.
+
+If the service manager supplies a separate environment file, a shell does
+not inherit it. Run `init-sqlite`, `backup-now`, `restore-backup` and
+`reconcile-sqlite` through the same service configuration, or explicitly
+export the service settings into a private operator shell before invoking
+the binary. Keep signing and backup keys out of shell history.
+
+```dotenv
+DATABASE_URL=sqlite:///var/lib/xenon/sync.db
+FILE_STORAGE=database
+DATABASE_MAX_CONNECTIONS=1
+```
+
+From `server/`, run the first command once and the second on every start.
+
+```sh
+./target/release/xenon-sync-server init-sqlite
+./target/release/xenon-sync-server
+```
+
+Use an absolute path without URL options. Initialization refuses an existing file. Startup
+checks the application ID, migration checksums, tables, integrity and
+foreign keys, applies pending migrations and refuses an unavailable or
+incompatible installation. A second instance fails to acquire the lock.
+Leave the lock file in place even when the server has stopped.
+
+One connection serializes requests and maintenance. Writes use WAL with
+full synchronization. A writer waits up to two seconds for SQLite's lock,
+and requests wait up to five seconds for the pool. A busy database can
+therefore return errors during compaction or backup. Use PostgreSQL when
+you need more concurrency. After a crash, keep the database and its WAL
+together and start normally so SQLite recovers committed transactions.
+If startup fails, preserve the original volume and check the mount, path,
+permissions and available space before recovering to a fresh directory.
+
+### SQLite backups and recovery
+
+Set `BACKUP_ENCRYPTION_KEY` and a separate persistent `BACKUP_DIR` as
+described below. Scheduled backups use SQLite's `VACUUM INTO` to capture
+a consistent database including committed WAL changes, then compress and
+encrypt it. Allow space beside the database for a private temporary image
+and in the backup directory for the encrypted copy. Treat any leftover
+`.xenon-*` scratch directories after a crash as sensitive database files.
+Give each installation its own backup directory on a filesystem with
+locking, atomic rename and directory sync. The server checks directory
+sync before using the SQLite backup directory. On a platform that cannot
+open and sync directories, use a compatible host for SQLite backup and
+restore or leave scheduled backups disabled. Keep the stable lock file and
+the separate `.xenonsync-sqlite-owner` marker in place. A different
+installation cannot take over the directory, select a default backup there
+or prune it. The writer removes failed output immediately. The next
+backup clears interrupted SQLite partials
+under that lock, leaving completed files and PostgreSQL backups alone.
+Copy finished `xenonsync-sqlite-v1-*.sqlite.zst.age` files off the host.
+Copying a running database file alone can lose committed writes.
+
+Keep an independent, access-controlled record of account erasures,
+device revocations, password replacements and recovery code rotations
+by UUID outside the backup volume. Include grants that must be retired
+after credential changes. The backup can only describe
+the state at its cutoff. The operator must establish the record's origin
+and completeness through the recovery point.
+
+1. Stop the instance before running `backup-now`, `delete-account` or
+   `restore-backup`. Isolate the recovery host from traffic.
+   `list-backups` lists only the configured database format.
+2. Use the release that wrote the backup and its encryption key. For an
+   existing installation run `./target/release/xenon-sync-server restore-backup`
+   for the latest scheduled or manual copy, or name a file. On a replacement
+   volume initialize a new database, set a fresh empty `BACKUP_DIR` and pass
+   the original backup's absolute path explicitly.
+3. The command verifies the decrypted image, checks the schema and asks
+   before replacing data. It syncs a safety copy first when rows are present.
+   Restore clears browser sessions and pending approvals. The database
+   remains blocked from serving traffic, including after a crash.
+4. Prepare a private JSON file from the independent record covering all
+   changes since the selected backup. All four fields are required arrays
+   of UUID strings. `erasedAccounts` lists erased account IDs and
+   `revokedDevices` lists revoked device IDs. `retiredPasswords` lists
+   accounts whose password changed. `retiredRecoveryCodes` lists accounts
+   whose code was used or replaced. Include an account in both lists if
+   both changed. Never put secrets in the file. Use an empty array only
+   when independent evidence establishes no entries apply.
+
+   If the record is missing or uncertain, **keep the installation offline**.
+   The command validates the format but cannot check the record's provenance.
+5. Run `./target/release/xenon-sync-server reconcile-sqlite /secure/recovery.json`.
+   It applies erasures and revocations and disables the listed credentials
+   without deleting retained accounts. It checks saved cursor ceilings and
+   clears the startup block only on success. A disabled password requires
+   recovery with an unaffected recovery code or approval from two trusted
+   devices. If neither is available, retain the isolated database and
+   recover from a more recent verified copy. After an interruption, repeat
+   with the same complete record. Verify the result in isolation before
+   admitting traffic. Retain the old volume until verified. For rollback,
+   keep the original directory intact or restore the named safety copy
+   and repeat reconciliation.
+6. Update surviving extensions before reconnecting. Each restored account
+   has a new cursor generation. A client must apply a snapshot and send
+   that generation before it can resume incremental downloads.
+
+The PostgreSQL dump and recovery commands below apply only to PostgreSQL.
+
 ## Backups
 
 The server can write a scheduled, encrypted dump of the whole database into
@@ -507,7 +627,7 @@ database and is not disaster recovery.
 
 Back up the running version before changing settings or images. The built-in
 backup needs a valid `BACKUP_ENCRYPTION_KEY`, a writable persistent
-`/backups` mount and a server that supports `backup-now`. If any is missing
+`/backups` mount that supports directory sync on Unix and a server that supports `backup-now`. If any is missing
 or the backup fails, use a [host database backup](#host-database-backup).
 Do not recreate services to enable backups before securing a current copy.
 

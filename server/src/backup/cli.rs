@@ -34,7 +34,9 @@ pub async fn backup_now(config: &Config) -> anyhow::Result<()> {
 /// no database.
 pub fn list_backups(config: &Config) -> anyhow::Result<()> {
     let dir = &config.backup.dir;
-    let all = files::list(dir).with_context(|| format!("could not read {}", dir.display()))?;
+    let all = files::Format::for_database(&config.database_url)?
+        .list(dir)
+        .with_context(|| format!("could not read {}", dir.display()))?;
     if all.is_empty() {
         println!("No backups in {}.", dir.display());
         return Ok(());
@@ -97,9 +99,11 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
     if let Some(safety) = &report.safety_backup {
         println!("The data it replaced is saved in {}.", safety.display());
     }
-    println!(
-        "Start the server again. Devices resync on their own; sessions and passwords are those of the backup."
-    );
+    if database::sqlite_path(&config.database_url)?.is_some() {
+        println!("Keep the server offline. Apply the independent erasure, revocation and credential retirement record with reconcile-sqlite <record> before restarting.");
+    } else {
+        println!("Reconcile erasures, revocations and sessions before restarting the server.");
+    }
 
     Ok(())
 }

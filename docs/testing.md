@@ -17,6 +17,16 @@ split in `server/` with the version pinned in [CI](../.github/workflows/ci.yml),
 `cargo nextest run --locked` followed by `cargo test --locked --doc`. The regular local command
 `cargo test --locked` still works without nextest. The per-test duration check only applies to Vitest.
 
+### SQLite
+
+From `server/`, run `SQLX_OFFLINE=true cargo test --locked --test sqlite_flow`
+without a PostgreSQL service. This builds the same binary and exercises
+the operator commands, migrations and router on temporary files. The
+interruption case exits a child process with a write transaction open.
+The normal server suite also runs `files_flow::sqlite_inline_lifecycle`
+with the portable traces below. The PostgreSQL cases in that test binary
+use live SQLx query validation at compile time.
+
 ### File lifecycle fixture
 
 [file-lifecycle-v1.json](../server/tests/fixtures/file-lifecycle-v1.json)
@@ -24,8 +34,8 @@ holds provider-neutral traces for encrypted file storage
 ([protocol §18.4](protocol.md#184-file-publication)): opacity, account
 isolation, revoked access, repeated requests, an interrupted upload, cleanup
 retries, damaged and missing bytes, and account erasure. `server/tests/files_flow.rs` runs
-every trace through the HTTP API, once on the `database` provider and once
-on a separate in-memory store. A trace with `stores: ["separate"]` needs a
+every trace through the HTTP API, on PostgreSQL with inline storage and a
+separate in-memory store, and on SQLite with inline storage. A trace with `stores: ["separate"]` needs a
 store whose bytes can fail apart from the database, and the `database`
 provider skips it. The Convex service and each planned file or database
 provider reuse the file with their own adapter. A new provider is done when

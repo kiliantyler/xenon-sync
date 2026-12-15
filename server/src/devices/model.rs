@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(sqlx::FromRow)]
 pub struct DevicePublic {
     pub id: Uuid,
     pub name: String,
@@ -25,6 +26,7 @@ pub struct DeviceListEntry {
     pub online: bool,
 }
 
+#[derive(sqlx::FromRow)]
 pub(crate) struct RefreshCredential {
     pub cred_id: Uuid,
     pub device_id: Uuid,

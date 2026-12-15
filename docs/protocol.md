@@ -829,6 +829,21 @@ Authorization: Bearer <deviceAccessToken>
   "/api/xenon/v1/sync/snapshot" }` instead of silently returning an empty page,
   signaling the client must fall back to snapshot resync (§11).
 
+After a SQLite restore, the server assigns each restored account a fresh
+opaque `cursorGeneration` and clears old device acknowledgements. The
+snapshot (§10.3) supplies the generation. Persist it atomically with the
+cursor only after applying the whole snapshot. Send it as the optional
+`cursorGeneration` query parameter on each subsequent changes request.
+If the snapshot omits it, clear any saved generation and omit the parameter.
+A missing or mismatched generation on a restored account returns
+`409 cursor_invalid` even if the numeric cursor has been reissued.
+The generation identifies a history and grants no access.
+
+The extension retries either cursor conflict from the returned snapshot
+cursor, taking at most one snapshot per download cycle. SQLite never
+advances an acknowledgement on a generation mismatch or a cursor above
+its allocator.
+
 ### 10.2 Upload
 
 ```http
@@ -948,7 +963,8 @@ the tombstone against the last content layer. With no such layer in a
 legacy snapshot, retain the stored ordering key. A new move alone cannot
 recreate a bookmark without a base. Readers that don't know it ignore it. After downloading and applying a
 snapshot, the client resumes incremental sync via §10.1 from
-`cursor=snapshotCursor`.
+`cursor=snapshotCursor` and the optional `cursorGeneration` string returned
+alongside `snapshotCursor`. See §10.1 for the restore contract.
 
 A stored snapshot whose bytes are missing or fail their SHA-256 check
 answers `500`. The server never builds a response from part of one, and
@@ -1640,6 +1656,13 @@ passwords, cookies, sessions, authentication links or page images. The service
 can enforce visible types and shape. Only the client can check plaintext.
 
 ### 18.3 Data operations and retries
+
+The custom profile has the same wire format on PostgreSQL and SQLite.
+Only the server selects a database. Both keep account and device IDs,
+device sequence ceilings, object ownership, tombstones and the account
+cursor across restarts and compaction. A local SQLite writer that cannot
+acquire its lock fails the request. Retry using the same operation IDs
+and sequences under the rules below.
 
 - Scope every read, write, receipt and subscription to the authenticated
   account and active namespace. Issue opaque account and device IDs. Keep

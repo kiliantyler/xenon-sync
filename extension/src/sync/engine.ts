@@ -506,11 +506,13 @@ export async function downloadAndApply(): Promise<boolean> {
 
     let response;
     try {
-      response = await downloadChanges(state.cursor);
+      response = state.cursorGeneration
+        ? await downloadChanges(state.cursor, undefined, state.cursorGeneration)
+        : await downloadChanges(state.cursor);
     } catch (err) {
-      if (err instanceof ApiError && err.code === "cursor_too_old") {
-        // docs/protocol.md §11: the cursor is older than the server's
-        // retained history, so resync from a snapshot and continue from it.
+      if (err instanceof ApiError && (err.code === "cursor_too_old" || err.code === "cursor_invalid")) {
+        // Compaction moves the floor forward. Restoring an older backup
+        // can move the ceiling back. Both require a fresh snapshot (§10.1).
         if (snapshotTaken) throw err;
         snapshotTaken = true;
         const snapshot = await fetchSnapshot();
@@ -681,7 +683,7 @@ function syntheticSnapshotOp(
 }
 
 /** docs/protocol.md §11: rebuilds local state from a full snapshot after
- * `cursor_too_old`. Objects go through the normal appliers so behavior
+ * `cursor_too_old` or `cursor_invalid`. Objects go through the normal appliers so behavior
  * matches incremental sync; field state is cleared first so each field lands
  * unconditionally. The synthetic operationIds are random, so they are not
  * recorded in applied_operations (they could never match a server op). */
@@ -773,6 +775,7 @@ export async function applySnapshot(snapshot: SnapshotResponse, device: DeviceRe
 
   await updateSyncState({
     cursor: snapshot.snapshotCursor,
+    cursorGeneration: snapshot.cursorGeneration,
     lastSyncAt: new Date().toISOString(),
   });
 }

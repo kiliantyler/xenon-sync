@@ -65,62 +65,122 @@ pub struct BackupFile {
     pub size: u64,
 }
 
-pub fn file_name(created_at: DateTime<Utc>, kind: Kind) -> String {
-    format!(
-        "{}{}{}{SUFFIX}",
-        PREFIX.as_str(),
-        created_at.format(TIMESTAMP_FORMAT),
-        kind.name_marker()
-    )
+/// Each engine lists, restores and prunes only its own backups.
+#[derive(Clone, Copy)]
+pub enum Format {
+    Postgres,
+    Sqlite,
 }
 
-/// Reads the time and kind out of a backup file name. `None` for any other
-/// name, including `.partial` files.
-pub fn parse_file_name(name: &str) -> Option<(DateTime<Utc>, Kind)> {
-    let rest = name.strip_prefix(PREFIX.as_str())?.strip_suffix(SUFFIX)?;
-    if rest.len() < TIMESTAMP_LEN || !rest.is_char_boundary(TIMESTAMP_LEN) {
-        return None;
+impl Format {
+    pub fn for_database(url: &str) -> anyhow::Result<Self> {
+        Ok(if crate::database::sqlite_path(url)?.is_some() {
+            Self::Sqlite
+        } else {
+            Self::Postgres
+        })
     }
-    let (timestamp, marker) = rest.split_at(TIMESTAMP_LEN);
-    let kind = match marker {
-        "" => Kind::Scheduled,
-        "-manual" => Kind::Manual,
-        "-prerestore" => Kind::PreRestore,
-        _ => return None,
-    };
-    let naive = NaiveDateTime::parse_from_str(timestamp, TIMESTAMP_FORMAT).ok()?;
-    Some((naive.and_utc(), kind))
-}
 
-/// All backup files in `dir`, oldest first.
-pub fn list(dir: &Path) -> io::Result<Vec<BackupFile>> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let Some((created_at, kind)) = parse_file_name(&name) else {
-            continue;
-        };
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() {
-            continue;
+    fn pattern(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Postgres => (PREFIX.as_str(), SUFFIX),
+            Self::Sqlite => ("xenonsync-sqlite-v1-", ".sqlite.zst.age"),
         }
-        files.push(BackupFile {
-            path: entry.path(),
-            name,
-            created_at,
-            kind,
-            size: metadata.len(),
-        });
     }
-    files.sort_by(|a, b| {
-        a.created_at
-            .cmp(&b.created_at)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Ok(files)
+
+    pub fn file_name(self, created_at: DateTime<Utc>, kind: Kind) -> String {
+        let (prefix, suffix) = self.pattern();
+        format!(
+            "{prefix}{}{}{suffix}",
+            created_at.format(TIMESTAMP_FORMAT),
+            kind.name_marker()
+        )
+    }
+    fn parse(self, name: &str) -> Option<(DateTime<Utc>, Kind)> {
+        let (prefix, suffix) = self.pattern();
+        let rest = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+        if rest.len() < TIMESTAMP_LEN || !rest.is_char_boundary(TIMESTAMP_LEN) {
+            return None;
+        }
+        let (timestamp, marker) = rest.split_at(TIMESTAMP_LEN);
+        let kind = match marker {
+            "" => Kind::Scheduled,
+            "-manual" => Kind::Manual,
+            "-prerestore" => Kind::PreRestore,
+            _ => return None,
+        };
+        let naive = NaiveDateTime::parse_from_str(timestamp, TIMESTAMP_FORMAT).ok()?;
+        Some((naive.and_utc(), kind))
+    }
+
+    /// All backup files in `dir`, oldest first.
+    pub fn list(self, dir: &Path) -> io::Result<Vec<BackupFile>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some((created_at, kind)) = self.parse(&name) else {
+                continue;
+            };
+            let metadata = entry.metadata()?;
+            if !metadata.is_file() {
+                continue;
+            }
+            files.push(BackupFile {
+                path: entry.path(),
+                name,
+                created_at,
+                kind,
+                size: metadata.len(),
+            });
+        }
+        files.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Ok(files)
+    }
+
+    /// Call only under the format's backup lock. Leave other engines,
+    /// unrelated files, symlinks and completed backups alone.
+    pub(crate) fn remove_partials(self, dir: &Path) -> io::Result<usize> {
+        let mut removed = 0;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(base) = name.to_str().and_then(|n| n.strip_suffix(PARTIAL_SUFFIX)) else {
+                continue;
+            };
+            if self.parse(base).is_some() && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn prune(self, dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
+        let files = self.list(dir)?;
+        let mut removed = Vec::new();
+        for file in select_prune(&files, keep_last) {
+            fs::remove_file(&file.path)?;
+            removed.push(file.name.clone());
+        }
+        Ok(removed)
+    }
+}
+
+pub fn file_name(created_at: DateTime<Utc>, kind: Kind) -> String {
+    Format::Postgres.file_name(created_at, kind)
+}
+pub fn parse_file_name(name: &str) -> Option<(DateTime<Utc>, Kind)> {
+    Format::Postgres.parse(name)
+}
+pub fn list(dir: &Path) -> io::Result<Vec<BackupFile>> {
+    Format::Postgres.list(dir)
 }
 
 /// The file `restore-backup` uses when none is named: the newest scheduled
@@ -149,33 +209,61 @@ pub fn select_prune(files: &[BackupFile], keep_last: usize) -> Vec<&BackupFile> 
 
 /// Deletes the files [`select_prune`] picks. Returns the names removed.
 pub fn prune(dir: &Path, keep_last: usize) -> io::Result<Vec<String>> {
-    let files = list(dir)?;
-    let mut removed = Vec::new();
-    for file in select_prune(&files, keep_last) {
-        fs::remove_file(&file.path)?;
-        removed.push(file.name.clone());
-    }
-    Ok(removed)
+    Format::Postgres.prune(dir, keep_last)
 }
 
-/// Deletes `xenonsync-backup-v2-*.partial` files: what a run that crashed left
-/// behind. Callers hold the backup lock, so no live run is writing one.
-pub fn remove_partials(dir: &Path) -> io::Result<usize> {
-    let mut removed = 0;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if name.starts_with(PREFIX.as_str())
-            && name.ends_with(PARTIAL_SUFFIX)
-            && entry.metadata()?.is_file()
+impl Format {
+    /// Create exclusively so a failed open never removes another writer's file.
+    /// Both dump formats keep the final name invisible until publication.
+    pub(crate) fn write_partial<T>(
+        self,
+        path: &Path,
+        target: &Path,
+        write: impl FnOnce(fs::File) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        use anyhow::Context;
+
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
         {
-            fs::remove_file(entry.path())?;
-            removed += 1;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        let file = options
+            .open(path)
+            .with_context(|| format!("could not create {}", path.display()))?;
+        let result = write(file).and_then(|value| {
+            fs::rename(path, target)
+                .with_context(|| format!("could not publish {}", target.display()))?;
+            Ok(value)
+        });
+        if result.is_err() {
+            if let Err(error) = fs::remove_file(path) {
+                tracing::warn!(%error, "backup: could not remove partial file");
+            }
+        } else if let Some(parent) = target.parent() {
+            // Only a successfully renamed target belongs to this run. If the
+            // directory cannot be synced, keep it out of scheduler discovery.
+            if let Err(error) = self.sync_directory(parent) {
+                if let Err(remove) = fs::remove_file(target) {
+                    tracing::error!(%remove, "backup: could not remove unsynced publication");
+                }
+                return Err(error).context("could not sync the backup directory");
+            }
+        }
+        result
     }
-    Ok(removed)
+
+    /// SQLite requires durable safety copies on every host. Preserve the
+    /// existing non-Unix PostgreSQL behavior where directory handles are
+    /// unavailable.
+    pub(crate) fn sync_directory(self, dir: &Path) -> io::Result<()> {
+        if cfg!(unix) || matches!(self, Self::Sqlite) {
+            fs::File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    }
 }
 
 /// Resolves the `<file>` argument of `restore-backup`: a bare name is looked

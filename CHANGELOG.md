@@ -4,6 +4,8 @@
 
 The desktop extension, dashboard and server now use the Xenon Sync name.
 
+- A single self-hosted server can now use SQLite on local persistent disk. Initialize it explicitly with `init-sqlite`. PostgreSQL remains the Compose default. Each backend lists and restores its own encrypted backups. SQLite requires an independent record of erasures, revocations and retired credentials before serving a restore. Large SQLite snapshots are stored in checked parts.
+- The extension resynchronizes from a snapshot after a SQLite restore, even if the server reuses a cursor number. Bookmark restores and deletions in one batch now respect their order on both databases.
 - Enrolled devices can replicate encrypted changes through Convex subscriptions and recover from compacted cursors. Hosted Send Tab holds one encrypted frame per active listener for up to 30 seconds. Public enrollment remains closed by default.
 - A move no longer brings an encrypted bookmark back into a custom server snapshot after a winning delete.
 - The separate hosted account backend supports email-free passkey sign-in. Registration defaults to closed. Self-hosted accounts are unchanged.

@@ -2,7 +2,7 @@ mod common;
 
 use std::sync::Arc;
 
-use axum_test::{TestServer, TestServerConfig, Transport};
+use axum_test::TestServer;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::json;
 use sqlx::PgPool;
@@ -15,50 +15,15 @@ use xenon_sync_server::middleware::rate_limit::{
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
 
-fn test_config() -> Config {
-    Config {
-        database_url: String::new(), // unused once the pool exists
-        bind_addr: "127.0.0.1:0".parse().unwrap(),
-        jwt_signing_key: b"test-signing-key-at-least-32-bytes-long".to_vec(),
-        access_token_ttl_secs: 900,
-        refresh_token_ttl_secs: 60 * 60 * 24 * 30,
-        web_session_ttl_secs: 60 * 60 * 24 * 14,
-        require_encryption: false,
-        allow_registration: true,
-        behind_proxy: false,
-        cors_allowed_origins: vec![],
-        protocol_version: 1,
-        minimum_supported_protocol_version: 1,
-        api_version: "v1".to_string(),
-        tombstone_retention_secs: 60 * 60 * 24 * 30,
-        compaction_interval_secs: 60 * 60,
-        inactive_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        never_synced_device_compaction_grace_period_secs: 60 * 60 * 24 * 30,
-        housekeeping_interval_secs: 60 * 60 * 24,
-        device_credential_retention_secs: 60 * 60 * 24 * 7,
-        audit_log_retention_secs: 60 * 60 * 24 * 90,
-        ephemeral_tombstone_retention_secs: 60 * 60 * 24 * 30,
-        database_max_connections: 5,
-        websocket_ping_interval_secs: 30,
-        max_devices_per_account: 25,
-        max_account_storage_bytes: 2 * 1024 * 1024 * 1024,
-        request_timeout_secs: 30,
-        websocket_send_timeout_secs: 10,
-        upload_semaphore_acquire_timeout_secs: 20,
-        shutdown_deadline_secs: 30,
-        restore_points: Default::default(),
-        backup: Default::default(),
-    }
-}
+#[path = "common/storage.rs"]
+mod storage;
+#[path = "common/uploads.rs"]
+mod uploads;
+use storage::{register_device, test_config};
+use uploads::{assert_quota_decision, sample_bookmark_op, sync_device};
 
 fn server_for_state(state: AppState) -> TestServer {
-    let config = TestServerConfig {
-        transport: Some(Transport::HttpRandomPort),
-        ..Default::default()
-    };
-    let make_service =
-        xenon_sync_server::app(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
-    TestServer::new_with_config(make_service, config)
+    storage::server_for(state, false)
 }
 
 fn server_for(pool: PgPool) -> TestServer {
@@ -66,49 +31,7 @@ fn server_for(pool: PgPool) -> TestServer {
 }
 
 async fn register_and_login(server: &TestServer, email: &str) {
-    let res = server
-        .post("/api/xenon/v1/auth/register")
-        .json(&json!({
-            "email": email,
-            "authKey": common::test_auth_key("correct horse battery staple"),
-            "kdfSalt": common::test_kdf_salt(),
-            "kdfParams": common::test_kdf_params(),
-            "wrappedAk": common::test_wrapped_ak(),
-            "recoveryAuthKey": common::test_recovery_auth_key(),
-            "recoveryWrappedAk": common::test_recovery_wrapped_ak(),
-        }))
-        .await;
-    res.assert_status_ok();
-}
-
-async fn register_device(server: &TestServer, email: &str, name: &str) -> (String, String) {
-    let res = server
-        .post("/api/xenon/v1/devices/register")
-        .json(&json!({
-            "email": email,
-            "authKey": common::test_auth_key("correct horse battery staple"),
-            "name": name
-        }))
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    (
-        body["deviceId"].as_str().unwrap().to_string(),
-        body["accessToken"].as_str().unwrap().to_string(),
-    )
-}
-
-fn sample_bookmark_op(op_id: Uuid, object_id: Uuid, seq: i64, lamport: i64) -> serde_json::Value {
-    json!({
-        "operationId": op_id,
-        "deviceSequence": seq,
-        "lamportTimestamp": lamport,
-        "objectType": "bookmark",
-        "objectId": object_id,
-        "operationType": "create",
-        "encryptionVersion": 0,
-        "payload": { "title": "Example", "url": "https://example.com", "parent": null, "position": "a0" }
-    })
+    storage::register(server, email).await;
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -1842,23 +1765,6 @@ fn make_op(
         op["visitHours"] = json!({ hour_key(Utc::now()): 1 });
     }
     op
-}
-
-/// Downloads twice so the server records the ack (docs/protocol.md §4.4),
-/// like `sync_device` in `compaction_flow.rs`.
-async fn sync_device(server: &TestServer, token: &str) {
-    let res = server
-        .get("/api/xenon/v1/sync/changes?cursor=0")
-        .authorization_bearer(token)
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    let next_cursor = body["nextCursor"].as_i64().unwrap();
-    server
-        .get(&format!("/api/xenon/v1/sync/changes?cursor={next_cursor}"))
-        .authorization_bearer(token)
-        .await
-        .assert_status_ok();
 }
 
 /// Bookmarks, a history visit, and a tab from two batches all show in `/stats`.
@@ -3616,18 +3522,7 @@ async fn concurrent_devices_share_one_quota_decision(pool: PgPool) {
     })
     .await
     .expect("both writers must reach the gate and complete");
-    a.assert_status_ok();
-    b.assert_status_ok();
-    let mut outcomes = [a.json::<serde_json::Value>(), b.json()];
-    outcomes.sort_by_key(|body| body["accepted"].as_array().unwrap().len());
-    assert_eq!(
-        outcomes[0]["rejected"][0]["reason"], "storage_quota_exceeded",
-        "{outcomes:?}"
-    );
-    assert_eq!(outcomes[1]["accepted"].as_array().unwrap().len(), 1);
-    for body in outcomes {
-        assert_eq!(body["serverCursor"], 1);
-    }
+    assert_quota_decision(a, b);
     let committed = sqlx::query_as::<_, (i64, i64, i64)>(
         "SELECT count(*), sum(payload_bytes)::bigint, max(storage_bytes)
          FROM sync_operations JOIN sync_stats USING (user_id)",
@@ -3695,101 +3590,12 @@ async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
     ));
 }
 
-/// Exercise the shared encrypted trace through the custom API without
-/// inspecting storage. Device order decides the tie, never upload order.
+#[sqlx::test(migrations = "./migrations")]
+async fn last_accepted_transition_wins(pool: PgPool) {
+    uploads::ordered_tombstones(&server_for(pool)).await;
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn portable_offline_delete_survives_move_and_compaction(pool: PgPool) {
-    let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../web/src/vault/fixtures/protocol-v1.json"
-    ))
-    .unwrap();
-    assert_eq!(vectors["schema"], 1);
-    let trace = vectors["traces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["name"] == "offline delete survives tie, move and stale replay")
-        .unwrap();
-    let state = AppState::new(pool, test_config());
-    let server = server_for_state(state.clone());
-    let email = "trace@example.com";
-    register_and_login(&server, email).await;
-    let mut devices = [
-        register_device(&server, email, "First").await,
-        register_device(&server, email, "Second").await,
-    ];
-    devices.sort();
-    let object_id = Uuid::now_v7();
-    let mut ids = std::collections::HashMap::new();
-    let reader = &devices[1].1;
-    let mut cursor = 0;
-    for step in trace["steps"].as_array().unwrap() {
-        let expected = &step["expect"];
-        match step["action"].as_str().unwrap() {
-            "append" => {
-                let name = step["op"].as_str().unwrap();
-                let spec = &vectors["operations"][name];
-                let token = &devices[usize::from(spec["device"] == "b")].1;
-                let id = *ids.entry(name).or_insert_with(Uuid::now_v7);
-                let op = json!({
-                    "operationId": id, "objectId": object_id, "objectType":"bookmark",
-                    "deviceSequence":spec["sequence"], "lamportTimestamp":spec["lamport"],
-                    "operationType":spec["kind"], "encryptionVersion":1,
-                    "payload":{"v":2,"keyVersion":1,"alg":"xchacha20poly1305","nonce":"A".repeat(32),"ciphertext":"A".repeat(32)}
-                });
-                let res = server
-                    .post("/api/xenon/v1/sync/operations")
-                    .add_header("x-protocol-version", "1")
-                    .authorization_bearer(token)
-                    .json(&json!({"operations":[op]}))
-                    .await;
-                res.assert_status_ok();
-                assert_eq!(
-                    res.json::<serde_json::Value>()[expected.as_str().unwrap()],
-                    json!([id])
-                );
-            }
-            "compact" => {
-                for (_, token) in &devices {
-                    sync_device(&server, token).await;
-                }
-                compaction::run_once(&state).await.unwrap();
-            }
-            // The custom profile charges encoded JSON and tracks files separately.
-            "usage" => {}
-            "reconnect" => {
-                let res = server
-                    .get("/api/xenon/v1/sync/changes?cursor=0")
-                    .authorization_bearer(reader)
-                    .await;
-                res.assert_status(axum::http::StatusCode::CONFLICT);
-                assert_eq!(res.json::<serde_json::Value>()["error"], *expected);
-            }
-            "snapshot" => {
-                let res = server
-                    .get("/api/xenon/v1/sync/snapshot")
-                    .authorization_bearer(reader)
-                    .await;
-                res.assert_status_ok();
-                let snapshot = res.json::<serde_json::Value>();
-                assert_eq!(snapshot["snapshotCursor"], expected[0]);
-                cursor = snapshot["snapshotCursor"].as_i64().unwrap();
-                assert_eq!(snapshot["tombstones"][0]["objectId"], json!(object_id));
-                assert_eq!(
-                    snapshot["objects"],
-                    json!([]),
-                    "move resurrected a deleted bookmark"
-                );
-            }
-            "pull" => {
-                let res = server
-                    .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
-                    .authorization_bearer(reader)
-                    .await;
-                res.assert_status_ok();
-                assert_eq!(res.json::<serde_json::Value>()["operations"], *expected);
-            }
-            action => panic!("unknown deletion trace step {action}"),
-        }
-    }
+    uploads::portable_offline_delete(AppState::new(pool, test_config())).await;
 }
