@@ -232,11 +232,12 @@ pub(crate) fn write_partial<T>(
         .with_context(|| format!("could not create {}", path.display()))?;
     let result = publish(file);
     if result.is_ok() {
-        // Persist the new directory entry where the platform supports it.
+        // A restore may proceed only after its safety copy is durable.
+        #[cfg(unix)]
         if let Some(parent) = path.parent() {
-            if let Ok(dir) = fs::File::open(parent) {
-                let _ = dir.sync_all();
-            }
+            fs::File::open(parent)?
+                .sync_all()
+                .context("could not sync the backup directory")?;
         }
     } else if let Err(error) = fs::remove_file(path) {
         tracing::warn!(%error, "backup: could not remove partial file");

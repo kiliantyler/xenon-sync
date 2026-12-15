@@ -6,7 +6,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::error::AppResult;
-use crate::sync::snapshot::{compress_snapshot_data_async, filter_tombstoned};
+use crate::sync::snapshot::{self as codec, filter_tombstoned};
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -89,10 +89,14 @@ impl Database {
         {
             // Only reads so far; nothing to commit.
             tx.rollback().await?;
-            // Prune up to the existing snapshot, which is already durable.
-            // This lets leftover backlog drain on quiet accounts.
-            self.prune_compacted_operations(config, user_id, latest_snapshot_cursor)
-                .await?;
+            // A returning device can lower the acknowledgement boundary
+            // below the existing snapshot while a backlog is draining.
+            self.prune_compacted_operations(
+                config,
+                user_id,
+                ack_boundary.min(latest_snapshot_cursor),
+            )
+            .await?;
             return Ok(());
         }
 
@@ -175,25 +179,34 @@ impl Database {
                     }
                 }
             );
-            let data = compress_snapshot_data_async(objects).await?;
-
-            // Snapshots have no byte budget. With a separate store the
-            // reservation commits on a second pool connection while this
-            // transaction stays open.
-            let staged = self.stage_file(user_id, &data, None).await?;
-            sqlx::query(
-                "INSERT INTO
-                 sync_snapshots(user_id,snapshot_cursor,encryption_version,data,file_id,data_sha256)
-                 VALUES ($1,$2,0,$3,$4,$5)",
-            )
-            .bind(user_id)
-            .bind(ack_boundary)
-            .bind(staged.inline(&data))
-            .bind(staged.file_id())
-            .bind(&staged.sha256)
-            .execute(&mut *tx)
-            .await?;
-            publish_file(&mut tx, &staged).await?;
+            let parts = dialect!(
+                vec![codec::compress_snapshot_data_async(objects).await?],
+                codec::compress_snapshot_parts(objects).await?
+            );
+            let count = parts.len() as i64;
+            for (index, data) in parts.into_iter().enumerate() {
+                let staged = self.stage_file(user_id, &data, None).await?;
+                let insert = sqlx::query(dialect!(
+                    "INSERT INTO sync_snapshots(user_id,snapshot_cursor,encryption_version,data,file_id,data_sha256)
+                     VALUES ($1,$2,0,$3,$4,$5)",
+                    "INSERT INTO sync_snapshots(user_id,snapshot_cursor,encryption_version,data,file_id,data_sha256,part,parts)
+                     VALUES ($1,$2,0,$3,$4,$5,$6,$7)"
+                 ))
+                .bind(user_id)
+                .bind(ack_boundary)
+                .bind(staged.inline(&data))
+                .bind(staged.file_id())
+                .bind(&staged.sha256);
+                let insert = dialect!(
+                    {
+                        let _ = (index, count);
+                        insert
+                    },
+                    insert.bind(index as i64).bind(count)
+                );
+                insert.execute(&mut *tx).await?;
+                publish_file(&mut tx, &staged).await?;
+            }
 
             // Recount `sync_stats` from scratch (the `sync_stats` table in migrations/0001_init.sql).
             //

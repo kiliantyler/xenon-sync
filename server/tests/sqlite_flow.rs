@@ -350,6 +350,10 @@ async fn encrypted_backup_restores_compacted_state_rules_and_replay_ceiling() {
         .await
         .unwrap();
     assert!(report.safety_backup.unwrap().exists());
+    assert!(dir
+        .reconcile(json!({"erasedAccounts":[],"revokedDevices":[]}))
+        .status
+        .success());
     let server = server_for(dir.start().await, false);
     let rules = server
         .get("/api/xenon/v1/rulesets/self")
@@ -437,4 +441,224 @@ async fn failed_publication_reclaims_only_sqlite_partials() {
     for path in [&other, &unrelated, &target] {
         assert_eq!(std::fs::read(path).unwrap(), b"kept");
     }
+}
+
+#[tokio::test]
+async fn last_accepted_transition_wins() {
+    let dir = Installation::new();
+    dir.init();
+    uploads::ordered_tombstones(&server_for(dir.start().await, false)).await;
+}
+
+async fn synced_account(dir: &Installation, ops: &[Value]) -> (AppState, TestServer, String) {
+    dir.init();
+    let state = dir.start().await;
+    let server = server_for(state.clone(), false);
+    register(&server, ACCOUNT).await;
+    let (_, token) = register_device(&server, ACCOUNT, "Laptop").await;
+    let response = upload(&server, &token, ops).await;
+    response.assert_status_ok();
+    assert_eq!(response.json::<Value>()["serverCursor"], ops.len());
+    (state, server, token)
+}
+
+async fn changes(server: &TestServer, token: &str, cursor: i64) -> TestResponse {
+    server
+        .get(&format!("/api/xenon/v1/sync/changes?cursor={cursor}"))
+        .authorization_bearer(token)
+        .await
+}
+
+#[tokio::test]
+async fn invalid_cursor_cannot_acknowledge_restored_operations() {
+    let dir = Installation::new();
+    let ops = [
+        sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 1, 1),
+        sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), 2, 2),
+    ];
+    let (_state, server, token) = synced_account(&dir, &ops).await;
+    changes(&server, &token, 1).await.assert_status_ok();
+    assert_eq!(
+        changes(&server, &token, 3).await.json::<Value>()["error"],
+        "cursor_invalid"
+    );
+    let saved = sqlx::query_scalar::<_, i64>(
+        "SELECT cursor_value FROM sync_cursors WHERE device_id IS NOT NULL",
+    )
+    .fetch_one(&mut dir.probe().await)
+    .await
+    .unwrap();
+    assert_eq!(
+        saved, 1,
+        "invalid cursor advanced the saved acknowledgement"
+    );
+}
+
+#[tokio::test]
+async fn returning_device_limits_backlog_pruning() {
+    let dir = Installation::new();
+    let object = Uuid::now_v7();
+    let create = sample_bookmark_op(Uuid::now_v7(), object, 1, 1);
+    let mut delete = sample_bookmark_op(Uuid::now_v7(), object, 2, 2);
+    delete["operationType"] = json!("delete");
+    let (state, server, token) = synced_account(&dir, &[create, delete]).await;
+    changes(&server, &token, 2).await.assert_status_ok();
+    compaction::run_once(&state).await.unwrap();
+    let mut conn = dir.probe().await;
+    let saved = sqlx::query_scalar::<_, i64>("SELECT snapshot_cursor FROM sync_snapshots")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(saved, 2);
+    let (_, returning) = register_device(&server, ACCOUNT, "Returning").await;
+    let reply = changes(&server, &returning, 1).await;
+    assert_eq!(reply.json::<Value>()["error"], "cursor_too_old");
+    sqlx::query("UPDATE sync_operations SET created_at='2000-01-01T00:00:00+00:00'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    compaction::run_once(&state).await.unwrap();
+    let count = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_operations")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        count, 1,
+        "pruning exceeded the returning device's acknowledgement"
+    );
+    changes(&server, &returning, 2).await.assert_status_ok();
+    compaction::run_once(&state).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_operations")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn snapshot_parts_restore_together_and_detect_missing_data() {
+    let dir = Installation::new();
+    let ops: Vec<_> = (1..=6)
+        .map(|seq| {
+            let mut op = sample_bookmark_op(Uuid::now_v7(), Uuid::now_v7(), seq, seq);
+            op["encryptionVersion"] = json!(1);
+            op["payload"] = json!({"ciphertext":"a".repeat(200_000)});
+            op
+        })
+        .collect();
+    let (state, server, token) = synced_account(&dir, &ops).await;
+    changes(&server, &token, 6).await.assert_status_ok();
+    compaction::run_once(&state).await.unwrap();
+    let mut conn = dir.probe().await;
+    let parts = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_snapshots")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert!(parts > 1, "compaction stored all objects in a single part");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sync_operations")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap(),
+        0
+    );
+    let read = || {
+        server
+            .get("/api/xenon/v1/sync/snapshot")
+            .authorization_bearer(&token)
+    };
+    let view = read().await.json::<Value>();
+    assert_eq!(view["objects"].as_array().unwrap().len(), ops.len());
+    assert_eq!(view["snapshotCursor"], 6);
+    sqlx::query("DELETE FROM sync_snapshots WHERE rowid=(SELECT max(rowid) FROM sync_snapshots)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    read().await.assert_status_internal_server_error();
+}
+
+#[tokio::test]
+async fn independent_installations_cannot_share_backup_retention() {
+    let one = Installation::new();
+    let two = Installation::new();
+    one.init();
+    two.init();
+    let first = one.start().await;
+    first
+        .db
+        .run_backup(&first.config.backup, Kind::Scheduled, chrono::Utc::now())
+        .await
+        .unwrap();
+    let mut wrong = two.config();
+    wrong.backup.dir = one.0.clone();
+    let error = database::connect(&wrong).await.err().map(|e| e.to_string());
+    assert!(
+        error.is_some_and(|e| e.contains("another SQLite installation")),
+        "shared backup directory accepted"
+    );
+    assert!(database::restore_backup(&wrong, None, |_| Ok(true))
+        .await
+        .is_err());
+}
+
+impl Installation {
+    fn reconcile(&self, record: Value) -> std::process::Output {
+        let path = self.0.join("recovery.json");
+        std::fs::write(&path, record.to_string()).unwrap();
+        self.command("reconcile-sqlite").arg(path).output().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn restored_installation_waits_for_erasure_and_revocation_records() {
+    let dir = Installation::new();
+    dir.init();
+    let state = dir.start().await;
+    let server = server_for(state.clone(), true);
+    register(&server, "erased@example.com").await;
+    register(&server, ACCOUNT).await;
+    let (device, token) = register_device(&server, ACCOUNT, "Lost").await;
+    let erased =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE email='erased@example.com'")
+            .fetch_one(&mut dir.probe().await)
+            .await
+            .unwrap();
+    state
+        .db
+        .run_backup(&state.config.backup, Kind::Manual, chrono::Utc::now())
+        .await
+        .unwrap();
+    state.db.close().await;
+    database::restore_backup(&dir.config(), None, |_| Ok(true))
+        .await
+        .unwrap();
+    let blocked = || async {
+        database::connect(&dir.config())
+            .await
+            .err()
+            .is_some_and(|err| err.to_string().contains("reconcile-sqlite"))
+    };
+    assert!(
+        blocked().await,
+        "restored data was available without reconciliation"
+    );
+    assert!(!dir
+        .reconcile(json!({"erasedAccounts":[erased]}))
+        .status
+        .success());
+    assert!(blocked().await);
+    let applied = dir.reconcile(json!({"erasedAccounts":[erased],"revokedDevices":[device]}));
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let restarted = server_for(dir.start().await, false);
+    changes(&restarted, &token, 0)
+        .await
+        .assert_status_unauthorized();
+    let counts=sqlx::query_as::<_,(i64,i64,i64)>("SELECT (SELECT count(*) FROM users WHERE id=$1), (SELECT count(*) FROM web_sessions), (SELECT count(*) FROM device_credentials WHERE revoked_at IS NULL)").bind(erased).fetch_one(&mut dir.probe().await).await.unwrap();
+    assert_eq!(counts, (0, 0, 0));
 }

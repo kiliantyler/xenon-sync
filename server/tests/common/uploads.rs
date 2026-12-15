@@ -32,3 +32,53 @@ pub fn assert_quota_decision(a: axum_test::TestResponse, b: axum_test::TestRespo
         assert_eq!(body["serverCursor"], 1);
     }
 }
+
+pub async fn ordered_tombstones(server: &axum_test::TestServer) {
+    let email = "order@example.com";
+    crate::storage::register(server, email).await;
+    let (_, token) = crate::storage::register_device(server, email, "Laptop").await;
+    let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+    let op = |object, seq, kind: &str| {
+        let mut value = sample_bookmark_op(Uuid::now_v7(), object, seq, seq);
+        value["operationType"] = json!(kind);
+        value
+    };
+    for ops in [
+        vec![
+            op(first, 1, "create"),
+            op(second, 2, "create"),
+            op(first, 3, "delete"),
+        ],
+        vec![
+            op(first, 4, "restore"),
+            op(first, 5, "delete"),
+            op(second, 6, "delete"),
+            op(second, 7, "restore"),
+        ],
+    ] {
+        let reply = server
+            .post("/api/xenon/v1/sync/operations")
+            .add_header("x-protocol-version", "1")
+            .authorization_bearer(&token)
+            .json(&json!({"operations":ops}))
+            .await;
+        reply.assert_status_ok();
+        assert_eq!(
+            reply.json::<serde_json::Value>()["accepted"]
+                .as_array()
+                .unwrap()
+                .len(),
+            ops.len()
+        );
+    }
+    let view = server
+        .get("/api/xenon/v1/sync/snapshot")
+        .authorization_bearer(&token)
+        .await
+        .json::<serde_json::Value>();
+    assert_eq!(
+        view["tombstones"],
+        json!([{"objectId":first,"objectType":"bookmark"}])
+    );
+    assert_eq!(view["objects"][0]["objectId"], json!(second));
+}

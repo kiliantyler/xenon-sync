@@ -93,17 +93,21 @@ impl Database {
                 .bind(device.user_id)
                 .fetch_one(&mut *tx)
                 .await?;
-                sqlx::query(
-                    "INSERT INTO sync_cursors(user_id,device_id,cursor_value) VALUES ($1,$2,$3)
-                     ON CONFLICT(user_id,device_id) DO UPDATE SET cursor_value=excluded.cursor_value,
-                     updated_at=CURRENT_TIMESTAMP
-                     WHERE sync_cursors.cursor_value < excluded.cursor_value",
-                )
-                .bind(device.user_id)
-                .bind(device.device_id)
-                .bind(cursor.min(bounds.2))
-                .execute(&mut *tx)
-                .await?;
+                // A device ahead of a restored allocator has not applied
+                // that timeline. Do not advance its acknowledgement.
+                if cursor <= bounds.2 {
+                    sqlx::query(
+                        "INSERT INTO sync_cursors(user_id,device_id,cursor_value) VALUES ($1,$2,$3)
+                         ON CONFLICT(user_id,device_id) DO UPDATE SET cursor_value=excluded.cursor_value,
+                         updated_at=CURRENT_TIMESTAMP
+                         WHERE sync_cursors.cursor_value < excluded.cursor_value",
+                    )
+                    .bind(device.user_id)
+                    .bind(device.device_id)
+                    .bind(cursor)
+                    .execute(&mut *tx)
+                    .await?;
+                }
                 bounds
             }
         );

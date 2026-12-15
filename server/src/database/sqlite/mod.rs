@@ -129,9 +129,18 @@ async fn verify(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
                     && checksum.as_slice() == m.checksum.as_ref()),
         "incompatible SQLite migration history"
     );
+    ensure!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM installation WHERE singleton=1 AND length(id)=16"
+        )
+        .fetch_one(&mut *conn)
+        .await?
+            == 1,
+        "missing SQLite installation identity"
+    );
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' AND
-         name <> '_sqlx_migrations'",
+         name NOT IN ('_sqlx_migrations','installation')",
     )
     .fetch_all(&mut *conn)
     .await?;
@@ -156,7 +165,70 @@ async fn verify(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A backup cannot tell us who was removed after its cutoff. Only an
+/// offline operator with an independent record can complete recovery.
+pub async fn reconcile(config: &Config, record: &Path) -> anyhow::Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct RecoveryRecord {
+        erased_accounts: Vec<uuid::Uuid>,
+        revoked_devices: Vec<uuid::Uuid>,
+    }
+
+    let path = path(&config.database_url)?.context("reconcile-sqlite requires SQLite")?;
+    let record: RecoveryRecord =
+        serde_json::from_reader(std::io::BufReader::new(File::open(record)?))?;
+    let db = open(path, false).await?;
+    ensure!(
+        db.recovery_pending().await?,
+        "no SQLite restore awaiting reconciliation"
+    );
+
+    // Reuse the normal account cascades, credential revocation and ruleset
+    // cleanup. Each step is idempotent. Any interruption leaves the gate set.
+    for account in record.erased_accounts {
+        db.delete_user(account, "recovery_account_deleted").await?;
+    }
+    for id in record.revoked_devices {
+        let owner = sqlx::query_scalar::<_, uuid::Uuid>("SELECT user_id FROM devices WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&db.pool)
+            .await?;
+        if let Some(user) = owner {
+            db.revoke_device(user, id).await?;
+        }
+    }
+    let inconsistent: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1 FROM (
+             SELECT user_id,server_cursor AS cursor FROM sync_operations
+             UNION ALL SELECT user_id,snapshot_cursor FROM sync_snapshots
+             UNION ALL SELECT user_id,cursor_value FROM sync_cursors WHERE device_id IS NOT NULL
+           ) AS saved LEFT JOIN sync_cursors c ON c.user_id=saved.user_id AND c.device_id IS NULL
+           WHERE saved.cursor>coalesce(c.cursor_value,0))",
+    )
+    .fetch_one(&db.pool)
+    .await?;
+    ensure!(
+        !inconsistent,
+        "saved state exceeds the restored cursor allocator"
+    );
+    sqlx::query("UPDATE installation SET recovery_pending=0 WHERE singleton=1")
+        .execute(&db.pool)
+        .await?;
+    db.close().await;
+    Ok(())
+}
+
 impl Database {
+    pub(super) async fn recovery_pending(&self) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT recovery_pending FROM installation WHERE singleton=1")
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
     pub async fn migrate(&self) -> anyhow::Result<()> {
         MIGRATOR.run(&self.pool).await?;
         verify(&mut *self.pool.acquire().await?).await
@@ -205,7 +277,7 @@ mod snapshot;
 #[path = "../stats.rs"]
 mod stats;
 mod sync;
-pub(super) use dump::restore;
+pub(super) use dump::{backup_lock, restore};
 #[path = "../backups.rs"]
 mod backup_jobs;
 

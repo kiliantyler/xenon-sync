@@ -3606,3 +3606,8 @@ async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn last_accepted_transition_wins(pool: PgPool) {
+    uploads::ordered_tombstones(&server_for(pool)).await;
+}

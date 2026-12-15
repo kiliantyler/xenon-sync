@@ -123,7 +123,13 @@ the default in Compose. [SQLite](deployment.md#sqlite) uses a separate
 [migration history](../server/sqlite-migrations), a unique partial index
 for the account cursor, and one connection per installation. A write
 transaction takes the database writer lock before checking account limits.
-SQLite stores both files inline and has no separate file cleanup queue.
+SQLite stores files inline and has no separate file cleanup queue.
+Its snapshots consist of ordered, independently compressed JSON arrays at
+one cursor. Parts target 1 MiB before compression. A single larger object
+gets its own part under the existing 256 MiB decode cap. Publication is
+atomic. Readers and pruning verify the count, contiguous indices and each
+digest. The client still sees one snapshot. The merge and response still
+require enough memory for the account's live objects.
 
 Existing PostgreSQL [version 1](../server/migrations/0001_init.sql)
 installations keep their database configuration, migration history, inline

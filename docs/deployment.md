@@ -496,20 +496,27 @@ and lock files. Network shares, multiple replicas and ephemeral container
 filesystems are unsupported. Existing Compose stacks keep PostgreSQL.
 Changing the URL does not convert data.
 
-For a **new** installation, build the normal binary, set a persistent
-`JWT_SIGNING_KEY` as in the installation guide, and configure the server
-process with these values. Create the directory first, owned by the server
-account with mode 0700.
+For a **new** installation, first [build the server](installation.md#e-without-docker).
+Create the database directory with mode 0700, owned by the server account.
+Save these settings alongside a persistent `JWT_SIGNING_KEY` in the private
+`server/.env` file or in the service manager's environment file. Replace
+the PostgreSQL URL if you copied the sample. Use the same file for operator
+commands, the service and all future starts.
 
-```sh
-export DATABASE_URL=sqlite:///var/lib/xenon/sync.db
-export FILE_STORAGE=database
-export DATABASE_MAX_CONNECTIONS=1
-xenon-sync-server init-sqlite
-xenon-sync-server
+```dotenv
+DATABASE_URL=sqlite:///var/lib/xenon/sync.db
+FILE_STORAGE=database
+DATABASE_MAX_CONNECTIONS=1
 ```
 
-Run only the last command on subsequent starts. Use an absolute path
+From `server/`, run the first command once and the second on every start.
+
+```sh
+./target/release/xenon-sync-server init-sqlite
+./target/release/xenon-sync-server
+```
+
+Use an absolute path
 without URL options. Initialization refuses an existing file. Startup
 checks the application ID, migration checksums, tables, integrity and
 foreign keys, applies pending migrations and refuses an unavailable or
@@ -533,23 +540,46 @@ a consistent database including committed WAL changes, then compress and
 encrypt it. Allow space beside the database for a private temporary image
 and in the backup directory for the encrypted copy. Treat any leftover
 `.xenon-*` scratch directories after a crash as sensitive database files.
-Keep the backup directory lock file in place. The writer removes a failed
+Give each installation its own backup directory on a filesystem with
+locking, atomic rename and directory sync. Its hidden lock file records
+the installation ID. Keep that file in place. A different installation
+cannot take over the directory, select a default backup there or prune it. The writer removes a failed
 output immediately. The next backup clears interrupted SQLite partials
 under that lock, leaving completed files and PostgreSQL backups alone.
 Copy finished `xenonsync-sqlite-v1-*.sqlite.zst.age` files off the host.
 Copying a running database file alone can lose committed writes.
 
-Stop the instance before running `backup-now`, `restore-backup` or
-`delete-account` as separate processes. Use the same server environment.
-`list-backups` lists only the selected engine's files. Use the release
-that wrote the backup and keep its key. For a replacement volume, run
-`init-sqlite` once at a new path. Run `xenon-sync-server restore-backup`
-for the latest manual or scheduled copy, or pass its filename. The command
-checks the decrypted image and schema before asking to replace existing
-data, takes a safety backup when replacing rows and commits all restored
-tables together. Start the server and verify readiness and a device sync.
-Keep the old directory until verified. To roll back, stop the instance
-and return to that directory or restore the named safety backup.
+Keep an independent, access-controlled record of account erasures and
+device revocations by UUID outside the backup volume. Include grants that
+must be retired after credential changes. The backup can only describe
+the state at its cutoff. The operator must establish the record's origin
+and completeness through the recovery point.
+
+1. Stop the instance before running `backup-now`, `delete-account` or
+   `restore-backup`. Isolate the recovery host from traffic.
+   `list-backups` lists only the configured database format.
+2. Use the release that wrote the backup and its encryption key. For an
+   existing installation run `./target/release/xenon-sync-server restore-backup`
+   for the latest scheduled or manual copy, or name a file. On a replacement
+   volume initialize a new database, set a fresh empty `BACKUP_DIR` and pass
+   the original backup's absolute path explicitly.
+3. The command verifies the decrypted image, checks the schema and asks
+   before replacing data. It syncs a safety copy first when rows are present.
+   Restore clears browser sessions and pending approvals. The database
+   remains blocked from serving traffic, including after a crash.
+4. Prepare a private JSON file from the independent record. Include both
+   `erasedAccounts` and `revokedDevices` as arrays of UUID strings. Use an
+   empty array only when independent evidence establishes no entries apply.
+   If the record is missing or uncertain, **keep the installation offline**.
+   The command validates the format but cannot check the record's provenance.
+5. Run `./target/release/xenon-sync-server reconcile-sqlite /secure/recovery.json`.
+   It applies the erasures and revocations, checks saved cursor ceilings and
+   clears the startup block only on success. After an interruption, repeat
+   with the same complete record. Verify the result in isolation before
+   admitting traffic. Retain the old volume until verified. For rollback,
+   keep the original directory intact or restore the named safety copy
+   and repeat reconciliation.
+
 The PostgreSQL dump and recovery commands below apply only to PostgreSQL.
 
 ## Backups

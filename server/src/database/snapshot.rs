@@ -69,6 +69,74 @@ where
     Ok(Some(Utc::now() - chrono::Duration::days(days)))
 }
 
+#[derive(sqlx::FromRow)]
+struct SnapshotPart {
+    snapshot_cursor: i64,
+    data: Option<Vec<u8>>,
+    file_id: Option<Uuid>,
+    data_sha256: Option<Vec<u8>>,
+    part: i64,
+    parts: i64,
+}
+
+/// Read the complete set at one cursor, checking each digest and rejecting
+/// gaps (including a missing tail). Pruning only needs the integrity pass.
+pub(super) async fn load_base(
+    tx: &mut sqlx::Transaction<'_, super::Engine>,
+    files: &Files,
+    user_id: Uuid,
+    ceiling: i64,
+    history_cutoff: Option<DateTime<Utc>>,
+    decode: bool,
+) -> AppResult<(i64, HashMap<(String, Uuid), SnapshotObject>)> {
+    let mut rows = sqlx::query_as::<_, SnapshotPart>(dialect!(
+        "SELECT snapshot_cursor,data,file_id,data_sha256,0::bigint AS part,1::bigint AS parts
+         FROM sync_snapshots WHERE user_id=$1 AND snapshot_cursor<=$2
+         ORDER BY snapshot_cursor DESC LIMIT 1",
+        "SELECT snapshot_cursor,data,file_id,data_sha256,part,parts FROM sync_snapshots
+         WHERE user_id=$1 AND snapshot_cursor=(SELECT MAX(snapshot_cursor) FROM sync_snapshots
+         WHERE user_id=$1 AND snapshot_cursor<=$2) ORDER BY part"
+    ))
+    .bind(user_id)
+    .bind(ceiling)
+    .fetch(&mut **tx);
+    let mut cursor = 0;
+    let mut objects = HashMap::new();
+    let mut expected = 0;
+    let mut seen = 0;
+    while let Some(row) = rows.try_next().await? {
+        if seen == 0 {
+            expected = row.parts;
+            cursor = row.snapshot_cursor;
+        }
+        if row.part != seen || row.parts != expected || row.snapshot_cursor != cursor {
+            return Err(anyhow::anyhow!("inconsistent snapshot parts").into());
+        }
+        let data = files
+            .open(Stored {
+                inline: row.data,
+                file_id: row.file_id,
+                len: None,
+                sha256: row.data_sha256,
+            })
+            .await?;
+        if decode {
+            for object in decompress_snapshot_data_async(data).await? {
+                if history_cutoff
+                    .is_none_or(|c| object.object_type != "historyVisit" || object.created_at >= c)
+                {
+                    objects.insert((object.object_type.clone(), object.object_id), object);
+                }
+            }
+        }
+        seen += 1;
+    }
+    if seen != expected {
+        return Err(anyhow::anyhow!("incomplete snapshot").into());
+    }
+    Ok((cursor, objects))
+}
+
 /// Computes every object's current state as of `ceiling` (or now). Starts
 /// from the latest saved snapshot at or below the ceiling and merges newer
 /// ops on top, so deleted old rows aren't needed.
@@ -84,44 +152,15 @@ pub(super) async fn compute_objects(
     ceiling: Option<i64>,
     history_cutoff: Option<DateTime<Utc>>,
 ) -> AppResult<(i64, HashMap<(String, Uuid), SnapshotObject>)> {
-    let base_row = sqlx::query_as::<_, (i64, Option<Vec<u8>>, Option<Uuid>, Option<Vec<u8>>)>(
-        "SELECT snapshot_cursor,data,file_id,data_sha256 FROM sync_snapshots WHERE
-         user_id=$1 AND snapshot_cursor <= $2 ORDER BY snapshot_cursor DESC LIMIT 1",
+    let (base_cursor, mut objects) = load_base(
+        tx,
+        files,
+        user_id,
+        ceiling.unwrap_or(i64::MAX),
+        history_cutoff,
+        true,
     )
-    .bind(user_id)
-    .bind(ceiling.unwrap_or(i64::MAX))
-    .fetch_optional(&mut **tx)
-    .await?
-    .map(|(cursor, inline, file_id, sha256)| {
-        (
-            cursor,
-            Stored {
-                inline,
-                file_id,
-                len: None,
-                sha256,
-            },
-        )
-    });
-    let (base_cursor, mut objects): (i64, HashMap<(String, Uuid), SnapshotObject>) = match base_row
-    {
-        Some((cursor, stored)) => {
-            // An unreadable snapshot stops here: it is never treated as empty.
-            let data = files.open(stored).await?;
-            let parsed: Vec<SnapshotObject> = decompress_snapshot_data_async(data).await?;
-            let map = parsed
-                .into_iter()
-                .filter(|o| {
-                    history_cutoff
-                        .is_none_or(|c| o.object_type != "historyVisit" || o.created_at >= c)
-                })
-                .map(|o| ((o.object_type.clone(), o.object_id), o))
-                .collect();
-            (cursor, map)
-        }
-        None => (0, HashMap::new()),
-    };
-
+    .await?;
     let ceiling = ceiling.unwrap_or(i64::MAX);
     let max_op_cursor: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(server_cursor),0) FROM sync_operations WHERE user_id=$1 AND

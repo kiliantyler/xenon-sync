@@ -1,6 +1,14 @@
 -- Xenon Sync local database. UUIDs are 16-byte blobs. Set the version
 -- and variant nibbles on server-generated UUIDv4 values. Timestamps are UTC.
 PRAGMA application_id = 1481529678;
+-- Local identity stays with the target volume across data restores.
+CREATE TABLE installation (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    id BLOB NOT NULL CHECK (length(id)=16),
+    recovery_pending INTEGER NOT NULL DEFAULT 0 CHECK (recovery_pending IN (0,1))
+) STRICT;
+INSERT INTO installation (singleton,id) VALUES (1,randomblob(16));
+
 CREATE TABLE users (
     id BLOB PRIMARY KEY NOT NULL DEFAULT (
         unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2)
@@ -112,13 +120,15 @@ CREATE TABLE sync_snapshots (
     ),
     user_id BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     snapshot_cursor INTEGER NOT NULL,
+    part INTEGER NOT NULL DEFAULT 0 CHECK (part>=0),
+    parts INTEGER NOT NULL DEFAULT 1 CHECK (parts>part),
     encryption_version INTEGER NOT NULL DEFAULT 0,
     data BLOB NOT NULL,
     file_id BLOB CHECK (file_id IS NULL),
     data_sha256 BLOB NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
 ) STRICT;
-CREATE INDEX idx_sync_snapshots_user ON sync_snapshots(user_id, snapshot_cursor DESC);
+CREATE UNIQUE INDEX idx_sync_snapshots_user ON sync_snapshots(user_id, snapshot_cursor DESC, part);
 
 CREATE TABLE sync_objects (
     user_id BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,

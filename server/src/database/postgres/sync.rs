@@ -312,10 +312,11 @@ impl Database {
                 }
 
                 if vocabulary::is_terminal_operation(&op.object_type, &op.operation_type) {
-                    tombstones.insert(
-                        (op.object_type.clone(), op.object_id),
-                        (cursor, op.lamport_timestamp, op.operation_id),
-                    );
+                    // Bulk writes run deletes before restores. Only a restore
+                    // after the last delete may deactivate this tombstone.
+                    let key = (op.object_type.clone(), op.object_id);
+                    restores.remove(&key);
+                    tombstones.insert(key, (cursor, op.lamport_timestamp, op.operation_id));
                 } else if vocabulary::is_restore_operation(&op.object_type, &op.operation_type) {
                     restores.insert((op.object_type.clone(), op.object_id));
                 }

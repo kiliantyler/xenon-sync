@@ -829,6 +829,10 @@ Authorization: Bearer <deviceAccessToken>
   "/api/xenon/v1/sync/snapshot" }` instead of silently returning an empty page,
   signaling the client must fall back to snapshot resync (§11).
 
+The extension retries either cursor conflict from the returned snapshot
+cursor, taking at most one snapshot per download cycle. SQLite never
+advances a device acknowledgement for a cursor above its allocator.
+
 ### 10.2 Upload
 
 ```http

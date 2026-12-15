@@ -4,7 +4,8 @@
 
 The desktop extension, dashboard and server now use the Xenon Sync name.
 
-- A single self-hosted server can now use SQLite on local persistent disk. Initialize it explicitly with `init-sqlite`. PostgreSQL remains the Compose default. Each backend lists and restores its own encrypted backups.
+- A single self-hosted server can now use SQLite on local persistent disk. Initialize it explicitly with `init-sqlite`. PostgreSQL remains the Compose default. Each backend lists and restores its own encrypted backups. SQLite requires an independent erasure and revocation record before serving a restore. Large SQLite snapshots are stored in checked parts.
+- The extension resynchronizes from a snapshot when a restore moves the server cursor behind the device. Bookmark restores and deletions in one batch now respect their order on both databases.
 - The separate hosted account backend supports email-free passkey sign-in. Registration defaults to closed. Self-hosted accounts are unchanged.
 - Send Tab and device presence now exclude closed and expired connections. Reconnecting discards tabs still buffered on the previous socket.
 - Concurrent uploads from different devices now share one account quota check at a time. A retry of a committed upload still succeeds as a duplicate when the account is full.

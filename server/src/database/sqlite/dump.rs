@@ -104,6 +104,43 @@ async fn inspect(image: &Path) -> anyhow::Result<Vec<(String, i64)>> {
     Ok(result)
 }
 
+/// The lock file also records which installation owns retention and
+/// automatic restore selection. Hold it until publication finishes.
+pub(crate) async fn backup_lock(pool: &SqlitePool, dir: &Path) -> anyhow::Result<File> {
+    let id: Vec<u8> = sqlx::query_scalar("SELECT id FROM installation WHERE singleton=1")
+        .fetch_one(pool)
+        .await?;
+    let mut lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".xenonsync-sqlite-backup.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
+        Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+    }
+    let mut owner = Vec::new();
+    (&mut lock).take(17).read_to_end(&mut owner)?;
+    if owner.is_empty() {
+        ensure!(
+            files::Format::Sqlite.list(dir)?.is_empty(),
+            "unowned SQLite backups in BACKUP_DIR; use a new directory and restore by explicit path"
+        );
+        lock.write_all(&id)?;
+        lock.sync_all()?;
+        #[cfg(unix)]
+        File::open(dir)?.sync_all()?;
+    } else {
+        ensure!(
+            owner == id,
+            "BACKUP_DIR belongs to another SQLite installation"
+        );
+    }
+    Ok(lock)
+}
+
 pub(super) async fn run(
     pool: &SqlitePool,
     config: &BackupConfig,
@@ -115,16 +152,7 @@ pub(super) async fn run(
     // The pool serializes VACUUM but the blocking writer outlives that
     // connection. Hold the directory lock through publication, including
     // when cancellation drops the caller while spawn_blocking continues.
-    let lock = File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(config.dir.join(".xenonsync-sqlite-backup.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(AlreadyRunning.into()),
-        Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-    }
+    let lock = backup_lock(pool, &config.dir).await?;
     files::Format::Sqlite.remove_partials(&config.dir)?;
     let scratch = Scratch::new(pool)?;
     let image = scratch.image();
@@ -148,8 +176,14 @@ pub(super) async fn run(
             let out = pipeline::finish_seal(stream)?;
             out.sync_all()?;
             let size = out.metadata()?.len();
-            std::fs::hard_link(&partial, &path)?;
-            std::fs::remove_file(&partial)?;
+            // The directory lock serializes all publishers. Never replace
+            // a completed copy with the same timestamp.
+            match std::fs::symlink_metadata(&path) {
+                Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            std::fs::rename(&partial, &path)?;
             Ok(size)
         })?;
         Ok(Outcome {
@@ -170,6 +204,7 @@ pub(crate) async fn restore(
     confirm: impl FnOnce(&Preview) -> anyhow::Result<bool>,
 ) -> anyhow::Result<Report> {
     let db = super::open(path, false).await?;
+    backup_lock(&db.pool, &config.dir).await?;
     let file = restore::resolve_file(files::Format::Sqlite, config, file)?;
     let key = config.key()?.to_owned();
     let source = file.clone();
@@ -247,6 +282,17 @@ pub(crate) async fn restore(
         .await?;
     }
     ensure!(counts(&mut tx).await? == incoming, "incomplete restore");
+    // A backup predates later revocations. Never expose the restored
+    // grants until the operator has reconciled the independent record.
+    sqlx::query("DELETE FROM web_sessions")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM auth_requests")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE installation SET recovery_pending=1 WHERE singleton=1")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     super::access::record(
         &db.pool,

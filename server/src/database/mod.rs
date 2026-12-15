@@ -36,8 +36,8 @@ use uuid::Uuid;
 pub mod postgres;
 mod sqlite;
 pub(crate) use postgres::script::FORMAT_VERSION as BACKUP_FORMAT_VERSION;
-pub use sqlite::initialize as initialize_sqlite;
 pub(crate) use sqlite::path as sqlite_path;
+pub use sqlite::{initialize as initialize_sqlite, reconcile as reconcile_sqlite};
 #[derive(sqlx::FromRow)]
 pub(crate) struct AuditRow {
     pub(crate) event_type: String,
@@ -61,7 +61,14 @@ impl From<sqlx::PgPool> for Database {
 
 pub async fn connect(config: &Config) -> anyhow::Result<Database> {
     Ok(match sqlite::path(&config.database_url)? {
-        Some(path) => Database::Sqlite(sqlite::open(path, false).await?),
+        Some(path) => {
+            let db = sqlite::open(path, false).await?;
+            anyhow::ensure!(!db.recovery_pending().await?, "restored SQLite database is offline until reconcile-sqlite applies the independent recovery record");
+            if config.backup.enabled() {
+                sqlite::backup_lock(&db.pool, &config.backup.dir).await?;
+            }
+            Database::Sqlite(db)
+        }
         None => Database::Postgres(postgres::connect(config).await?),
     })
 }

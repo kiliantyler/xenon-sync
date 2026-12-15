@@ -99,9 +99,11 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
     if let Some(safety) = &report.safety_backup {
         println!("The data it replaced is saved in {}.", safety.display());
     }
-    println!(
-        "Start the server again. Devices resync on their own; sessions and passwords are those of the backup."
-    );
+    if database::sqlite_path(&config.database_url)?.is_some() {
+        println!("Keep the server offline. Apply the independently retained erasures and device revocations with reconcile-sqlite <record> before restarting.");
+    } else {
+        println!("Reconcile erasures, revocations and sessions before restarting the server.");
+    }
 
     Ok(())
 }

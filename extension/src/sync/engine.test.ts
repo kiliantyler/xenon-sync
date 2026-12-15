@@ -108,7 +108,7 @@ const {
 } = await import("./engine");
 const { getDevice, getPendingOperations, markAppliedBatch, getSyncState, updateSyncState, getAppliedOperationIds } =
   await import("../storage/db");
-const { downloadChanges, ReauthRequiredError } = await import("../api/client");
+const { downloadChanges, fetchSnapshot, ReauthRequiredError } = await import("../api/client");
 
 function pendingRecord(operationId: string): PendingOperationRecord {
   return {
@@ -651,6 +651,23 @@ describe("downloadAndApply idle-tick write skip (perf audit P3)", () => {
     vi.mocked(getAppliedOperationIds).mockReset();
     vi.mocked(getAppliedOperationIds).mockResolvedValue(new Set());
     vi.mocked(downloadChanges).mockReset();
+  });
+
+  it("recovers an invalid cursor from a restored snapshot only once per cycle", async () => {
+    const state = { id: "self" as const, cursor: 12, lamportClock: 1, deviceSequence: 1 };
+    vi.mocked(getSyncState).mockImplementation(async () => ({ ...state }));
+    vi.mocked(updateSyncState).mockImplementation(async (patch) => {
+      Object.assign(state, patch);
+    });
+    vi.mocked(fetchSnapshot).mockReset().mockResolvedValue({ snapshotCursor: 10, objects: [], tombstones: [] });
+    const conflict = new FakeApiError("restored account", 409, "cursor_invalid");
+    vi.mocked(downloadChanges).mockRejectedValue(conflict);
+
+    await expect(downloadAndApply()).rejects.toBe(conflict);
+    expect(downloadChanges).toHaveBeenCalledTimes(2);
+    expect(downloadChanges).toHaveBeenNthCalledWith(1, 12);
+    expect(downloadChanges).toHaveBeenNthCalledWith(2, 10);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("does not write sync state for an empty page with an unchanged cursor", async () => {

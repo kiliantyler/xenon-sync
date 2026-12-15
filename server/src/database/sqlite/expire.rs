@@ -49,7 +49,11 @@ impl Database {
             .bind(DELETE_CHUNK_SIZE)
             .fetch_all(&mut *tx)
             .await?;
-            for (user, bytes) in &rows {
+            let mut totals = std::collections::HashMap::<uuid::Uuid, i64>::new();
+            for &(user, bytes) in &rows {
+                *totals.entry(user).or_default() += bytes;
+            }
+            for (user, bytes) in totals {
                 sqlx::query(
                     "UPDATE sync_stats SET
                      restore_point_bytes=max(restore_point_bytes-$2,0),updated_at=CURRENT_TIMESTAMP
