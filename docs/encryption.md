@@ -1,5 +1,10 @@
 # Xenon Sync Encryption Model
 
+Sections 1–9 cover the custom server, including its password and web Vault.
+[Section 10](#10-hosted-key-custody) defines the planned hosted profile. Only
+installed clients handle hosted content keys. The password, dashboard and
+local plaintext test exceptions below apply only to custom servers.
+
 Xenon Sync uses end-to-end encryption (E2E) by default (`encryptionVersion >= 1`).
 Encryption enforcement (`REQUIRE_ENCRYPTION`, enforced server-side, see §7) is
 on by default, and production deployments MUST leave it on. Plaintext payloads
@@ -790,3 +795,142 @@ self-hoster who changes the domain must enrol again); a lost, unsynced passkey
 ends this path but not the recovery code; support is uneven (Chromium 128+,
 phone via QR or a security key on Linux; Firefox and Safari are detected at
 runtime and not promised). The recovery code stays the baseline.
+
+## 10. Hosted key custody
+
+This is the contract for the planned hosted profile of [protocol §18](protocol.md#18-sync-profiles).
+The custom password, recovery, device naming and Vault flows above remain
+available on custom installations. No hosted service, operator, portal or
+mail processor receives an unwrapped content key.
+
+### 10.1 Account access and content access
+
+1. **Sign up or sign in.** With registration enabled, issue a random account
+   ID and enroll a discoverable passkey. Bind each single-use challenge to
+   purpose, relying party, allowed origin and expiry. Verify the assertion
+   and user verification before granting a limited management session.
+   Email-free signup has the same capabilities. Optionally prove an address
+   with a short-lived, rate-limited code for lookup or sign-in. Use uniform
+   responses. Changing or removing it requires fresh proof and an independent
+   remaining sign-in method. Neither method yields an AK.
+2. **Initialize once.** A freshly authenticated installed client claims the
+   empty vault by conditional creation, generates a random 32-byte AK and
+   establishes the first device grant and verified kit. A concurrent loser
+   must join the existing vault. A portal may hand off a single-use request
+   ID to a compatible installed client. It must never receive a pairing
+   secret, recovery code, key, decrypted label or content preview.
+3. **Join.** Bind a one-use request to account, generation, intended device,
+   requester public key and expiry. Offer QR and manual transfer between
+   installed clients. Use §9.2's ephemeral P-256 exchange and separate
+   fingerprint and key checks. Compare the requester phrase on both devices,
+   require explicit approval by a current trusted device, then compare the
+   AK check phrase before adoption. Authenticate the request context as AAD
+   on the encrypted grant. A mismatched context, denial, expiry, changed
+   generation or revoked approver invalidates the request. Release the grant
+   once to the matching requester. After an ambiguous disconnect reconcile
+   the request state or restart pairing. A session alone cannot add a reader.
+4. **Recover.** The installed client creates a fresh §9.1 random code and
+   offline kit with service identity, account ID, generation and kit ID.
+   Use §9.1's distinct recovery proof and wrapping keys. Keep only a proof
+   verifier and the authenticated wrap server-side. Require re-entry from
+   the saved kit and successful local unwrap and AK comparison before marking
+   it verified. For recovery, prove possession, check service, account, kit
+   and generation, and unwrap locally. Atomically consume the proof and
+   replace the kit on success. Regeneration invalidates prior proofs and
+   wraps. Neither support nor an email link can recover old content.
+
+### 10.2 Changes of trust
+
+A passkey or address change does not rotate content keys. Removing a device
+immediately denies its grants, refreshes, pending approvals, file access and
+subscriptions. To isolate future data, block new content writes until a
+remaining trusted client generates a **fresh independent AK**, increments
+the generation and distributes new authenticated wraps only to remaining
+trusted devices. Incrementing the SDEK version under the old AK alone would
+let a removed device derive the new key. Replace the kit for the new root.
+Retain access to older records for approved readers by carrying old keys
+wrapped under the new root or re-encrypting before retiring them. Never wrap
+the new root under an old key.
+
+Commit the generation, grant set, recovery verifier and wraps together
+conditional on the old generation. On interruption, read the committed
+generation before resuming. Refuse stale writes. A client without the new
+grant must rejoin. Revocation cannot erase previous copies, screenshots or
+keys on another machine.
+
+If every content secret is lost, require fresh account proof and a separate
+destructive confirmation for **reset**. Retire the old namespace and all
+grants, wraps, kits and pending work before initializing an empty one with
+new IDs and keys. Never merge the old queue. With no remaining account proof
+there is no support override. For **deletion**, require fresh proof and
+confirmation, invalidate all access and remove lookup, credentials and wraps
+immediately. Both operations start resumable erasure of retired records,
+files, reservations, jobs, caches and orphaned bytes. Reconcile erasure
+before any backup restore can serve traffic.
+
+### 10.3 Record protection
+
+Use §1's SDEK expansion and §6's frozen v2 operation envelope and exact AAD.
+Assign a fresh nonce per encryption. Map each key version to its authorized
+root, including across rotation. Use distinct authenticated contexts for
+non-operation data. In particular, encrypt device labels with the current
+SDEK and compact UTF-8 JSON AAD
+`["deviceLabel",deviceId,generation,revision]`. Keep nicknames, appearances,
+preferences, rules and file manifests encrypted. Bind a file's purpose,
+logical ID, generation, length and ordered chunk identities in the
+authenticated manifest. Reuse §6.3–6.5 for their defined purposes.
+Never relabel an existing envelope.
+
+An unknown durable envelope version halts without acknowledgement in both profiles. For
+hosted Sync, a missing grant or failed authentication also stops before the
+affected record. Preserve the last good state, distinguish re-enrollment
+from an unreadable record and never retry with weaker validation. The
+custom §5 skip policy for a known corrupt operation remains unchanged.
+Neither profile applies unauthenticated data.
+
+### 10.4 Hosted data inventory
+
+Deny unlisted clear fields by default, including in function arguments,
+queued jobs, logs, error reports and exports. Retention below ends at the
+earliest applicable boundary, including account deletion. Every temporary
+record needs a finite expiry enforced on access even if cleanup is delayed.
+Erasure fences and restricted backups follow the final row below.
+Publish actual provider retention and verify purge and restore procedures
+before enabling the service.
+
+| Area | Clear or opaque service data and purpose | Expiry or removal |
+| --- | --- | --- |
+| Account and sign-in | Random account ID, passkey credential ID, public key and verification state for authentication. Hashed session handles, scopes and expiry for management. | Delete credentials on removal. Invalidate sessions on sign-out, revocation or expiry. Consume challenges once or expire them. |
+| Optional email | In-request delivery address only. Versioned keyed fingerprint of conservatively normalized address for lookup, verification flag, challenge verifier and bounded attempt count. Keep the lookup key outside the database. Treat fingerprints as personal data. | Discard address on return. Consume or expire challenge and attempt window. Purge prior fingerprint on replacement, removal or key retirement. Never queue the address. |
+| Pairing and recovery | Request ID, ephemeral public keys, purpose, proof verifier, recipient, generation, status, expiry and opaque grant for pairing. Kit ID, confirmation, verifier and wrapped AK for recovery. | Purge requests on consumption, denial or expiry. Invalidate kits on use, replacement, reset or generation change. |
+| Devices | Random device ID, account binding, grant verifier, scope, generation, acknowledgement and encrypted label with revision. Online state is connection-local. Show generic aliases outside installed clients. | Drop presence on disconnect and credentials on revocation. Keep only replay and deletion fences while stale state could return. |
+| Operations and snapshots | Routing IDs, allowed collection and verb, sequence, Lamport value, cursor, envelope parameters, ciphertext, byte lengths, ownership and tombstone markers for ordering, reconciliation and validation. | Compact covered records under protocol §§9–11. Replace snapshots after a verified successor. Keep necessary ownership and high-water marks for the namespace lifetime. |
+| Files and quotas | Logical IDs, owner, purpose, version, ciphertext digest, size, reservation, publication state, retention class and expiry. Current byte, device and request limits and usage enforce capacity. | Expire abandoned stages and rate windows. Release on retirement or deletion. Keep user points only to expiry or explicit removal under pin policy. |
+| Diagnostics | Bounded error category, coarse latency and short-lived keyed abuse counters. Process network addresses only as needed to deliver and limit requests. | Drop raw request context on return. Expire counters at window end. Retain only suppressed aggregate results. |
+| Aggregates | Coarse service-wide period, allowlisted category, count or histogram for capacity and reliability. Count committed effects once. Suppress low-volume groups before export. | Discard intermediate counts after bounded aggregation. Expire totals under the published reporting policy. No individual event stream. |
+| User export | Freshly authorized account inventory, encrypted records and files scoped to the requester. Only installed clients decrypt. No authentication verifiers or reusable grants. | Stream on demand. Invalidate temporary handles on completion, expiry or revocation. User-held copies remain outside service control. |
+| Operator backups and erasure | Restricted recovery copies of retained state. Minimal retired namespace ID and cleanup progress prevent restoration and permit retries. | Expire backups on a bounded rotation. Keep deletion fences until cleanup succeeds and the last restorable copy expires, then purge them. |
+
+No readable URLs, names, device models, content keys, activity timeline,
+visit counters, identity-linked analytics, payment identifiers or persistent
+raw IP or user-agent logs. No browsing-history collection, even encrypted.
+Never join account records with analytics, billing or feedback.
+
+### 10.5 What remains observable
+
+An operator or managed data and storage processor can link account and
+device IDs, grants, opaque object references, operation classes, order,
+sizes, frequency, retention and connection timing. UUIDv7 embeds creation
+time. Even without an activity log, correlated writes and subscriptions
+can reveal usage patterns. A network or hosting provider sees connection
+metadata. A mail provider processes the supplied address, verification
+message and delivery timing. An aggregate reporting provider receives only
+suppressed totals. Infrastructure logs and backup retention need independent
+verification. Encryption does not provide anonymity.
+
+A compromised service can withhold, reorder, replay or roll back data, deny
+access or observe metadata. AEAD authenticates its covered fields. It cannot prove the
+log's completeness, freshness or individual authorship among key holders.
+A compromised installed client or stolen kit can disclose content.
+Keeping keys out of server-delivered pages limits what a modified portal
+can read, but it can still mislead a user into authorizing a change.

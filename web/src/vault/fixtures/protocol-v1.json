@@ -1,0 +1,185 @@
+{
+  "_comment": "Synthetic only. Reuse extension-vectors.json for the clean Xenon account, bookmark and visit. See docs/testing.md for the portable trace format.",
+  "schema": 1,
+  "offers": {
+    "baseline": {
+      "apiVersion": "v1", "protocolVersion": 1, "minimumSupportedProtocolVersion": 1,
+      "registrationEnabled": true, "restorePoints": true, "backups": true, "sendTab": true, "rulesets": true
+    },
+    "custom": {
+      "apiVersion": "v1", "protocolVersion": 1, "minimumSupportedProtocolVersion": 1,
+      "protocol": "xenon-sync", "capabilitiesVersion": 1, "profile": "custom", "transport": "websocket", "envelopeVersion": 2
+    },
+    "hosted": {
+      "apiVersion": "v1", "protocolVersion": 1, "minimumSupportedProtocolVersion": 1,
+      "protocol": "xenon-sync", "capabilitiesVersion": 1, "profile": "hosted", "transport": "subscription", "envelopeVersion": 2,
+      "history": false, "registrationEnabled": false
+    }
+  },
+  "negotiation": [
+    { "name": "clean Rust v1", "selected": "custom", "offer": "baseline", "expect": "websocket" },
+    { "name": "explicit custom", "selected": "custom", "offer": "custom", "expect": "websocket" },
+    { "name": "explicit hosted", "selected": "hosted", "offer": "hosted", "expect": "subscription" },
+    { "name": "no implicit migration", "selected": "custom", "offer": "hosted", "expect": "unsupported" },
+    { "name": "no baseline fallback", "selected": "hosted", "offer": "baseline", "expect": "unsupported" },
+    { "name": "partial descriptor", "selected": "custom", "offer": "baseline", "patch": { "profile": "custom" }, "expect": "unsupported" },
+    { "name": "invalid history type", "selected": "custom", "offer": "custom", "patch": { "history": "false" }, "expect": "unsupported" },
+    { "name": "unknown family", "selected": "custom", "offer": "custom", "patch": { "protocol": "other" }, "expect": "unsupported" },
+    { "name": "unknown version", "selected": "custom", "offer": "baseline", "patch": { "protocolVersion": 2 }, "expect": "unsupported" },
+    { "name": "new minimum", "selected": "hosted", "offer": "hosted", "patch": { "minimumSupportedProtocolVersion": 2 }, "expect": "unsupported" },
+    { "name": "unknown capabilities", "selected": "hosted", "offer": "hosted", "patch": { "capabilitiesVersion": 2 }, "expect": "unsupported" },
+    { "name": "wrong transport", "selected": "hosted", "offer": "hosted", "patch": { "transport": "websocket" }, "expect": "unsupported" },
+    { "name": "hosted history forbidden", "selected": "hosted", "offer": "hosted", "patch": { "history": true }, "expect": "unsupported" }
+  ],
+  "customAccount": {
+    "_comment": "Synthetic derivation inputs from crypto/index.test.ts. Only registration goes on the wire. Fixed wrap nonces 40..57 and 60..77 hex.",
+    "password": "correct horse battery staple",
+    "recoveryCode": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK",
+    "registration": {
+      "email": "sync@example.test",
+      "kdfSalt": "AQIDBAUGBwgJCgsMDQ4PEA",
+      "kdfParams": {
+        "m": 19456,
+        "t": 2,
+        "p": 1
+      },
+      "authKey": "BJcb-PITbTlNq3dShTWV2uBCShsBfkQ93D3QXI_ytcw",
+      "wrappedAk": "{\"v\":1,\"alg\":\"xchacha20poly1305\",\"nonce\":\"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX\",\"ciphertext\":\"nQTNveNwDU0MGC8UG_fBbZ9IjKGkjaszy9VZZwHkYmB7Kx8Pb4jd9DK2p8Jf8YXx\"}",
+      "recoveryAuthKey": "oqfXnXOJYM84lxu9lsGVA4BmZkZlEoQdl1OcPt5kR00",
+      "recoveryWrappedAk": "{\"v\":1,\"alg\":\"xchacha20poly1305\",\"nonce\":\"YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3\",\"ciphertext\":\"oDoZnnXOE2_bMP1lDLkvknJsA7EnmPGfycMUpqgdlW4BWHol6HThvoP5XbXK5NuO\"}"
+    }
+  },
+  "rotated": {
+    "_comment": "Same bookmark and AAD. Independent test AK bytes ff..e0, HKDF-SHA256 with empty salt, info xenonsync-sdek-v2, nonce bytes 20..37 hex. Compact UTF-8 JSON in extension field order.",
+    "akB64": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA",
+    "sdekB64": "ItH2Eke1WXwqGdMJCOWhTU-ABXc0saV7ZaBYuRfQ_JI",
+    "aadB64": "WyJib29rbWFyayIsIjAxOThmMWQxLTVlMTItN2ExMS05ZDBhLTJmMmQxZjZhN2MyMCIsImNyZWF0ZSJd",
+    "envelope": {
+      "v": 2, "keyVersion": 2, "alg": "xchacha20poly1305", "nonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3",
+      "ciphertext": "wp-NwUmuj5W3G15EJpsys1T8aY12Nw7Mt-fJfPxF1HEsW5aq3wey8-eBVESXA8Km2DJCv1cxD50Se3uuBze3Wrs7WYwT5OicFp2MHMUKEYX7TNS23cq9PrvCPKq7_w"
+    }
+  },
+  "records": [
+    { "name": "hosted refuses encrypted history", "profile": "hosted", "source": "visit", "expect": "unsupported_collection" },
+    { "name": "custom retains encrypted history", "profile": "custom", "source": "visit", "expect": "plaintext" },
+    { "name": "clean Xenon bookmark", "source": "bookmark", "expect": "plaintext" },
+    { "name": "future envelope", "source": "bookmark", "v": 3, "expect": "upgrade_required" },
+    { "name": "no unauthenticated downgrade", "source": "bookmark", "v": 1, "expect": "upgrade_required" },
+    { "name": "damaged ciphertext", "source": "bookmark", "flipFirstBit": true, "expect": "unreadable" },
+    { "name": "relabelled operation", "source": "bookmark", "operationType": "delete", "expect": "unreadable" },
+    { "name": "new generation", "profile": "hosted", "source": "rotated", "key": "rotated", "expect": "plaintext" },
+    { "name": "old root cannot read new generation", "profile": "hosted", "source": "rotated", "expect": "unreadable" }
+  ],
+  "file": {
+    "_comment": "Use the decoded bookmark envelope ciphertext from extension-vectors.json as opaque bytes.",
+    "bytes": 94, "sha256": "7NJ45gAjqaqqoP1-WShTkVODfRjabd7f28BKZlsK6hU"
+  },
+  "operations": {
+    "create":  { "device": "a", "sequence": 1, "lamport": 1, "kind": "create", "bytes": 40 },
+    "edit":    { "device": "a", "sequence": 2, "lamport": 2, "kind": "update", "bytes": 30 },
+    "offline": { "device": "b", "sequence": 1, "lamport": 2, "kind": "delete", "bytes": 20 },
+    "move":    { "device": "a", "sequence": 3, "lamport": 3, "kind": "move", "bytes": 30 }
+  },
+  "traces": [
+    { "name": "rollback and lost append response", "limit": 70, "steps": [
+      { "action": "append", "op": "create", "abort": true, "expect": "aborted" },
+      { "action": "signals", "expect": [] },
+      { "action": "pull", "expect": [] },
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "append", "op": "create", "expect": "duplicate" },
+      { "action": "signals", "expect": [1] },
+      { "action": "append", "op": "edit", "expect": "accepted" },
+      { "action": "append", "op": "move", "expect": "quota" },
+      { "action": "usage", "expect": [70, 0] },
+      { "action": "pull", "expect": ["create", "edit"] },
+      { "action": "snapshot", "expect": [2, "edit"] }
+    ] },
+    { "name": "reconnect after missed and reordered hints", "limit": 100, "steps": [
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "pull", "expect": ["create"] },
+      { "action": "apply", "expect": 1 },
+      { "action": "append", "op": "edit", "expect": "accepted" },
+      { "action": "pull", "expect": ["edit"] },
+      { "action": "disconnect", "expect": "offline" },
+      { "action": "append", "op": "move", "expect": "accepted" },
+      { "action": "reconnect", "expect": ["edit", "move"] },
+      { "action": "hint", "cursor": 2, "expect": ["edit", "move"] },
+      { "action": "apply", "expect": 3 },
+      { "action": "hint", "cursor": 2, "expect": [] }
+    ] },
+    { "name": "later arrival loses a Lamport tie to the offline delete", "limit": 90, "steps": [
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "append", "op": "offline", "expect": "accepted" },
+      { "action": "append", "op": "edit", "expect": "accepted" },
+      { "action": "snapshot", "expect": [3, "deleted"] }
+    ] },
+    { "name": "offline delete survives tie, move and stale replay", "limit": 120, "steps": [
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "append", "op": "edit", "expect": "accepted" },
+      { "action": "append", "op": "offline", "expect": "accepted" },
+      { "action": "append", "op": "move", "expect": "accepted" },
+      { "action": "compact", "bytes": 50, "expect": 4 },
+      { "action": "usage", "expect": [50, 0] },
+      { "action": "append", "op": "create", "expect": "duplicate" },
+      { "action": "reconnect", "expect": "cursor_too_old" },
+      { "action": "snapshot", "expect": [4, "deleted"] },
+      { "action": "pull", "expect": [] }
+    ] },
+    { "name": "interrupted file and publication retry", "limit": 94, "steps": [
+      { "action": "reserve", "bytes": 94, "expect": "reserved" },
+      { "action": "write", "bytes": 25, "expect": "staged" },
+      { "action": "publish", "expect": "incomplete" },
+      { "action": "readFile", "expect": "missing" },
+      { "action": "usage", "expect": [0, 94] },
+      { "action": "append", "op": "create", "expect": "quota" },
+      { "action": "expire", "expect": "removed" },
+      { "action": "usage", "expect": [0, 0] },
+      { "action": "reserve", "bytes": 94, "expect": "reserved" },
+      { "action": "write", "bytes": 94, "flipFirstBit": true, "expect": "staged" },
+      { "action": "publish", "expect": "corrupt" },
+      { "action": "expire", "expect": "removed" },
+      { "action": "reserve", "bytes": 94, "expect": "reserved" },
+      { "action": "write", "bytes": 94, "expect": "staged" },
+      { "action": "readFile", "expect": "missing" },
+      { "action": "publish", "expect": "published" },
+      { "action": "publish", "expect": "published" },
+      { "action": "usage", "expect": [94, 0] },
+      { "action": "readFile", "expect": "file" },
+      { "action": "remove", "expect": "removed" },
+      { "action": "remove", "expect": "removed" },
+      { "action": "readFile", "expect": "missing" },
+      { "action": "usage", "expect": [0, 0] }
+    ] },
+    { "name": "hosted grant generation fences stale requests", "profile": "hosted", "limit": 70, "steps": [
+      { "action": "append", "as": "session", "op": "create", "expect": "denied" },
+      { "action": "append", "generation": 1, "op": "create", "expect": "accepted" },
+      { "action": "rotate", "expect": 2 },
+      { "action": "append", "generation": 1, "op": "edit", "expect": "denied" },
+      { "action": "pull", "generation": 1, "expect": "denied" },
+      { "action": "append", "generation": 2, "op": "edit", "expect": "accepted" },
+      { "action": "reconnect", "generation": 2, "expect": ["create", "edit"] }
+    ] },
+    { "name": "account isolation and device revocation", "limit": 154, "steps": [
+      { "action": "reserve", "bytes": 94, "expect": "reserved" },
+      { "action": "write", "bytes": 94, "expect": "staged" },
+      { "action": "publish", "expect": "published" },
+      { "action": "readFile", "as": "foreign", "expect": "denied" },
+      { "action": "readFile", "as": "b", "expect": "file" },
+      { "action": "append", "op": "create", "as": "foreign", "expect": "denied" },
+      { "action": "revoke", "expect": "revoked" },
+      { "action": "readFile", "as": "b", "expect": "denied" },
+      { "action": "append", "op": "create", "expect": "accepted" },
+      { "action": "signals", "expect": [] },
+      { "action": "reconnect", "expect": "denied" },
+      { "action": "append", "op": "offline", "expect": "denied" }
+    ] },
+    { "name": "live send has no offline queue", "limit": 100, "steps": [
+      { "action": "send", "expect": "delivered" },
+      { "action": "receive", "expect": ["tab"] },
+      { "action": "disconnect", "expect": "offline" },
+      { "action": "send", "expect": "unavailable" },
+      { "action": "reconnect", "expect": [] },
+      { "action": "receive", "expect": [] }
+    ] }
+  ]
+}

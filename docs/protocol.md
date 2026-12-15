@@ -1,5 +1,9 @@
 # Xenon Sync Synchronization Protocol
 
+Sections 1–17 describe the **custom** Xenon Sync v1 service. [Section 18](#18-sync-profiles)
+defines the shared contract and the **planned hosted** profile. Its explicit differences
+take precedence for hosted clients. It does not change an existing installation.
+
 Version: `protocolVersion: 1`, `minimumSupportedProtocolVersion: 1`, `apiVersion: v1`
 
 The Xenon Sync HTTP and WebSocket endpoints are rooted at `/api/xenon/v1`. Accounts, recovery keys and encrypted sync records belong to a Xenon Sync installation.
@@ -1489,3 +1493,172 @@ An extension older than the first release with rulesets does not fetch them and
 and flags assigned devices that are too old or whose version is unknown.
 The endpoints and version flag are additive, so an old extension keeps
 working against a server with rulesets.
+
+## 18. Sync profiles
+
+The profile descriptor and provider guarantees below are targets for new
+implementations. The current Rust baseline advertises only §13. In particular,
+its operation quota checks usage before a batch, so a batch may cross the cap.
+Strict reservation and admission below must be proven before advertising the
+new contract. See the [availability matrix](architecture.md#profile-capabilities).
+
+### 18.1 Selection and negotiation
+
+A connection starts with explicit user selection of **custom** (a particular
+Xenon Sync installation) or **hosted** (the designated managed Xenon Sync
+origin). Before sending credentials or records, query only the selected
+service over authenticated TLS. Custom uses §13's uncredentialed
+`GET /api/xenon/v1/version`. Hosted uses the Xenon Sync public `version`
+query at its configured deployment. Bind the result to the exact origin and
+selection. Reject cross-origin redirects. Never probe arbitrary backend APIs,
+other protocols or a second origin on failure.
+
+The v1 descriptor is a JSON object. Both profiles require the exact §13
+triple `apiVersion: "v1"`, `protocolVersion: 1` and
+`minimumSupportedProtocolVersion: 1`. Profile-aware servers add these fields
+at the top level.
+
+| Field | Custom | Hosted |
+| --- | --- | --- |
+| `protocol` | `"xenon-sync"` | `"xenon-sync"` |
+| `capabilitiesVersion` | `1` | `1` |
+| `profile` | `"custom"` | `"hosted"` |
+| `transport` | `"websocket"` | `"subscription"` |
+| `envelopeVersion` | `2` | `2` |
+| `history` | Optional, subject to custom settings | Required, `false` |
+
+Only an explicitly selected custom endpoint may return the existing §13
+response with **all six** descriptor fields absent. Interpret that single
+shape as custom v1 with WebSocket, preserving the §13 feature defaults.
+This is the original handshake, never a retry after a different one failed.
+For hosted, registration starts closed and requires explicit
+`registrationEnabled: true`. Optional restore points, rulesets and live send
+require affirmative flags. An omitted feature stays off. Ignore unknown
+optional fields within the supported version.
+
+Missing required fields, wrong types, an unsupported version, mismatched
+profile or transport, and hosted history support stop the connection with
+`unsupported`. Preserve local data and pending work. Never lower a version,
+retry without encryption, substitute password login or change profiles.
+Revalidate on reconnect before reopening subscriptions. Existing custom
+clients retain §13 behavior. [Examples and executable cases](testing.md#portable-sync-vectors)
+distinguish the current response from planned descriptors.
+
+### 18.2 Accounts and collections
+
+Account authentication establishes a management session. Hosted content
+access additionally requires a current enrolled device grant for this
+account and key generation. Verify it for each request, file transfer,
+subscription update and live delivery, including work resumed after a
+disconnect. [Encryption §10](encryption.md#10-hosted-key-custody) defines
+enrollment, recovery, reset and the hosted field inventory. A web session
+may manage credentials and request its account inventory, but cannot grant
+itself content access. Custom keeps §7, including password prelogin, device
+approval, recovery and its dashboard's read-only snapshot.
+
+Hosted admits encrypted bookmarks and folders, opt-in device-scoped tabs,
+windows and groups, encrypted settings and rules, and encrypted snapshots
+and restore points. Live Send Tab is separate. Only installed clients may
+prepare, decrypt, preview or apply this content. Reject other collections at
+both admission and application. In particular, reject history visits, imports,
+visit counts and buckets even if encrypted. Never sync private browsing data,
+passwords, cookies, sessions, authentication links or page images. The service
+can enforce visible types and shape. Only the client can check plaintext.
+
+### 18.3 Data operations and retries
+
+- Scope every read, write, receipt and subscription to the authenticated
+  account and active namespace. Issue opaque account and device IDs. Keep
+  §1 object IDs and §3 operation IDs stable across retries. Bind the writer
+  to the grant. A revoked or foreign principal receives no data, even on a
+  duplicate request. Hosted omits §3's diagnostic wall clock and uses the
+  active key generation. Use exact integer counters, never floating-point
+  approximations or provider row IDs as cursors.
+- Append in ascending device sequence. Preserve §10.2 per-operation results.
+  In one transaction check authorization, collection, ownership, idempotency,
+  sequence and limits, allocate the next account cursor, store the opaque
+  record, update sequence and ownership ledgers, tombstone state and usage.
+  Apply the same limit check to simultaneous requests against account and
+  global capacity. A rejected operation consumes no cursor, sequence or
+  bytes. Readers and notification sources see the entire commit together.
+- A retry reuses the exact operation ID, sequence and bytes. Report
+  `duplicate` with no new effect, charge or event, even at quota. Preserve
+  sequence ceilings through compaction so old device replays cannot become
+  new writes. Keep §5 and §10.2's custom replay results. A duplicate receipt
+  never acknowledges intervening downloads. On an ambiguous response,
+  reconcile by ID or retry the identical idempotent operation. Never mint
+  another ID for it. Reconcile non-idempotent actions before retrying.
+- Charge retained encoded payload bytes and published file bytes once.
+  Count pending reservations against headroom. Release charges in the
+  transaction retiring a reference, including compaction and deletion.
+  Account for replacement snapshots and surviving references before freeing
+  the old log. Physical cleanup backlog still counts toward storage capacity.
+  Expose the applicable limits and remaining capacity to authorized clients.
+  At quota preserve pending edits and allow reads and cleanup.
+
+### 18.4 File publication
+
+Use an account-scoped logical file ID, unique upload ID, purpose, generation,
+expected byte length, ciphertext SHA-256 and expiry. Reserve capacity before
+staging immutable encrypted bytes. Bound total size and chunk count. Repeating
+the same chunk at the same offset is safe, conflicting bytes fail. An
+interrupted upload stays private. Verify the entire length and digest before
+atomically publishing the reference and converting its reservation to usage.
+Recheck the grant and generation at commit. A retry for the same upload
+returns the existing publication. An expired or cancelled upload cannot
+publish. Release its reservation once and reclaim unreferenced bytes.
+
+Serve through checked reads only. A missing, truncated or modified file
+cannot replace good local state. Verify ciphertext integrity and the
+authenticated content before applying it. A digest alone cannot authenticate
+the sender. Deletion first hides the reference and reconciles quota, then
+retries physical cleanup until complete. Never remove a still-referenced
+version or reuse its ID. A database provider may commit bytes and reference
+together. The same visibility rules apply.
+
+### 18.5 Delivery and reconciliation
+
+1. On connect, restart or reconnect, authenticate, establish the negotiated
+   listener and pull **strictly after the last durably applied cursor**
+   (initially zero). Cover the subscribe/read race by pulling again if a
+   change arrives during catch-up. Drain bounded pages in ascending cursor
+   order. Deduplicate by operation ID. Persist applied effects and cursor
+   together or use a durable replay journal. Acknowledge only the contiguous
+   processed prefix, monotonically and within the account head.
+2. A WebSocket change frame or subscription head is a hint to repeat that
+   pull. Hints can be lost, duplicated, coalesced, delayed or reordered.
+   Neither a hint, page receipt nor upload response advances the cursor.
+   Reconcile periodically while connected even if no hint arrives. Stop
+   listeners and timers on disconnect, account switch, expiry or revocation.
+   Ignore callbacks from earlier connections. Never poll before opt-in.
+3. For a cursor below the retained floor or above the restored ceiling, use
+   §10.3's consistent snapshot and its cursor. Authenticate and reconcile
+   before replacing local state. Keep unconfirmed local edits aside, catch
+   up from the snapshot cursor and rebase them against tombstones before
+   sending. A stale local copy never becomes a new create on its own.
+   Follow [encryption §5](encryption.md#5-missing-key--recovery) for custom
+   corruption and unsupported versions, and §10 there for hosted records.
+4. Apply §8's per-field ordering, atomic moves, delete precedence and explicit
+   restore in both profiles. Arrival order and cursor never break a tie.
+   Keep unresolved candidates for the user. Compact only behind a consistent
+   snapshot and required active acknowledgements (§§9–11). Retain deletion
+   evidence through the safety window, then require stale devices to
+   reconcile a snapshot. Preserve object ownership and replay ceilings.
+5. Only committed changes may cause a success hint. Live Send Tab (§12.5)
+   targets one authorized online peer. Return `delivered` for acceptance by
+   its live channel and `unavailable` when offline or full (custom maps
+   `delivered: true/false`). Never promise the tab opened. Store no frame,
+   retry queue or later replay. Disable this feature without live delivery.
+
+### 18.6 Switching services
+
+Upgrading custom Sync preserves the installation and all §7 accounts.
+Installing or upgrading a client, discovering a capability or signing into
+a portal never initiates a transfer. Changing origin or profile creates a
+separate local partition for keys, grants, IDs, cursors and pending queues.
+Disconnect the old listener first. Require independent enrollment, explicit
+selection of eligible collections, a local merge preview and confirmation
+before copying any local content. Cancel leaves both sides unchanged.
+Encrypt approved content afresh under the destination keys and allocate new
+IDs. Never transfer accounts, credentials, history, wrapped keys, queues or
+operator backups. Leave the source intact.
