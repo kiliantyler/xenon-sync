@@ -72,4 +72,10 @@ pub async fn run_once(state: &AppState) {
     if let Err(e) = state.db.prune_restore_points(&state.config).await {
         tracing::error!(error = %e, "housekeeping: restore point cleanup failed");
     }
+
+    // After the passes above, so the files they unreferenced go in this one.
+    match state.db.sweep_files().await {
+        Ok(files) => tracing::debug!(files, "housekeeping: removed unreferenced files"),
+        Err(e) => tracing::error!(error = %e, "housekeeping: file cleanup failed"),
+    }
 }

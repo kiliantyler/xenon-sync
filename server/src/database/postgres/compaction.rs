@@ -1,10 +1,12 @@
 use super::Database;
 use super::{
+    files::publish_file,
     snapshot::{compute_objects, history_retention_cutoff, load_active_tombstones},
     stats::lock_user_stats,
 };
 use crate::config::Config;
 use crate::error::AppResult;
+use crate::files::Stored;
 use crate::sync::{
     compaction::{DELETE_CHUNK_SIZE, MAX_PRUNED_PER_PASS, PRUNE_COOPERATIVE_DELAY},
     snapshot::{compress_snapshot_data_async, filter_tombstoned},
@@ -126,8 +128,14 @@ impl Database {
             // Old historyVisits are left out of the snapshot here, which is how
             // history retention is applied. Their raw rows get pruned below.
             let history_cutoff = history_retention_cutoff(&mut *tx, user_id).await?;
-            let (_, objects_map) =
-                compute_objects(&mut tx, user_id, Some(ack_boundary), history_cutoff).await?;
+            let (_, objects_map) = compute_objects(
+                &mut tx,
+                &self.files,
+                user_id,
+                Some(ack_boundary),
+                history_cutoff,
+            )
+            .await?;
 
             let tombstones = load_active_tombstones(&mut *tx, user_id).await?;
 
@@ -171,14 +179,22 @@ impl Database {
 
             let data = compress_snapshot_data_async(objects).await?;
 
+            // Snapshots have no byte budget. With a separate store the
+            // reservation commits on a second pool connection while this
+            // transaction stays open.
+            let staged = self.stage_file(user_id, &data, None).await?;
             sqlx::query!(
-                "INSERT INTO sync_snapshots (user_id, snapshot_cursor, encryption_version, data) VALUES ($1, $2, 0, $3)",
+                "INSERT INTO sync_snapshots (user_id, snapshot_cursor, encryption_version, data, file_id, data_sha256) \
+                 VALUES ($1, $2, 0, $3, $4, $5)",
                 user_id,
                 ack_boundary,
-                data
+                staged.inline(&data),
+                staged.file_id(),
+                staged.sha256
             )
             .execute(&mut *tx)
             .await?;
+            publish_file(&mut tx, &staged).await?;
 
             // Recount `sync_stats` from scratch (the `sync_stats` table in migrations/0001_init.sql).
             //
@@ -191,7 +207,7 @@ impl Database {
             lock_user_stats(&mut tx, user_id).await?;
 
             let (_, stats_objects_map) =
-                compute_objects(&mut tx, user_id, None, history_cutoff).await?;
+                compute_objects(&mut tx, &self.files, user_id, None, history_cutoff).await?;
 
             // Read tombstones again now that we hold the lock.
             let now_tombstones = load_active_tombstones(&mut *tx, user_id).await?;
@@ -257,6 +273,29 @@ impl Database {
         user_id: Uuid,
         ack_boundary: i64,
     ) -> AppResult<()> {
+        // The rows deleted here are the only other copy of what the snapshot
+        // holds. A file in a separate store can go missing on its own, so
+        // read it back first and keep the log when it cannot be opened.
+        // ponytail: one full read per pass; a provider with a cheap integrity
+        // probe can replace it.
+        let snapshot = sqlx::query!(
+            "SELECT file_id, data_sha256 FROM sync_snapshots \
+             WHERE user_id = $1 AND file_id IS NOT NULL ORDER BY snapshot_cursor DESC LIMIT 1",
+            user_id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(row) = snapshot {
+            self.files
+                .open(Stored {
+                    inline: None,
+                    file_id: row.file_id,
+                    len: None,
+                    sha256: row.data_sha256,
+                })
+                .await?;
+        }
+
         // Deletes are kept for an extra retention window, for audit only
         // (docs/protocol.md §9, §11).
         let retention_cutoff =

@@ -78,10 +78,13 @@ Rust + Axum + Tokio + SQLx + PostgreSQL. Modules:
 - `database/` — the operations exposed by `AppState.db`. The PostgreSQL
   implementation owns SQLx, migrations, locking, transactions, cleanup and
   the backup catalog, dump and restore format.
+- `files.rs` — where snapshot and restore point bytes are kept: the
+  `FileStore` interface, the provider `FILE_STORAGE` selects, and the checked
+  read every stored file passes through.
 - `audit.rs` — security-event audit log.
 - `housekeeping.rs` — periodic cleanup of expired credentials and web sessions,
-  old audit rows, ephemeral tombstones, stale history buckets and expired
-  restore points.
+  old audit rows, ephemeral tombstones, stale history buckets, expired
+  restore points and unreferenced files.
 - `config.rs` — environment-driven configuration (validated at startup).
 
 Background tasks run inside the server process: operation/tombstone
@@ -117,6 +120,10 @@ reaches the server.
 The server uses one PostgreSQL database. Existing [version 1](../server/migrations/0001_init.sql)
 installations keep their database configuration, migration history, inline
 payloads, snapshots and restore points. No data copy is needed.
+[Version 2](../server/migrations/0002_file_storage.sql) adds a file reference
+and a SHA-256 beside each inline column and rewrites no row. A row holds its
+bytes inline or names a file, never both. A row written under version 1 has
+no digest, and its bytes are served as they are.
 
 Handlers call a complete operation on `Database`. For an append, the adapter
 reads the account and device state under lock, applies the shared decisions
@@ -136,17 +143,20 @@ revocation removes the device’s assignments.
 | `web_sessions` | Dashboard sessions: a hash of the session identifier, expiry, and the client's IP address and user agent |
 | `sync_operations` | The append-only operation log; payloads are opaque ciphertext |
 | `sync_cursors` | The per-account cursor allocator and each device's last-acknowledged cursor |
-| `sync_snapshots` | Compressed merged state used to bring a device up to date |
+| `sync_snapshots` | Compressed merged state used to bring a device up to date, inline or as a file reference with its SHA-256 |
 | `sync_objects` | A permanent ledger of which account originated which object |
 | `tombstones` | Records of deleted objects |
 | `sync_stats`, `history_visit_hours` | Per-account counts, restore point bytes, and hourly visit-count buckets for the dashboard |
-| `bookmark_restore_points` | Encrypted, opaque snapshots of an account's bookmark tree, with kind, size, count and pinned flag ([`protocol.md`](protocol.md) §16); their byte total lives in `sync_stats.restore_point_bytes` |
+| `bookmark_restore_points` | Encrypted, opaque snapshots of an account's bookmark tree, inline or as a file reference with its SHA-256, with kind, size, count and pinned flag ([`protocol.md`](protocol.md) §16); their byte total lives in `sync_stats.restore_point_bytes` |
+| `unreferenced_files` | Files in a separate store that no row references: an upload reserved but not published, or a file whose reference was deleted. Housekeeping removes the bytes, then the record. Empty while files live in the database |
 | `sync_rulesets`, `sync_ruleset_assignments` | Encrypted selective-sync rulesets and which devices each one applies to ([`protocol.md`](protocol.md) §17) |
 | `auth_requests`, `auth_request_approvals` | Pending login-with-device and two-device password reset requests, and the devices that approved them ([`encryption.md`](encryption.md) §9.2, §9.4) |
 | `audit_logs` | Security-relevant events |
 
 Deleting a `users` row cascades to everything except `audit_logs`, whose rows
-keep their events with the account columns nulled.
+keep their events with the account columns nulled, and `unreferenced_files`,
+which keeps a cleanup record for each file the account had in a separate
+store until its bytes are removed.
 
 ## Data Flow
 
@@ -189,6 +199,12 @@ dialects, provider IDs, bucket paths, signing and deployment credentials out
 of the client contract. The managed service needs no Rust process or SQL
 adapter. The custom service needs no managed dependency.
 
+`FILE_STORAGE` names the file provider and `DATABASE_URL` the database.
+Neither is derived from the other. This tree ships the `database` provider.
+`server/src/files.rs` holds the interface the planned ones implement, and
+the [file lifecycle fixture](testing.md#file-lifecycle-fixture) is the
+conformance test each must pass.
+
 ### Three server responsibilities
 
 | Owner | Input and observable result | Failure boundary |
@@ -203,6 +219,20 @@ process-local sockets can satisfy them in one process. Separate file storage
 needs staged publication. A native subscription can observe the committed
 head directly. No provider needs a transaction spanning a socket and a file
 store.
+
+The Rust server meets the Files row this way. Every deletion path, the
+account cascade included, passes through one delete trigger per referencing
+table, which queues the file in `unreferenced_files` in the transaction that
+hides the reference. An upload to a separate store commits a reservation
+there before any byte is staged, drops a transfer that runs past a deadline
+well inside that reservation, and deletes the reservation in the transaction
+that inserts the reference, after checking the device's grant again. A failure on
+either side of that commit leaves a record
+behind, never a readable file. Housekeeping removes the bytes once their
+reference has been gone for an hour, so a read already in flight finishes,
+and only after checking that no row references them. Compaction reads a
+snapshot kept in a separate store back before it deletes the operations that
+snapshot covers, and keeps them when the file cannot be opened.
 
 ### Upgrades and disaster recovery
 

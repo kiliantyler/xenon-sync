@@ -947,6 +947,10 @@ earlier operations are gone). Readers that don't know it ignore it. After downlo
 snapshot, the client resumes incremental sync via §10.1 from
 `cursor=snapshotCursor`.
 
+A stored snapshot whose bytes are missing or fail their SHA-256 check
+answers `500`. The server never builds a response from part of one, and
+never substitutes an empty state.
+
 ---
 
 ## 11. Snapshot and Compaction Policy
@@ -1265,6 +1269,21 @@ Metadata: `id`, `kind`, `bookmarkCount`, `encryptionVersion`, `codec`,
 - Pinning past `RESTORE_POINT_MAX_PINNED` fails with
   `409 restore_point_pin_limit`.
 - Another account's point is `404`, never `403`.
+- No response names where an envelope is kept. A stored envelope is checked
+  against its recorded length and SHA-256 on every read. One that is missing,
+  short or altered answers `500` and none of it is returned. A point written
+  before the digest was recorded is checked by length only.
+- When the server keeps files outside its database, an upload reserves its
+  bytes before staging them. A reservation counts against
+  `RESTORE_POINT_MAX_ACCOUNT_BYTES` for up to one hour, until the point is
+  published or the reservation expires, and it never evicts a stored point.
+  An upload that does not fit beside the pending reservations fails with
+  `409 upload_pending`. One whose reservation expired before it could
+  publish fails with `409 upload_expired`. Neither is a verdict on the
+  point, unlike `restore_point_limit`: keep it and retry with the same `id`.
+- The device's grant is checked again in the transaction that stores the
+  point. A device revoked while its upload was in transit gets `401` and
+  stores nothing.
 
 Restore points have their own byte budget: they never count against
 `MAX_ACCOUNT_STORAGE_BYTES`, so a full budget cannot block sync.
@@ -1662,6 +1681,15 @@ the sender. Deletion first hides the reference and reconciles quota, then
 retries physical cleanup until complete. Never remove a still-referenced
 version or reuse its ID. A database provider may commit bytes and reference
 together. The same visibility rules apply.
+
+The custom server's restore points (§16) and snapshots (§10.3) are one-shot
+uploads under these rules. The logical file is the point or snapshot. The
+upload ID is an internal file ID that no client sees. With the `database`
+provider the bytes commit in the row that references them. With a separate
+store, the server commits a reservation, stages the bytes, then publishes
+the reference and clears the reservation in one transaction. The
+[file lifecycle fixture](testing.md#file-lifecycle-fixture) pins the results
+a client and an operator can observe, for every provider.
 
 ### 18.5 Delivery and reconciliation
 

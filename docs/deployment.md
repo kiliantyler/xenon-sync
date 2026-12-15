@@ -363,6 +363,7 @@ its working directory). The Compose files pass through the ones marked
 | `ALLOW_REGISTRATION` | `true` | Accept new accounts. **C** |
 | `MAX_ACCOUNT_STORAGE_BYTES` | `5368709120` | Stored payload bytes per account. **C** |
 | `MAX_DEVICES_PER_ACCOUNT` | `25` | Connected browsers per account. **C** |
+| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in PostgreSQL beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
 | `RESTORE_POINT_MAX_BYTES` | `33554432` | Max size of one bookmark restore point (32 MiB). **C** |
 | `RESTORE_POINT_MAX_ACCOUNT_BYTES` | `1073741824` | Restore point bytes per account (1 GiB), separate from `MAX_ACCOUNT_STORAGE_BYTES`. **C** |
 | `RESTORE_POINT_MAX_PER_ACCOUNT` | `50` | Restore points per account, pinned included. **C** |
@@ -503,6 +504,19 @@ backup needs a valid `BACKUP_ENCRYPTION_KEY`, a writable persistent
 `/backups` mount and a server that supports `backup-now`. If any is missing
 or the backup fails, use a [host database backup](#host-database-backup).
 Do not recreate services to enable backups before securing a current copy.
+
+A backup restores only on a server whose newest migration is the one the
+backup names, and only into a database with that same migration history or
+none. After an upgrade that adds a migration, restore an older backup this
+way:
+
+1. Create a new, empty PostgreSQL database. Leave the migrated one as it is
+   until the restore has succeeded.
+2. Point `DATABASE_URL` at the new database and run `restore-backup` with the
+   release that wrote the backup.
+3. Start that release against it and check the data.
+4. Upgrade again. The newer release migrates the restored database at
+   startup.
 
 ### Host database backup
 
@@ -690,11 +704,48 @@ If the dump fails, defer the upgrade. Leave any pre-existing backup intact.
 Test the dump with `psql -X -v ON_ERROR_STOP=1` against an empty, isolated
 database with the required roles. Verify the restored data before proceeding.
 
+### Backups when files are kept outside the database
+
+With `FILE_STORAGE=database` one backup holds everything, and this section
+does not apply. A separate file store holds bytes the database only
+references, so a backup is two copies that must agree. Every file the
+database copy references must be in the file copy, complete and unchanged.
+
+The server gives you three guarantees to build on. A file never changes and
+its ID is never reused. A reference is committed only after its file is
+complete. Bytes are removed only by housekeeping, and only once the
+reference has been gone from the database for an hour.
+
+1. Take the database backup first. It is one consistent cut.
+2. Copy the file store after the database backup has finished. Files added
+   since the cut are extra and harmless.
+3. Keep housekeeping from running between the two, or it can remove a file
+   the database copy still references. It runs when the server starts and
+   every `HOUSEKEEPING_INTERVAL_SECS` after that. Stop the server for the
+   copy, or take both copies between two passes.
+
+To restore, put the files back first, then the database, then start the
+server. A restored reference whose file is missing or altered is never
+served: reading that restore point or snapshot answers `500` until you
+restore the file. Removals that were pending at the cut are in the
+database copy (`unreferenced_files`) and run again. Removing a file that is
+already gone succeeds. A file in the store that no row of `sync_snapshots`,
+`bookmark_restore_points` or `unreferenced_files` names is unreachable by
+any client and takes space until you delete it.
+
+`restore-backup` writes its safety backup of the data it replaces from the
+database only. Copy the file store yourself before you restore over a live
+installation, or the replaced state cannot be brought back.
+
+The file copy is ciphertext, like the database's payload columns. Protect it
+the same way, and never hand a client a path, a public link or a credential
+for the store.
+
 ### About encrypted data and account removal
 
-Restore points (`bookmark_restore_points`) are rows in the same database, so
-backups include them, and they can be up to `RESTORE_POINT_MAX_ACCOUNT_BYTES`
-per account. If a reverse proxy sits in front of the server, let it accept
+With `FILE_STORAGE=database`, restore points (`bookmark_restore_points`) are
+rows in the same database, so backups include them, and they can be up to
+`RESTORE_POINT_MAX_ACCOUNT_BYTES` per account. If a reverse proxy sits in front of the server, let it accept
 bodies up to `RESTORE_POINT_MAX_BYTES` (the bundled nginx allows 150 MB).
 
 If E2E encryption (`docs/encryption.md`) is enabled, `sync_operations.payload`
@@ -709,8 +760,10 @@ recovery code: if a user loses both, their data is unrecoverable by design
 encryption. Keep backups as private as the database itself, since they also
 hold the account metadata (emails, device names) in the clear.
 
-Deleting an account removes its data from the live database immediately, but
-not from backups taken before; scheduled ones age out with `BACKUP_KEEP_LAST`,
+Deleting an account removes its data from the live database immediately.
+Files it had in a separate store become unreadable in the same transaction
+and their bytes go with the first housekeeping pass an hour or more later. Neither reaches backups
+taken before; scheduled ones age out with `BACKUP_KEEP_LAST`,
 manual and pre-restore files stay until you delete them, and your own
 retention applies to the copies you keep elsewhere.
 
@@ -721,6 +774,11 @@ Startup applies the embedded [Xenon Sync baseline](../server/migrations/0001_ini
 and records version 1 and its checksum in `_sqlx_migrations`. Subsequent
 starts validate that history and apply only new migrations. Published
 migrations are append-only.
+
+[Version 2](../server/migrations/0002_file_storage.sql) adds file references
+for snapshots and restore points. It adds columns and one table and rewrites
+no existing row, so an upgrade does not copy a library. Bytes written under
+version 1 stay inline and read back unchanged.
 
 For pre-release development fixtures, create a new database explicitly
 and regenerate the fixtures. The server cannot import those databases or

@@ -5,6 +5,7 @@ use std::time::Duration;
 use xenon_sync_server::auth::account::delete_user_by_email;
 use xenon_sync_server::auth::normalize_email;
 use xenon_sync_server::config::{BackupOff, Config, LogFormat};
+use xenon_sync_server::files::Files;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::{app, backup, database};
 
@@ -19,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
     init_tracing(LogFormat::from_env()?);
 
     let config = Config::from_env()?;
+    let files = Files::from_env()?;
 
     // Operator commands run once against the database and exit, without
     // starting the server.
@@ -52,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
         Some(BackupOff::Disabled) => {}
     }
 
-    let db = database::connect(&config).await?;
+    let db = database::connect(&config).await?.with_files(files);
     db.migrate().await?;
     tracing::info!("database migrations applied");
 

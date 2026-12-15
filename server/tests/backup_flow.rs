@@ -15,9 +15,9 @@ use xenon_sync_server::backup::pipeline;
 use xenon_sync_server::backup::scheduler;
 use xenon_sync_server::config::{BackupConfig, Config};
 use xenon_sync_server::database;
-use xenon_sync_server::database::postgres::catalog;
 use xenon_sync_server::database::postgres::dump::{self, AlreadyRunning};
 use xenon_sync_server::database::postgres::restore;
+use xenon_sync_server::database::postgres::{backup_schema, catalog};
 use xenon_sync_server::state::AppState;
 
 const KEY: &str = "k3Yb0ardCat-9fQ2xVzLmW7pRtN1uHsJ4aEoXyC6dGq8";
@@ -256,18 +256,20 @@ fn write_script(dir: &Path, script: &str, now: DateTime<Utc>) -> String {
     name
 }
 
+/// A small backup taken on the schema this server requires.
 fn baseline_script() -> String {
-    use base64::prelude::*;
-    use sha2::{Digest, Sha384};
-    let checksum = BASE64_STANDARD.encode(Sha384::digest(include_bytes!(
-        "../migrations/0001_init.sql"
-    )));
+    let (version, checksum) = backup_schema();
     format!(
-        "-- Xenon Sync backup\n-- format: 2\n-- server_version: 1.0.0\n-- migration_version: 1\n\
+        "-- Xenon Sync backup\n-- format: 2\n-- server_version: 1.0.0\n-- migration_version: {version}\n\
          -- migration_checksum: {checksum}\n-- created_at: 2026-11-13T00:00:00Z\n\n\
          COPY public.\"users\" (\"id\", \"email\") FROM stdin;\n\
          00000000-0000-0000-0000-000000000001\tx@example.com\n\\.\n\n-- rows \"users\" 1\n-- end\n"
     )
+}
+
+/// The header line that names the schema version of a backup taken now.
+fn version_line() -> String {
+    format!("-- migration_version: {}", backup_schema().0)
 }
 
 // --- dump ---
@@ -291,7 +293,7 @@ async fn dump_writes_an_encrypted_file_that_reads_back_as_a_script(pool: PgPool)
         "the file must be encrypted"
     );
 
-    assert!(script.contains("-- migration_version: 1\n"));
+    assert!(script.contains(&format!("{}\n", version_line())));
     assert!(script.contains("COPY public.\"users\" ("));
     assert!(script.contains("FROM stdin;\n"));
     assert!(script.contains("SELECT pg_catalog.setval('public.\"sync_operations_id_seq\"'"));
@@ -508,7 +510,7 @@ async fn restore_into_fresh_database(pool: PgPool, inspected: bool) {
     let mut conn = pool.acquire().await.unwrap();
     assert_eq!(
         catalog::migration_version(&mut conn).await.unwrap(),
-        Some(1)
+        Some(backup_schema().0)
     );
 }
 
@@ -536,7 +538,7 @@ async fn restore_over_existing_data_replaces_it_and_saves_a_safety_backup(pool: 
             .current
             .iter()
             .any(|(table, rows)| table == "users" && *rows == 3));
-        assert_eq!(preview.summary.header.migration_version, 1);
+        assert_eq!(preview.summary.header.migration_version, backup_schema().0);
         Ok(true)
     })
     .await
@@ -665,14 +667,14 @@ async fn files_that_cannot_be_trusted_are_refused_before_any_change(pool: PgPool
     refused.push(("not a backup", junk));
 
     // Taken by a newer server.
-    let newer = script.replace("-- migration_version: 1", "-- migration_version: 999");
+    let newer = script.replace(&version_line(), "-- migration_version: 999");
     refused.push((
         "newer than the binary",
         write_script(dir.path(), &newer, t(4)),
     ));
 
     // Not a schema version this server ever had.
-    let unknown = script.replace("-- migration_version: 1", "-- migration_version: 0");
+    let unknown = script.replace(&version_line(), "-- migration_version: 0");
     refused.push(("unknown version", write_script(dir.path(), &unknown, t(5))));
 
     // Row counts that disagree with the data.
@@ -725,7 +727,7 @@ async fn startup_records_the_baseline_once(pool: PgPool) {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, [1]);
+    assert_eq!(versions, (1..=backup_schema().0).collect::<Vec<_>>());
     let id = insert_user(&pool, "kept@example.com").await;
     database::Database::from(pool.clone())
         .migrate()
@@ -823,11 +825,7 @@ async fn restore_rechecks_the_schema_after_confirmation(pool: PgPool) {
     let config = backup_config(dir.path(), 7);
     let path = manual_backup(&pool, dir.path(), t(0)).await;
     let script = read_script(&path);
-    let version = script
-        .lines()
-        .find(|line| line.starts_with("-- migration_version: "))
-        .unwrap();
-    let changed = script.replacen(version, "-- migration_version: 0", 1);
+    let changed = script.replacen(&version_line(), "-- migration_version: 0", 1);
     insert_user(&pool, "kept@example.com").await;
     let before = fingerprint(&pool).await;
     let err = restore::run(&pool, &config, None, t(5), |_| {

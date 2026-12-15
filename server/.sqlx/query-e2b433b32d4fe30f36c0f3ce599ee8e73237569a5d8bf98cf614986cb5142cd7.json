@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO unreferenced_files (file_id, user_id, expires_at) VALUES ($1, $2, now()) ON CONFLICT (file_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2b433b32d4fe30f36c0f3ce599ee8e73237569a5d8bf98cf614986cb5142cd7"
+}

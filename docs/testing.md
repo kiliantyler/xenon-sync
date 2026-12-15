@@ -17,6 +17,41 @@ split in `server/` with the version pinned in [CI](../.github/workflows/ci.yml),
 `cargo nextest run --locked` followed by `cargo test --locked --doc`. The regular local command
 `cargo test --locked` still works without nextest. The per-test duration check only applies to Vitest.
 
+### File lifecycle fixture
+
+[file-lifecycle-v1.json](../server/tests/fixtures/file-lifecycle-v1.json)
+holds provider-neutral traces for encrypted file storage
+([protocol §18.4](protocol.md#184-file-publication)): opacity, account
+isolation, revoked access, repeated requests, an interrupted upload, cleanup
+retries, damaged and missing bytes, and account erasure. `server/tests/files_flow.rs` runs
+every trace through the HTTP API, once on the `database` provider and once
+on a separate in-memory store. A trace with `stores: ["separate"]` needs a
+store whose bytes can fail apart from the database, and the `database`
+provider skips it. The Convex service and each planned file or database
+provider reuse the file with their own adapter. A new provider is done when
+every trace it allows passes.
+
+Read it as UTF-8 JSON and reject an unknown `schema`, action or result. Each
+trace starts with an empty account whose file budget is `limit` bytes,
+devices `a` and `b` in it, and a device `foreign` in a second account. A
+step runs as `a` unless `as` names another principal. `files` gives each
+logical file's exact length. The same logical file holds different bytes in
+each account. Feed each step without `expect` to the adapter and compare its
+result to that field.
+
+| Step | Adapter contract |
+| --- | --- |
+| `upload` | Store the file through the public write. `published`, `pending` when unfinished uploads hold the rest of the budget and the same upload is worth retrying, `interrupted` when the store failed. Repeating a published upload returns `published` and charges nothing |
+| `read` | `file` only for the exact bytes that principal stored, `missing`, `denied` for a revoked device or another account, `unavailable` when the bytes are gone or fail their check |
+| `remove` | Delete the file. `removed`, also when it is already gone |
+| `usage` | `[committed, reserved]` bytes of the principal's account |
+| `stored` | Files the provider holds, complete or partial, across all accounts |
+| `revoke`, `erase` | Revoke `device`, or delete the owner's account |
+| `fault`, `heal` | Make the store fail every `stage` (after keeping part of the bytes) or every `remove`, and stop doing so |
+| `expire`, `sweep` | Move every pending reservation and cleanup past its deadline, and run one cleanup pass |
+| `damage`, `lose` | Flip one bit in the middle of the owner's stored file, or delete its bytes, behind the server's back |
+| `inspect` | `opaque` when no response so far carried a file ID or location |
+
 ## Hosted accounts (`hosted/`)
 
 From the root run `pnpm --dir hosted test`. Vitest loads the real schema,

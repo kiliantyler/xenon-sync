@@ -5,6 +5,7 @@ use futures::TryStreamExt;
 use uuid::Uuid;
 
 use crate::error::AppResult;
+use crate::files::{Files, Stored};
 
 use crate::sync::conflict::OrderingKey;
 use crate::sync::model::SnapshotObject;
@@ -79,33 +80,45 @@ where
 /// themselves.
 pub(super) async fn compute_objects(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    files: &Files,
     user_id: Uuid,
     ceiling: Option<i64>,
     history_cutoff: Option<DateTime<Utc>>,
 ) -> AppResult<(i64, HashMap<(String, Uuid), SnapshotObject>)> {
-    let base_row: Option<(i64, Vec<u8>)> = match ceiling {
+    let stored = |cursor, inline, file_id, sha256| {
+        let stored = Stored {
+            inline,
+            file_id,
+            len: None,
+            sha256,
+        };
+        (cursor, stored)
+    };
+    let base_row: Option<(i64, Stored)> = match ceiling {
         Some(c) => sqlx::query!(
-            "SELECT snapshot_cursor, data FROM sync_snapshots \
+            "SELECT snapshot_cursor, data, file_id, data_sha256 FROM sync_snapshots \
              WHERE user_id = $1 AND snapshot_cursor <= $2 ORDER BY snapshot_cursor DESC LIMIT 1",
             user_id,
             c
         )
         .fetch_optional(&mut **tx)
         .await?
-        .map(|r| (r.snapshot_cursor, r.data)),
+        .map(|r| stored(r.snapshot_cursor, r.data, r.file_id, r.data_sha256)),
         None => sqlx::query!(
-            "SELECT snapshot_cursor, data FROM sync_snapshots \
+            "SELECT snapshot_cursor, data, file_id, data_sha256 FROM sync_snapshots \
              WHERE user_id = $1 ORDER BY snapshot_cursor DESC LIMIT 1",
             user_id
         )
         .fetch_optional(&mut **tx)
         .await?
-        .map(|r| (r.snapshot_cursor, r.data)),
+        .map(|r| stored(r.snapshot_cursor, r.data, r.file_id, r.data_sha256)),
     };
 
     let (base_cursor, mut objects): (i64, HashMap<(String, Uuid), SnapshotObject>) = match base_row
     {
-        Some((cursor, data)) => {
+        Some((cursor, stored)) => {
+            // An unreadable snapshot stops here: it is never treated as empty.
+            let data = files.open(stored).await?;
             let parsed: Vec<SnapshotObject> = decompress_snapshot_data_async(data).await?;
             let map = parsed
                 .into_iter()
