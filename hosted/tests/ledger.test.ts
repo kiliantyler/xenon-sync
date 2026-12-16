@@ -3,24 +3,29 @@ import { expect, test, vi } from "vitest";
 import { internal } from "../convex/_generated/api";
 import { internal as archive } from "../ledger/convex/_generated/api";
 import schema from "../ledger/convex/schema";
+import { fence } from "../convex/access";
 import { backend, secret } from "./backend";
 
 const receiver = () => convexTest(schema, import.meta.glob("../ledger/convex/**/*.ts", { exhaustive: true }));
 
-test("only a complete copy advances recovery coverage, and retrying cannot revive expired entries", async () => {
+async function twoPages(kind: "account" | "kit") {
   vi.useFakeTimers({ toFake: ["Date"] });
   const source = backend();
-  const target = receiver();
   const through = Date.now();
   const since = through - 1000;
-  const read = () => target.query(archive.ledger.read, { since, cursor: null });
-  const key = secret();
-  vi.stubEnv("XENON_LEDGER_KEY", key);
+  vi.stubEnv("XENON_LEDGER_KEY", secret());
   vi.stubEnv("XENON_LEDGER_ORIGIN", "https://independent-test.convex.site");
   await source.run(async ({ db }) => {
     for (let i = 0; i < 101; i++)
-      await db.insert("fences", { id: String(i), kind: "account", at: since + i, expiresAt: through + 1000 });
+      await db.insert("fences", { id: String(i), kind, at: since + i, expiresAt: through + 1000 });
   });
+  return { source, through, since };
+}
+
+test("only a complete copy advances recovery coverage, and retrying cannot revive expired entries", async () => {
+  const { source, through, since } = await twoPages("account");
+  const target = receiver();
+  const read = () => target.query(archive.ledger.read, { since, cursor: null });
   const requests: RequestInit[] = [];
   const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     expect(url).toBe("https://independent-test.convex.site/fences");
@@ -37,7 +42,7 @@ test("only a complete copy advances recovery coverage, and retrying cannot reviv
   const original = await source.query(internal.recovery.ledger, { since, cursor: null });
   const copy = await read();
   expect(copy.through).toBe(through);
-  expect(copy.erasedAccounts).toEqual(original.erasedAccounts);
+  expect(copy.erasedAccounts.sort()).toEqual(original.erasedAccounts.sort());
   vi.setSystemTime(through + 1000);
   expect((await read()).erasedAccounts).toEqual([]);
   await target.mutation(archive.ledger.purge, {});
@@ -68,4 +73,23 @@ test("an independent ledger rejects writes from the other environment and keeps 
     revokedDevices: ["device"],
     done: true,
   });
+});
+
+test("retiring a kit again between pages cannot move its original fence out of the copy", async () => {
+  const { source, through } = await twoPages("kit");
+  const received = new Set<string>();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    const batch = JSON.parse(String(init!.body));
+    for (const row of batch.rows) received.add(row.id);
+    if (batch.through === null) {
+      vi.setSystemTime(through + 1);
+      await source.run(async ({ db }) => {
+        const unseen = (await db.query("fences").take(101)).find((row) => !received.has(row.id))!;
+        await fence(db, "kit", unseen.id);
+      });
+    }
+    return new Response(null, { status: 204 });
+  });
+  await source.action(internal.recovery.copyFences, {});
+  expect(received.size).toBe(101);
 });

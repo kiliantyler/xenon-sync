@@ -1,25 +1,21 @@
 import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction, internalMutation, internalQuery, type DatabaseReader } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { fence, findAccount } from "./access";
 import { revokeDevice, startOver } from "./vault";
 import { record, recoveryRecord, retirement } from "../fences";
 
 const bounds = { since: v.number(), cursor: v.union(v.string(), v.null()) };
-function readPage(db: DatabaseReader, since: number, cursor: string | null, numItems: number, through: number) {
-  return db
-    .query("fences")
-    .withIndex("by_at", (q) => q.gte("at", since).lte("at", through))
-    .paginate({ cursor, numItems });
-}
-
 // Export from the live deployment into the operator's independent record:
 // every fence set at or after `since`, one page at a time.
 export const ledger = internalQuery({
   args: bounds,
   returns: v.object({ ...record, cursor: v.string(), done: v.boolean() }),
   handler: async ({ db }, { since, cursor }) => {
-    const page = await readPage(db, since, cursor, 1000, Number.MAX_SAFE_INTEGER);
+    const page = await db
+      .query("fences")
+      .withIndex("by_at", (q) => q.gte("at", since))
+      .paginate({ cursor, numItems: 1000 });
     return {
       ...recoveryRecord(page.page),
       cursor: page.continueCursor,
@@ -83,10 +79,13 @@ export const reconcile = internalMutation({
 // Send only the four fields in the operator contract. A full pass also
 // repairs missed deliveries without depending on a cursor from a backup.
 export const copyPage = internalQuery({
-  args: { cursor: bounds.cursor, through: v.number() },
+  args: { cursor: bounds.cursor },
   returns: v.object({ rows: v.array(retirement), cursor: v.string(), done: v.boolean() }),
-  handler: async ({ db }, { cursor, through }) => {
-    const page = await readPage(db, 0, cursor, 100, through);
+  handler: async ({ db }, { cursor }) => {
+    // A later retirement updates `at` in place. Page by immutable creation
+    // order so that update cannot hide a pre-checkpoint row. New inserts
+    // land ahead of the cursor and will be picked up on the next pass.
+    const page = await db.query("fences").order("desc").paginate({ cursor, numItems: 100 });
     return {
       rows: page.page.map(({ kind, id, at, expiresAt }) => ({ kind, id, at, expiresAt })),
       cursor: page.continueCursor,
@@ -110,7 +109,7 @@ export const copyFences = internalAction({
     while (true) {
       const page: { rows: Infer<typeof retirement>[]; cursor: string; done: boolean } = await ctx.runQuery(
         internal.recovery.copyPage,
-        { cursor, through },
+        { cursor },
       );
       const response = await fetch(target + "/fences", {
         method: "POST",
