@@ -15,14 +15,10 @@ use axum::http::StatusCode;
 use axum_test::TestServer;
 use futures::future::BoxFuture;
 use futures::TryStreamExt;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as ConnBuilder;
 use object_store::aws::AmazonS3Builder;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path as Key;
 use object_store::{ObjectStore, ObjectStoreExt};
-use s3s::auth::SimpleAuth;
-use s3s::service::S3ServiceBuilder;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -35,6 +31,9 @@ use xenon_sync_server::sync::compaction;
 
 #[path = "common/installation.rs"]
 mod installation;
+#[path = "common/s3.rs"]
+mod s3;
+use s3::{BUCKET, KEY_ID as S3_KEY_ID, SECRET as S3_SECRET};
 #[path = "common/storage.rs"]
 mod storage;
 use installation::Installation;
@@ -74,7 +73,6 @@ enum Backend {
     },
 }
 
-const BUCKET: &str = "xenon-test";
 const OUTSIDE: &str = "not-xenon/keep";
 
 impl Backend {
@@ -87,20 +85,7 @@ impl Backend {
     /// test's runtime ends.
     async fn s3() -> Self {
         let dir = Installation::new();
-        std::fs::create_dir(dir.0.join(BUCKET)).unwrap();
-        let mut builder = S3ServiceBuilder::new(s3s_fs::FileSystem::new(&dir.0).unwrap());
-        builder.set_auth(SimpleAuth::from_single(S3_KEY_ID, S3_SECRET));
-        let service = builder.build();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                let connection = ConnBuilder::new(TokioExecutor::new())
-                    .serve_connection(TokioIo::new(socket), service.clone())
-                    .into_owned();
-                tokio::spawn(connection);
-            }
-        });
+        let endpoint = s3::serve(&dir.0).await;
         let backend = Self::S3 {
             endpoint,
             prefix: "installation".into(),
@@ -172,9 +157,6 @@ impl Backend {
         }
     }
 }
-
-const S3_KEY_ID: &str = "test-key-id";
-const S3_SECRET: &str = "test-secret-access-key";
 
 impl TestStore {
     async fn on(backend: Backend) -> Arc<Self> {
@@ -296,6 +278,10 @@ impl FileStore for TestStore {
             }
             self.inner.remove(id).await
         })
+    }
+
+    fn list(&self) -> BoxFuture<'_, anyhow::Result<Vec<(String, u64)>>> {
+        self.inner.list()
     }
 }
 

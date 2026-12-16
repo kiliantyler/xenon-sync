@@ -28,6 +28,18 @@ each provider (`files_flow::sqlite_*_lifecycle`), and its SQLite backup,
 restore and upgrade cases with a separate store. The PostgreSQL cases in that test binary
 use live SQLx query validation at compile time.
 
+### Moving an installation
+
+`server/tests/migrate_flow.rs` builds a small library through the HTTP API
+and moves it with the `migrate` code: PostgreSQL with inline files to
+SQLite, SQLite with files in a directory to PostgreSQL with a bucket, a
+chain through every pair of file stores, refused moves, a damaged source file, an interrupted transfer that
+is resumed, a destination changed after the copy, and a client that connects
+to the source during the copy. After each move, an old client's snapshot,
+rules and restore points read back unchanged, its replayed uploads are
+duplicates and its revoked device stays revoked. Extra PostgreSQL databases
+are created next to the test's own and dropped at the end.
+
 ### File lifecycle fixture
 
 [file-lifecycle-v1.json](../server/tests/fixtures/file-lifecycle-v1.json)

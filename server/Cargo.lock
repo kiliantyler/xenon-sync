@@ -5012,6 +5012,7 @@ dependencies = [
  "hmac",
  "hyper-util",
  "jsonwebtoken",
+ "libc",
  "object_store",
  "rand 0.10.4",
  "reqwest",

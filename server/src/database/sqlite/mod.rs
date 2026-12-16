@@ -254,6 +254,14 @@ impl Database {
         self
     }
 
+    /// True when every migration of this server is applied.
+    pub(super) async fn is_current(&self) -> anyhow::Result<bool> {
+        let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(Some(version) == MIGRATOR.iter().next_back().map(|m| m.version))
+    }
+
     pub(super) async fn recovery_pending(&self) -> anyhow::Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT recovery_pending FROM installation WHERE singleton=1")
@@ -286,7 +294,7 @@ macro_rules! dialect {
     };
 }
 type Engine = sqlx::Sqlite;
-const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
+pub(super) const BEGIN_WRITE: &str = "BEGIN IMMEDIATE";
 #[path = "../access.rs"]
 mod access;
 #[path = "../accounts.rs"]

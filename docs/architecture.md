@@ -69,8 +69,8 @@ Rust + Axum + Tokio + SQLx with PostgreSQL or SQLite. Modules:
 - `rulesets/` — storage of encrypted selective-sync rulesets and their device
   assignments ([`protocol.md`](protocol.md) §17; the server never reads them).
 - `backup/` — scheduled, encrypted database backups, the `backup-now`,
-  `list-backups` and `restore-backup` commands, and the read-only backup status
-  for the dashboard ([`deployment.md`](deployment.md#backups)).
+  `list-backups`, `restore-backup` and `migrate` commands, and the read-only
+  backup status for the dashboard ([`deployment.md`](deployment.md#backups)).
 - `websocket/` — change-available broadcast, plus per-device push of
   send-tab frames (nothing stored).
 - `crypto/` — server-side primitives only (Argon2id hashing, HMAC/token

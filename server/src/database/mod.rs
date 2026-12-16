@@ -29,6 +29,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use uuid::Uuid;
 
+pub mod migrate;
 #[expect(
     clippy::duplicate_mod,
     reason = "shared SQLx transactions are compiled once per concrete driver"
