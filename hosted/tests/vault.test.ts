@@ -9,7 +9,7 @@ import {
   type ECDH,
 } from "node:crypto";
 import { beforeEach, expect, test, vi } from "vitest";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import { backend, ok, post, rp, signup, stored, trace, type Backend } from "./backend";
 import { sessionDigest } from "../convex/policy";
 
@@ -365,6 +365,7 @@ test("revocation ends a device's access and holds new writes until a fresh root"
   const { t, a, accountId, session, inventory } = fixture;
   const b = await fixture.join();
   const c = await fixture.join();
+  const d = await fixture.join();
   const listener = (await t.mutation(api.live.open, b.proof))!;
   // An email-code session cannot remove a device.
   const emailToken = secret();
@@ -387,10 +388,20 @@ test("revocation ends a device's access and holds new writes until a fresh root"
   expect((await t.mutation(api.sync.append, { ...a.proof, operations: [held] }))?.rejected).toEqual([
     { operationId: held.operationId, reason: "rotation_required" },
   ]);
-  // The new root reaches only the remaining device.
-  expect(await fixture.rotate(a, [a, b])).toBeNull();
+  // Labels and live tabs are content too.
+  const relabel = () => t.mutation(api.vault.describe, { ...a.proof, sealed: "{}", revision: 1 });
+  const send = async () => {
+    await t.mutation(api.live.open, d.proof);
+    return t.mutation(api.live.send, { ...a.proof, target: d.proof.deviceId, id: randomUUID(), envelope: envelope() });
+  };
+  expect(await relabel()).toBe("rotation_required");
+  expect(await send()).toBe("rotation_required");
+  // The new root reaches only the remaining devices.
+  expect(await fixture.rotate(a, [a, b, d])).toBeNull();
   const rotated = a.root;
-  expect(await fixture.rotate(a, [a])).toBe(2);
+  expect(await fixture.rotate(a, [a, d])).toBe(2);
+  expect(await relabel()).toBe("accepted");
+  expect(await send()).toBe("delivered");
   expect(a.root.equals(rotated)).toBe(false);
   expect(await t.query(api.vault.rekey, identity(b.proof))).toBeNull();
   expect((await t.mutation(api.sync.append, { ...a.proof, operations: [held] }))?.accepted).toEqual([held.operationId]);
@@ -469,6 +480,14 @@ test("a confirmed reset ends old grants and erases old records before the vault 
     nextCursor: 0,
     hasMore: false,
   });
+  // A pass left over from this or an earlier reset leaves the new vault alone.
+  expect(await t.mutation(api.sync.select, { ...proof, collections: ["bookmarks"] })).toBe(true);
+  const kept = bookmark(1);
+  expect((await t.mutation(api.sync.append, { ...proof, operations: [kept] }))?.accepted).toEqual([kept.operationId]);
+  for (const generation of [1, 2]) await t.mutation(internal.vault.erase, { accountId, generation });
+  expect((await t.query(api.sync.changes, { ...proof, cursor: 0 }))?.operations.map((op) => op.operationId)).toEqual([
+    kept.operationId,
+  ]);
 });
 
 test("reset needs a fresh passkey session", async () => {

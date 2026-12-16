@@ -87,13 +87,20 @@ export const watch = query({
 
 export const send = mutation({
   args: { ...proof, target: v.string(), id: v.string(), envelope },
-  returns: v.union(v.literal("denied"), v.literal("unavailable"), v.literal("delivered")),
+  returns: v.union(
+    v.literal("denied"),
+    v.literal("unavailable"),
+    v.literal("delivered"),
+    v.literal("rotation_required"),
+  ),
   handler: async ({ db }, { target, id, envelope, ...args }) => {
     const auth = await authenticate(db, args);
     if (!auth || target === args.deviceId || !uuid.test(target) || !uuid.test(id) || !validEnvelope(envelope, 8192))
       return "denied" as const;
     const receiver = await findDevice(db, { accountId: args.accountId, deviceId: target });
     if (!activeGrant(receiver, args.generation)) return "denied" as const;
+    // Encryption §10.2: no new content under a root a removed device still holds.
+    if (auth.account.rotate) return "rotation_required" as const;
     const row = await channel(db, args.accountId, target);
     if (!row || !active(row, receiver) || (await pending(db, row))) return "unavailable" as const;
     await db.patch(row._id, {

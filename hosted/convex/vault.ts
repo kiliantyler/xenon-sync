@@ -218,7 +218,7 @@ export const reset = internalMutation({
       reset: undefined,
       erasing: true,
     });
-    await scheduler.runAfter(0, internal.vault.erase, { accountId: account.accountId });
+    await scheduler.runAfter(0, internal.vault.erase, { accountId: account.accountId, generation });
     return generation;
   },
 });
@@ -227,11 +227,15 @@ const batch = 64;
 
 // The resumable erasure path: delete the account's encrypted records in
 // bounded passes, then release their usage. Retired bytes count against
-// capacity until they are physically gone.
+// capacity until they are physically gone. Each pass is bound to the
+// generation that started it, so a pass left over from an earlier reset
+// never touches a later one or a vault claimed since.
 export const erase = internalMutation({
-  args: { accountId: v.string() },
+  args: { accountId: v.string(), generation: v.number() },
   returns: v.null(),
-  handler: async ({ db, scheduler }, { accountId }): Promise<null> => {
+  handler: async ({ db, scheduler }, { accountId, generation }): Promise<null> => {
+    const account = await findAccount(db, accountId);
+    if (!account?.erasing || account.generation !== generation) return null;
     const scans = [
       () =>
         db
@@ -268,12 +272,10 @@ export const erase = internalMutation({
       const rows = await scan();
       for (const row of rows) await db.delete(row._id);
       if (rows.length === batch) {
-        await scheduler.runAfter(0, internal.vault.erase, { accountId });
+        await scheduler.runAfter(0, internal.vault.erase, { accountId, generation });
         return null;
       }
     }
-    const account = await findAccount(db, accountId);
-    if (!account?.erasing) return null;
     await adjustUsage(db, accountId, -account.usedBytes, -(account.reservedBytes ?? 0), -(account.receiptSlots ?? 0));
     await db.patch(account._id, { head: undefined, floor: undefined, erasing: undefined });
     return null;
@@ -503,10 +505,11 @@ export const rekey = query({
 // Set the sealed account profile (nickname and appearance), or a device's label.
 export const describe = mutation({
   args: { ...proof, target: v.optional(v.string()), sealed: v.string(), revision: v.number() },
-  returns: v.union(v.literal("accepted"), v.literal("conflict"), v.literal("denied")),
+  returns: v.union(v.literal("accepted"), v.literal("conflict"), v.literal("denied"), v.literal("rotation_required")),
   handler: async ({ db }, { target, sealed: text, revision, ...args }) => {
     const auth = await authenticate(db, args);
     if (!auth || !sealed(text)) return "denied" as const;
+    if (auth.account.rotate) return "rotation_required" as const;
     const row = target === undefined ? null : await findDevice(db, { accountId: args.accountId, deviceId: target });
     if (target !== undefined && !row) return "denied" as const;
     if (revision !== ((row ? row.label : auth.account.profile)?.revision ?? 0) + 1) return "conflict" as const;

@@ -956,7 +956,8 @@ cannot tell whether the grant was opened.
 A trusted device or a passkey session can remove a device. A session
 opened by an email code cannot. Removal deletes the grant and live
 listener. The removed device's uncollected approvals become unusable, and
-new writes return `rotation_required` until a remaining client rotates. The
+new operations, labels and live tabs return `rotation_required` until a
+remaining client rotates. The
 rotating client sends, at the old generation, one wrap of a fresh root per
 active device, sealed to that device's identity key, a new kit and
 optionally a keyring that seals earlier roots under the new one. The
@@ -981,8 +982,8 @@ removes every grant, listener, pairing, kit, keyring and profile,
 increments the generation, marks the account erasing and schedules
 erasure. Erasure deletes the account's operations, receipts, object
 ledgers, snapshots, earlier layers and charges in bounded, resumable
-passes. Their usage stays charged until the last pass releases it and
-resets the cursor. The vault cannot be claimed again before then.
+passes bound to the reset's generation. Their usage stays charged until the
+last pass releases it and resets the cursor. The vault cannot be claimed again before then.
 Planned account deletion reuses this erasure.
 
 ### 10.2 Changes of trust

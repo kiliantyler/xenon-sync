@@ -1699,7 +1699,7 @@ false or `denied`.
 | `vault:revoke` | Proof and `target` device ID | True if it existed. Requires rotation before new writes. |
 | `vault:rotate` | Proof, `wraps` (`deviceId`, `wrap`) for exactly the active devices, a new `kit` and optional `keyring` | The new generation, or null if the set, kit or generation is wrong. |
 | `vault:rekey` (query) | `accountId`, `deviceId` and `token`, no generation | `generation`, this device's `wrap` and any `keyring`, after a rotation. |
-| `vault:describe` | Proof, optional `target` device, `sealed` and `revision` | `accepted`, `conflict` unless `revision` is exactly one more, or `denied`. Without `target`, sets the account profile. |
+| `vault:describe` | Proof, optional `target` device, `sealed` and `revision` | `accepted`, `conflict` unless `revision` is exactly one more, `rotation_required`, or `denied`. Without `target`, sets the account profile. |
 
 Pairing hints come from `vault:pending`. A decision never travels in a hint.
 After a lost `vault:approve` reply, read `vault:pending` again. After a
@@ -1707,7 +1707,9 @@ lost `vault:collect` reply, call it again: `expired` means it was consumed,
 so check the device secret and pair again if needed. After `vault:rotate`
 with an unknown outcome, call `vault:rekey`. While `vault` is `rotate`,
 `sync:append` rejects new writes with `rotation_required`, and identical
-replays still return `duplicate`.
+replays still return `duplicate`. `vault:describe` and `live:send` also
+return `rotation_required`. A reset's erasure passes are bound to its
+generation, so a pass left over from an earlier reset changes nothing.
 
 #### Hosted collection scope
 
@@ -1924,7 +1926,8 @@ and the §12.5 `envelope` with at most 8,192 ciphertext characters. Send
 only on a live connection. Never enqueue a send for later transmission
 or retry it on an ambiguous outcome. A foreign, revoked or invalid target
 returns `denied`. An absent, expired or full listener returns
-`unavailable`. A successful write returns `delivered`. The encrypted
+`unavailable`. After a device removal and before rotation, it returns
+`rotation_required`. A successful write returns `delivered`. The encrypted
 frame expires after 30 seconds at most, even if the listener renews.
 `live:take` with the current listener checks both grants and consumes the
 frame atomically, returning `{id, fromDeviceId, envelope}` or null. Apply
