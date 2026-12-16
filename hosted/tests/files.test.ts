@@ -163,7 +163,7 @@ async function staged(t: Backend, proof: Proof, size = 150) {
   return {
     id,
     bytes,
-    begin: () => t.mutation(api.points.begin, declaration),
+    begin: () => t.mutation(api.points.begin, { ...declaration, ...proof }),
     send: (index: number, data: Uint8Array = part(index)) =>
       t.action(api.points.chunk, { ...proof, id, index, bytes: Uint8Array.from(data).buffer }),
     publish: () => t.action(api.points.publish, { ...proof, id }),
@@ -262,6 +262,23 @@ test("a device revoked during its upload publishes nothing", async () => {
   expect((await t.query(api.points.list, a))?.points).toEqual([]);
 });
 
+test("an upload open across a rotation starts over at the new generation", async () => {
+  const t = backend();
+  const { a, b } = await accounts(t);
+  const point = await staged(t, a);
+  await point.begin();
+  expect(await point.send(0)).toBe("stored");
+  const token = () => randomBytes(32).toString("base64url");
+  a.generation = (await t.mutation(api.vault.rotate, {
+    ...a,
+    wraps: [a, b].map(({ deviceId }) => ({ deviceId, wrap: token() })),
+    kit: { kitId: token(), verifier: hexOf(randomBytes(32)), wrap: token() },
+  }))!;
+  expect(await point.begin()).toMatchObject({ published: false, missing: [0, 1, 2] });
+  for (const index of [0, 1, 2]) expect(await point.send(index)).toBe("stored");
+  expect(await point.publish()).toBe("published");
+});
+
 test("a full budget evicts the oldest automatic points first and never a pinned one", async () => {
   vi.stubEnv("XENON_ACCOUNT_POINT_BYTES", "300");
   vi.stubEnv("XENON_PINNED_POINTS", "2");
@@ -326,6 +343,13 @@ test("a scheduled point is made once per interval across devices, a manual point
   const { a, b } = await accounts(t);
   expect(await upload(t, a, randomBytes(40), v7(), "scheduled")).toBe("published");
   expect(await upload(t, b, randomBytes(40), v7(), "scheduled")).toBe("restore_point_recent");
+  vi.advanceTimersByTime(20 * 3_600_000 + 1000);
+  // An open scheduled upload holds the interval before it publishes.
+  const open = { ...b, id: v7(), kind: "scheduled" as const, bookmarkCount: 1, encryptionVersion: 1, size: 40 };
+  expect(await t.mutation(api.points.begin, { ...open, sha256: hexOf(randomBytes(40)) })).toMatchObject({
+    published: false,
+  });
+  expect(await upload(t, a, randomBytes(40), v7(), "scheduled")).toBe("restore_point_recent");
   expect(await upload(t, b, randomBytes(40), v7(), "manual")).toBe("published");
   vi.advanceTimersByTime(20 * 3_600_000 + 1000);
   expect(await upload(t, b, randomBytes(40), v7(), "scheduled")).toBe("published");

@@ -142,6 +142,10 @@ export const begin = mutation({
       return "invalid";
     if (auth.account.rotate) return "rotation_required";
     const now = Date.now();
+    // An expired stage, or one opened before a rotation, can never publish.
+    for (const stale of await filesOf(db, accountId, false).take(batch))
+      if (stale.expiresAt <= now || stale.generation !== generation)
+        await retire(db, stale, Math.min(stale.expiresAt, now));
     const existing = await findFile(db, accountId, id);
     if (existing && (existing.published || existing.expiresAt > now)) {
       const same =
@@ -152,18 +156,17 @@ export const begin = mutation({
       if (!same) return "conflict";
       return { published: existing.published, chunkBytes: existing.chunkBytes, missing: await missing(db, existing) };
     }
-    for (const stale of await filesOf(db, accountId, false).take(batch))
-      if (stale.expiresAt <= now) await retire(db, stale, stale.expiresAt);
     const points = await filesOf(db, accountId, true).take(maxPoints());
+    const pending = await stages(db, accountId);
+    // An open scheduled upload counts, so two devices cannot both start one.
     if (
       kind === "scheduled" &&
-      points.some((p) => p.point.kind === "scheduled" && p.point.createdAt > now - scheduledMs)
+      [...points, ...pending].some((p) => p.point.kind === "scheduled" && p.point.createdAt > now - scheduledMs)
     )
       return "restore_point_recent";
     const unpinned = points.filter((p) => !p.point.pinned);
     const kept = (auth.account.fileBytes ?? 0) - total(unpinned);
     if (kept + size > budget || points.length - unpinned.length >= maxPoints()) return "restore_point_limit";
-    const pending = await stages(db, accountId);
     if (pending.length >= liveStages || kept + total(pending) + size > budget) return "upload_pending";
     const capacity = await db.query("capacity").unique();
     if (!capacity || available(capacity, globalBytes()) < size) return "storage_quota_exceeded";

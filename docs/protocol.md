@@ -1897,12 +1897,14 @@ every call, including each chunk.
 `conflict` when the ID already holds a different point or another device's
 upload, `rotation_required` while a removal awaits rotation,
 `restore_point_recent` for a second `scheduled` point within 20 hours,
+published or still uploading,
 `restore_point_limit` when the point cannot fit even after evicting every
 unpinned point, `upload_pending` when two uploads are already open or the
 budget is held by open uploads, and `storage_quota_exceeded` at the
 deployment's capacity. A stage reserves its declared size for one hour. An
 expired stage reserves nothing and cannot publish. Retry with the same `id`
-to resume: `missing` lists what is left. Publishing rechecks the grant and
+to resume: `missing` lists what is left. A stage opened before a rotation is retired
+and the same `id` starts over at the new generation. Publishing rechecks the grant and
 generation and evicts the oldest unpinned points, automatic kinds before
 manual, to make room. A reservation never evicts.
 
