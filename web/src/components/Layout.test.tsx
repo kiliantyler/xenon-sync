@@ -5,7 +5,7 @@ import {
   createRouter,
   Outlet,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -101,6 +101,38 @@ describe("Layout shell and route error boundary", () => {
       });
     } finally {
       lockVault();
+    }
+  });
+
+  it("returns focus into the mobile sidebar when the Command menu opened over it closes", async () => {
+    const user = userEvent.setup();
+    const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === "(width < 48rem)",
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+
+    try {
+      renderApp("/");
+
+      await user.click(await screen.findByRole("button", { name: "Toggle sidebar" }));
+      const sheet = await screen.findByRole("dialog", { name: "Dashboard navigation" });
+      const devicesLink = within(sheet).getByRole("link", { name: "Devices" });
+      devicesLink.focus();
+
+      await user.keyboard("{Control>}k{/Control}");
+      expect(await screen.findByPlaceholderText("Jump to a page or action…")).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(devicesLink).toHaveFocus();
+      });
+    } finally {
+      matchMedia.mockRestore();
     }
   });
 
