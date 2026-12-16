@@ -1,10 +1,21 @@
 # Xenon Sync Privacy Policy
 
-_Last updated: 2026-11-22_
+_Last updated: 2026-12-16_
 
-Xenon Sync is a self-hosted browser extension. There is no Xenon Sync-operated
-service, and the developer does not collect, receive, or have access to any
-of your data.
+Xenon Sync runs in two ways, and this policy covers both:
+
+- **Self-hosted:** a Xenon Sync server you run yourself, or that someone you
+  trust runs. Its operator holds your data. The Xenon Sync developers receive
+  nothing from it.
+- **Managed Xenon Account:** the account service the Xenon project runs at
+  `account.xenonbrowser.com` on [the providers below](#providers-of-the-managed-service).
+  It is not open for public registration yet. Provider retention periods
+  marked _to be confirmed_ are checked in a live review before it opens, and
+  this policy will name them then.
+
+Either way your bookmarks, history and tabs are encrypted on your devices
+before they leave them. Whoever runs the service stores ciphertext it cannot
+read, plus the metadata each section below lists.
 
 ## What the extension accesses, and why
 
@@ -22,19 +33,22 @@ of your data.
 
 ## Where your data goes
 
-The extension only ever communicates with the server address **you**
-configure — a Xenon Sync server that you run yourself (or that someone you
-trust runs). It never sends data to the developer, to any Xenon Sync-operated
-service (none exists), or to any third party.
+The extension only ever communicates with the service **you** select: the
+address of a self-hosted server you enter, or the managed Xenon Account
+service. It never sends data to the developers or to any other third party,
+and it contains no analytics.
 
 With encryption enabled (the default for any real deployment, see
 [`docs/encryption.md`](docs/encryption.md)), your bookmarks, history, and tab
-data are encrypted on your device before being sent, and your configured
-server only ever stores ciphertext it cannot read.
+data are encrypted on your device before being sent, and the service only
+ever stores ciphertext it cannot read.
 
-## What your server stores
+## What a self-hosted server stores
 
-The server you configure stores the following in its PostgreSQL database:
+A self-hosted server stores the following in its PostgreSQL or SQLite
+database, and the encrypted snapshot and restore point bytes in the same
+database, a directory or an S3-compatible bucket its operator chose
+([file storage](docs/deployment.md#file-storage)):
 
 - **Account:** your email address, a hash of a sign-in key derived from your
   password (never the password itself), the key-derivation salt and
@@ -75,10 +89,10 @@ The server you configure stores the following in its PostgreSQL database:
   changes, linked to your account and device. Entries are kept for 90 days by
   default (`AUDIT_LOG_RETENTION_SECS`).
 
-## Data retention and deletion
+## Self-hosted retention and deletion
 
-Data lives in the PostgreSQL database of the server you configured, under
-your control.
+Data lives in the database and file store of the server you configured,
+under its operator's control.
 
 **Deleting your account.** You can delete your account at any time, yourself:
 in the web dashboard under **Security → Danger zone** (you confirm with your
@@ -101,9 +115,73 @@ that device on the server (when it can be reached) and deletes the extension's
 local data for it. Uninstalling the extension also deletes its local on-device
 storage (settings and sync cache) immediately.
 
+## What the managed service stores
+
+The managed service has no password and never receives your keys, your
+recovery kit or anything it could decrypt your data with. Its records,
+named as in [`hosted/convex/schema.ts`](hosted/convex/schema.ts):
+
+| Record | What it holds | Readable by the service | Kept until |
+| --- | --- | --- | --- |
+| `accounts` | A random account ID, usage counters, the encrypted account profile and recovery kit wrap, earlier keys sealed under the current one | Counters and IDs only | You delete the account |
+| `passkeys` | Each passkey's credential ID hash, public key and signature counter | Yes, none of it secret | You remove the passkey or delete the account |
+| `challenges` | A hash of a one-time passkey challenge | Yes | 2 minutes |
+| `sessions` | A hash of a sign-in session handle and how it was opened | Yes | 15 minutes, or sign-out |
+| `emails` | A keyed fingerprint of your verified email address, never the address | Only whether an address matches | You remove email or delete the account |
+| `emailChallenges` | A hash of a one-time email code and the address's fingerprint | Yes | 10 minutes |
+| `devices` | Random device IDs, public keys, key verifiers, the collections each syncs, an encrypted device name | Everything but the name | You remove the device or delete the account. Its access ends 400 days after it joined |
+| `pairings` | A pending device request: random IDs, public keys and the sealed grant | Not the grant | 5 minutes |
+| `listeners` | Which of your devices is connected now, and a sent tab waiting for it, encrypted | Not the tab | About 30 seconds after the device disconnects |
+| `operations`, `objects`, `snapshots`, `earlierLayers` | Your encrypted bookmarks, tabs, settings and rules, with each change's random IDs, type, order and the device that made it | Not the content | Replaced by newer changes, or you delete the account |
+| `receipts`, `charges` | Fingerprints of accepted changes, so a retry is not applied twice, and the bytes each one counts against your quota | Yes, no content | You delete the account |
+| `files`, `chunks` | Encrypted restore points: their kind, size, bookmark count, digest, pinned flag and dates, and the bytes in Convex File Storage | Not the bookmarks | 90 days unless pinned or your newest, your removal, or account deletion |
+| `cleanup`, `scans` | Storage IDs of bytes waiting for removal, and the sweep's progress | Yes, no content | Removed |
+| `fences` | Random IDs of deleted accounts, removed devices, replaced kits and reset accounts, so a restored backup cannot bring them back | Yes | 35 days, the backup retention |
+| `windows`, `capacity` | Request counts per minute and service-wide totals, with no account in them | Yes | 1 minute, or kept as totals |
+| `metrics`, `reports` | Daily totals, such as accounts created or changes accepted, with no account, device or time finer than the day | Yes | 14 days |
+
+**Residual metadata.** Encryption hides content, not activity. The service
+can see when each of your devices connects and writes, how many changes and
+bytes it sends, which device approved another, and the size and dates of
+restore points. It never sees bookmark titles, addresses, history, tab
+contents, device names or your email address in readable form.
+
+**Optional email.** If you add an email address for sign-in codes, the
+service keeps only a keyed fingerprint of it. To send a code, it passes the
+address to Resend in that request and keeps nothing else of it. The message
+is plain text with the code and no links.
+
+**Deleting your account.** In the account portal, deletion stops every
+sign-in and device of the account at once. Background passes then erase
+everything in the table above that belongs to it. The encrypted restore
+point bytes go an hour after their record, so a download already under way
+can finish. Removing a device or passkey removes its records the same way. Restricted operator backups keep a
+copy until they expire after 35 days. A restored backup deletes the account
+again before the service accepts traffic
+([incidents and restore](docs/deployment.md#incidents-and-restore)).
+
+## Providers of the managed service
+
+What the service does with your data is described above. These providers
+process it on the service's behalf, under their own terms:
+
+| Provider | What it processes | Its own retention |
+| --- | --- | --- |
+| [Convex](https://www.convex.dev/legal/privacy) | Runs the account service and stores every record above, including the encrypted files, and its backups | Backups: 35 days. Request logs: _to be confirmed_ |
+| [Vercel](https://vercel.com/legal/privacy-policy) | Serves the account portal's and status page's files. Account requests go straight to Convex | Request logs: _to be confirmed_ |
+| [Resend](https://resend.com/legal/privacy-policy) | Receives your address and the code to deliver a sign-in email, only if you use email | Message logs: _to be confirmed_ |
+| [PostHog](https://posthog.com/privacy) | Receives the daily totals described under [Analytics](#analytics-and-tracking) | _To be confirmed_ |
+
+## The status page
+
+`status.xenonbrowser.com` is a static page about the managed service. It
+sets no cookies, loads nothing from another site and runs no analytics. Its
+only stored value is the light or dark theme you pick, kept in your browser.
+
 ## Analytics and tracking
 
-None. The extension contains no analytics, telemetry, crash reporting, or
+The extension, the dashboard, the account portal, the status page and a
+self-hosted server contain no analytics, telemetry, crash reporting or
 advertising code of any kind.
 
 The managed account service counts what it does (for example accounts
@@ -114,6 +192,13 @@ network address, URL, title or exact time. Totals are rounded down to tens,
 so a total below 10 is never sent, and nothing is sent while the service has
 fewer than 10 accounts. See
 [`docs/analytics.md`](docs/analytics.md) for every name it sends.
+
+## Running without the managed service
+
+A self-hosted server needs none of the managed service's providers. It
+never contacts the managed Xenon Account service, Convex, Vercel, Resend or
+PostHog, and its dashboard loads only from the server itself. The extension
+connected to it talks only to that server.
 
 ## Changes to this policy
 

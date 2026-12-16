@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # Runs docs/installation.md's quick start against the built image
 # (`docker buildx bake`) on throwaway volumes: refused volumes and settings,
-# first start and health, data that survives recreation, closed
-# registration, a missing key, backup and restore into a fresh volume, a
-# WebSocket through an HTTPS proxy, and the dashboard's assets with every
-# other host unreachable. Needs Docker, curl, jq and the pnpm workspace
-# installed (for the browser). Leaves nothing behind.
+# first start and health, an encrypted bookmark that survives recreation and
+# an upgrade, closed registration, a missing key, backup and restore into a
+# fresh volume, a WebSocket through an HTTPS proxy, the dashboard's assets
+# with every other host unreachable, and no managed service anywhere in the
+# image. Needs Docker, curl, jq and the pnpm workspace installed (for the
+# browser). Leaves nothing behind.
 #
 #   standalone/check.sh [screenshot directory]
+#
+# XENON_SYNC_IMAGE names the image to check (default xenon-sync:local).
+# XENON_SYNC_PREVIOUS_IMAGE, when set, starts the installation on that image
+# first, so recreating it on the checked one is the documented upgrade.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-image=xenon-sync:local
+image=${XENON_SYNC_IMAGE:-xenon-sync:local}
+export XENON_SYNC_IMAGE=$image
+previous=${XENON_SYNC_PREVIOUS_IMAGE:-}
 project=xenon-sync-check-$$
 export XENON_SYNC_PORT=${XENON_SYNC_PORT:-18080}
 port=$XENON_SYNC_PORT
@@ -92,7 +99,7 @@ refused "not writable" "a volume the server cannot write" -v "$spare:/data"
 refused "Leave DATABASE_URL unset" "another database" -e DATABASE_URL=postgres://xenonsync:secret@db/xenonsync
 
 # --- first start -----------------------------------------------------------
-compose up -d --quiet-pull
+XENON_SYNC_IMAGE=${previous:-$image} compose up -d --quiet-pull
 ready "$base"
 container=$(compose ps -q xenon-sync)
 for _ in $(seq 60); do
@@ -113,7 +120,10 @@ register='{"email":"'"$email"'","authKey":"'"$auth_key"'","kdfSalt":"AAECAwQFBgc
 call -X POST "$api/auth/register" -d "$register" >/dev/null
 token=$(call -X POST "$api/devices/register" -d '{"email":"'"$email"'","authKey":"'"$auth_key"'","name":"Laptop"}' | jq -r .accessToken)
 operation=$(uuid)
-call -X POST "$api/sync/operations" -H "authorization: Bearer $token" -d '{"operations":[{"operationId":"'"$operation"'","deviceSequence":1,"lamportTimestamp":1,"objectType":"bookmark","objectId":"'"$(uuid)"'","operationType":"create","encryptionVersion":1,"payload":{"ciphertext":"sealed"}}]}' >/dev/null
+# The cross-client fixture's encrypted bookmark, as the extension made it.
+bookmark=$(jq -c '.bookmark | {objectType, objectId, operationType, payload: .envelope}' "$root/web/src/vault/fixtures/extension-vectors.json")
+call -X POST "$api/sync/operations" -H "authorization: Bearer $token" \
+    -d "$(jq -c --arg id "$operation" '{operations: [{operationId: $id, deviceSequence: 1, lamportTimestamp: 1, encryptionVersion: 1} + .]}' <<<"$bookmark")" >/dev/null
 point=$(uuid)
 call -X POST "$api/restore-points" -H "authorization: Bearer $token" -d '{"id":"'"$point"'","kind":"manual","bookmarkCount":1,"encryptionVersion":1,"codec":"deflate-raw","envelope":{"v":2,"keyVersion":1,"alg":"A256GCM","nonce":"AAAAAAAAAAAAAAAA","ciphertext":"sealed-point"}}' >/dev/null
 call -X PATCH "$api/sync/settings" -H "authorization: Bearer $token" -d '{"restorePointsAutomatic":false}' >/dev/null
@@ -128,17 +138,23 @@ kept() {
 state() {
     local token=$1
     jq -cn --argjson changes "$(call "$api/sync/changes?cursor=0" -H "authorization: Bearer $token")" \
-        --argjson kept "$(kept "$token")" '$kept + {operations: [$changes.operations[].operationId]}'
+        --argjson kept "$(kept "$token")" '$kept + {operations: [$changes.operations[] | {operationId, objectType, objectId, operationType, payload}]}'
 }
 before=$(state "$token")
-[ "$(jq -c .operations <<<"$before")" = "[\"$operation\"]" ] || die "upload: $before"
+[ "$(jq -c '.operations[].operationId' <<<"$before")" = "\"$operation\"" ] || die "upload: $before"
+node "$root/standalone/open-bookmark.mjs" "$(jq -c '.operations[0]' <<<"$before")" >/dev/null || die "the stored bookmark does not open"
+pass "a device syncs the encrypted bookmark fixture, and it opens with the fixture's key"
 
-# --- recreation ----------------------------------------------------------------
+# --- recreation, and the upgrade when a previous image is given ---------------------
 compose up -d --force-recreate
 ready "$base"
 [ "$(state "$token")" = "$before" ] || die "after recreation: $(state "$token")"
 call -X POST "$api/auth/login" -d '{"email":"'"$email"'","authKey":"'"$auth_key"'"}' >/dev/null
-pass "recreation keeps the account, device token, records, files and settings"
+if [ -n "$previous" ]; then
+    pass "upgrading from $previous keeps the account, device token, bookmark, files and settings"
+else
+    pass "recreation keeps the account, device token, bookmark, files and settings"
+fi
 
 # --- closed registration ----------------------------------------------------------
 ALLOW_REGISTRATION=false compose up -d
@@ -186,7 +202,10 @@ ready "http://127.0.0.1:$((port + 1))"
 api=http://127.0.0.1:$((port + 1))/api/xenon/v1
 token=$(call -X POST "$api/devices/register" -d '{"email":"'"$email"'","authKey":"'"$auth_key"'","name":"Restored"}' | jq -r .accessToken)
 snapshot=$(call "$api/sync/snapshot" -H "authorization: Bearer $token")
-jq -e --arg ciphertext sealed '[.. | .ciphertext? // empty] | index($ciphertext)' <<<"$snapshot" >/dev/null || die "restored records: $snapshot"
+restored_bookmark=$(jq -c --argjson b "$bookmark" '[.. | objects | select(.objectId? == $b.objectId and .payload?)][0] // empty' <<<"$snapshot")
+[ -n "$restored_bookmark" ] || die "restored records: $snapshot"
+node "$root/standalone/open-bookmark.mjs" "$(jq -c --argjson b "$bookmark" '$b + {payload: .payload}' <<<"$restored_bookmark")" >/dev/null ||
+    die "the restored bookmark does not open"
 [ "$(kept "$token")" = "$(jq -c 'del(.operations)' <<<"$before")" ] || die "restored point or settings: $(kept "$token")"
 pass "a backup restores into a fresh volume"
 api=$base/api/xenon/v1
@@ -221,3 +240,13 @@ pass "the HTTPS proxy forwards the WebSocket and the HSTS header"
 # --- dashboard assets ------------------------------------------------------------------
 node "$root/standalone/check-assets.mjs" "$base" "$shots" >/dev/null || die "dashboard assets"
 pass "dashboard styles, fonts and images load from the origin alone; the design manifest matches the pin"
+
+# --- independence from the managed service ------------------------------------------
+# Nothing in the image knows where the managed service, its providers or the
+# aggregate reporting live, so the server and dashboard cannot reach them.
+# (The dashboard shares translations with the account portal, so provider
+# names appear; their hosts must not.)
+managed=$(docker run --rm --entrypoint sh "$image" -c \
+    'grep -a -o -i -h -E "([a-z0-9-]+\.)*(convex\.(cloud|site|dev)|posthog\.com|resend\.(com|dev)|vercel\.(com|app)|xenonbrowser\.com)" -r /app /usr/local/bin 2>/dev/null | sort -u' || true)
+[ -z "$managed" ] || die "the image names a managed service: $managed"
+pass "the image names no managed Xenon service, Convex, Vercel, Resend or PostHog host"

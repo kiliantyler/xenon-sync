@@ -144,6 +144,51 @@ same release. `pnpm --dir web run design:check` builds the portal and serves
 it under `vercel.json` against a synthetic account service and a synthetic
 installed client, so the configuration is checked without a deployment.
 
+### Status page
+
+`https://status.xenonbrowser.com` reports sign-in, synchronization, storage
+and email delivery for the managed service. It is static: each Vercel
+deployment runs the checks once and bakes the result into the page and
+`/status.json`, so readers never touch the account service and the page
+stays up while Convex or the portal is down. It loads nothing from another
+origin and runs no analytics.
+
+1. Create a second Vercel project for the repository with `web/status` as
+   its root directory. [`web/status/vercel.json`](../web/status/vercel.json)
+   installs the workspace, runs `pnpm run build:status` and sets the
+   security headers. Leave Web Analytics, Speed Insights and the toolbar off.
+2. Set `XENON_STATUS_CHECKS` to a JSON list of HTTPS checks, each naming its
+   component (`sign-in`, `sync`, `storage` or `email`). A check passes on a
+   2xx answer within ten seconds. The feed keeps only pass or fail and the
+   time: never the address, error or answer. For example, to check the
+   deployment's version query for sign-in and synchronization:
+
+   ```json
+   [
+     {"component": "sign-in", "url": "https://<deployment>.convex.cloud/api/query", "method": "POST", "body": {"path": "version:version", "args": {}, "format": "json"}},
+     {"component": "sync", "url": "https://<deployment>.convex.cloud/api/query", "method": "POST", "body": {"path": "version:version", "args": {}, "format": "json"}}
+   ]
+   ```
+
+   A component with no check shows **Unknown** unless an incident covers it.
+3. Refresh it by redeploying: create a Vercel deploy hook and call it on a
+   schedule shorter than 15 minutes. A page whose feed is older than that
+   tells readers it is out of date.
+
+Post incidents and their updates in
+[`web/status/incidents.json`](../web/status/incidents.json) and merge them to
+`main`, which redeploys the page. Each incident has an `id` slug, a `title`,
+an `impact` (`degraded` or `outage`), its `components` and `updates` (`at`
+in UTC, `state` of `investigating`, `identified`, `monitoring` or
+`resolved`, and a `message`). An open incident raises its components to its
+impact. Resolved ones stay listed for 14 days. The build refuses an
+incident that names an email address, identifier, network address, link or
+anything like a key, so write in general terms. `pnpm --dir web run
+build:status` builds the page locally into `web/status/dist`.
+
+Publishing the page, its DNS and its refresh schedule are launch decisions,
+like opening registration.
+
 ### Incidents and restore
 
 A user's restore point is encrypted bookmark content that only the user's
@@ -223,20 +268,38 @@ Keep traffic closed until each of these is recorded:
   account, its fence present, no cleanup backlog after the next sweep;
 - the provider's log retention and access, checked separately from storage.
 
-## Quick start (Docker Compose)
+## Topology and where data lives
 
-**Existing deployments:** follow [Updating and backups](installation.md#updating-and-backups)
-and stop there. Running a source build after a prebuilt upgrade can replace
-the selected release and run migrations from another checkout.
+To install, follow the [installation guide](installation.md): its
+[quick start](installation.md#quick-start-one-container-with-sqlite) for one
+container with SQLite, or [options A to E](installation.md#1-run-the-server)
+for the PostgreSQL Compose stack. An existing deployment follows
+[Updating and backups](installation.md#updating-and-backups) and keeps its
+deployment method.
 
-**New deployments:** [configure the stack](installation.md#configure-the-secrets-options-a-to-d)
-and choose [prebuilt images](#deploying-prebuilt-images-portainer-etc) or
-[a source build](installation.md#b-docker-compose-built-from-source).
+A self-hosted installation is one Rust server process with one database and
+one file store, behind your TLS proxy:
 
-This starts three services: `postgres`, `server` (Rust API, internal-only —
-see below), and `web` (the React dashboard, port 5173 by default). Database
-migrations run automatically on server startup (`sqlx::migrate!`, versioned
-under `server/migrations/`).
+| | One container (`docker-compose.standalone.yml`) | Compose stack (`docker-compose.yml`, `docker-compose.prod.yml`) |
+| --- | --- | --- |
+| Database | SQLite in `/data` on the `xenon-sync-data` volume | PostgreSQL 16 on the `xenonsync_postgres_data` volume |
+| Encrypted snapshots and restore points | Files in `/data/files` | Rows in the database (`FILE_STORAGE=database`), unless [set otherwise](#file-storage) |
+| Signing and backup keys | Created in `/data/secrets` | Your `.env` or stack settings |
+| Scheduled backups | `/data/backups` | The `xenon-backup` volume, once `BACKUP_ENCRYPTION_KEY` is set |
+| Ingress | The container on `127.0.0.1:8080` | `web` on `WEB_PORT` (5173) |
+
+An **operator backup** is the database and file store at one moment, for
+recovering the whole server ([Backups](#backups)). A user's **restore point**
+is an encrypted copy of their bookmarks that their browsers make and roll
+back to, and their **recovery code** is the only way back into an account
+after a forgotten password. Neither replaces the other: a server backup
+cannot open an account, and a restore point does not survive losing the
+server.
+
+For the Compose stack, database migrations run automatically on server
+startup (`sqlx::migrate!`, versioned under `server/migrations/`), and three
+services start: `postgres`, `server` (Rust API, internal-only — see below),
+and `web` (the React dashboard, port 5173 by default).
 
 > **HTTPS is required for anything but localhost.** The dashboard's session
 > cookies are `Secure`, so a browser will not keep you signed in over plain

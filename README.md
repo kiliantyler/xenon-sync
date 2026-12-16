@@ -16,7 +16,10 @@ desktop (159+).
   never leaves your devices.
 - **Multi-device.** Connect any number of browsers; manage them from the web
   dashboard.
-- **Simple to run.** One `docker compose up`.
+- **Simple to run.** One container, or a Compose stack with PostgreSQL.
+- **Independent.** A self-hosted server needs no Xenon account and never
+  contacts the managed Xenon Account service, Convex, Vercel, Resend or
+  PostHog. See [managed or self-hosted](docs/installation.md#managed-or-self-hosted).
 
 Passwords, cookies and site sessions are **not** synced.
 
@@ -50,18 +53,18 @@ connecting the extension.
 
 | Document | Contents |
 |----------|----------|
-| [Installation](docs/installation.md) | Server setup, account, extension, configuration, updates and backups |
+| [Installation](docs/installation.md) | The self-hosting guide: requirements, server setup, HTTPS, account, extension, configuration, updates and backups |
 | [Usage](docs/usage.md) | Extension popup, restore points, rulesets, web dashboard, passwords |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
 | [Limitations](docs/limitations.md) | Known limits |
-| [Deployment](docs/deployment.md) | Operating a server: proxy, config reference, backups, migrations |
+| [Deployment](docs/deployment.md) | Operating a server: topology, proxy, config reference, backups, moving an installation; the managed service and its [status page](docs/deployment.md#status-page) |
 | [Architecture](docs/architecture.md) | Components, data flow, topology |
 | [Protocol](docs/protocol.md) | Sync protocol and REST/WebSocket API |
 | [Encryption](docs/encryption.md) | Key hierarchy and encryption envelope |
 | [Security](docs/security.md) | Threat model and hardening |
 | [Firefox](docs/firefox.md) · [Safari](docs/safari.md) | Browser-specific notes |
 | [Releasing](docs/releasing.md) | Release process (maintainers) |
-| [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md) · [Accessibility](ACCESSIBILITY.md) | |
+| [Privacy](PRIVACY.md) (data inventory, managed and self-hosted) · [Changelog](CHANGELOG.md) · [Accessibility](ACCESSIBILITY.md) | |
 
 ## Contributing
 
