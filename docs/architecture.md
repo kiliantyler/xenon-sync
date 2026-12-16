@@ -200,8 +200,8 @@ can be advertised.
 | --- | --- | --- | --- | --- |
 | Hosted, managed | Convex | Convex File Storage | Convex subscriptions | [Accounts and replication](protocol.md#hosted-replication-api), enrollment and files planned |
 | Custom, single Rust instance | PostgreSQL | Same database | WebSocket | Current default |
-| Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Planned |
-| Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Planned |
+| Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Current |
+| Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Current |
 | Custom, single Rust instance | SQLite | Same database | WebSocket | Supported |
 | Custom, single Rust instance | SQLite | Filesystem | WebSocket | Planned |
 | Custom, single Rust instance | SQLite | S3-compatible | WebSocket | Planned |
@@ -214,10 +214,12 @@ of the client contract. The managed service needs no Rust process or SQL
 adapter. The custom service needs no managed dependency.
 
 `FILE_STORAGE` names the file provider and `DATABASE_URL` the database.
-Neither is derived from the other. This tree ships the `database` provider.
-`server/src/files.rs` holds the interface the planned ones implement, and
-the [file lifecycle fixture](testing.md#file-lifecycle-fixture) is the
-conformance test each must pass.
+Neither is derived from the other. This tree ships the `database`,
+`filesystem` and `s3` providers. SQLite accepts only `database` until its
+adapter can stage and sweep files. `server/src/files.rs` holds the interface
+and the two separate stores, and the
+[file lifecycle fixture](testing.md#file-lifecycle-fixture) is the
+conformance test each provider must pass.
 
 ### Three server responsibilities
 

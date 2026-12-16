@@ -384,7 +384,13 @@ its working directory). The Compose files pass through the ones marked
 | `ALLOW_REGISTRATION` | `true` | Accept new accounts. **C** |
 | `MAX_ACCOUNT_STORAGE_BYTES` | `5368709120` | Stored payload bytes per account. **C** |
 | `MAX_DEVICES_PER_ACCOUNT` | `25` | Connected browsers per account. **C** |
-| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept. `database` keeps them in the configured database beside their rows and is the only provider in this release. Any other value stops startup. The server never falls back to another store |
+| `FILE_STORAGE` | `database` | Where snapshot and restore point bytes are kept: `database`, `filesystem` or `s3`. See [File storage](#file-storage). Any other value, a missing setting of the chosen provider, or a setting of a provider not chosen stops startup. The server never falls back to another store |
+| `FILE_STORAGE_PATH` | required for `filesystem` | Absolute path of the directory holding the files. Created with mode 0700 when missing. A directory other users can read stops startup |
+| `FILE_STORAGE_S3_ENDPOINT` | AWS | Endpoint URL of an S3-compatible service. Plain `http://` only when written so |
+| `FILE_STORAGE_S3_REGION` | required for `s3` | Signing region, for example `us-east-1`, or `auto` for Cloudflare R2 |
+| `FILE_STORAGE_S3_BUCKET` | required for `s3` | Bucket name. The server never creates or configures it |
+| `FILE_STORAGE_S3_PREFIX` | empty | Key prefix, so one bucket can hold other data. The server touches no key outside it |
+| `FILE_STORAGE_S3_ACCESS_KEY_ID`, `FILE_STORAGE_S3_SECRET_ACCESS_KEY` | required for `s3` | Credentials for that prefix. They stay in the server's environment and never reach a client |
 | `RESTORE_POINT_MAX_BYTES` | `33554432` | Max size of one bookmark restore point (32 MiB). **C** |
 | `RESTORE_POINT_MAX_ACCOUNT_BYTES` | `1073741824` | Restore point bytes per account (1 GiB), separate from `MAX_ACCOUNT_STORAGE_BYTES`. **C** |
 | `RESTORE_POINT_MAX_PER_ACCOUNT` | `50` | Restore points per account, pinned included. **C** |
@@ -538,6 +544,9 @@ FILE_STORAGE=database
 DATABASE_MAX_CONNECTIONS=1
 ```
 
+SQLite keeps snapshot and restore point bytes in the database. Any other
+`FILE_STORAGE` stops startup.
+
 From `server/`, run the first command once and the second on every start.
 
 ```sh
@@ -627,6 +636,90 @@ and completeness through the recovery point.
    that generation before it can resume incremental downloads.
 
 The PostgreSQL dump and recovery commands below apply only to PostgreSQL.
+
+## File storage
+
+`FILE_STORAGE` decides where the server keeps the bytes of snapshots and
+restore points. They are ciphertext the server cannot read. The choice
+changes neither the database nor anything a client sees: the API, its
+responses and the dashboard are the same with every provider. A file store
+takes PostgreSQL. SQLite keeps its files in the database.
+
+- `database` (default) keeps the bytes in their database rows. One database
+  backup holds everything.
+- `filesystem` keeps one file per stored item in `FILE_STORAGE_PATH`.
+- `s3` keeps one object per stored item in an S3-compatible bucket.
+
+Changing the provider applies to new files. Bytes already kept in the
+database stay readable under every provider. Files in a directory or bucket
+are read only from the store configured now, so switching away from one,
+or between two, makes its files answer `500`. Moving files between stores is
+not supported in this release: stay on the file store you started with.
+
+At startup the server writes, reads back and deletes one small file in the
+store. If that fails, for example because of a missing directory permission,
+a wrong key or an unreachable endpoint, the server does not start and says
+why.
+
+### Local directory
+
+```dotenv
+FILE_STORAGE=filesystem
+FILE_STORAGE_PATH=/var/lib/xenon/files
+```
+
+Put the directory on persistent storage the server account owns (uid 10001
+in the Docker image): a host directory or a named Docker volume, never the
+container's own filesystem.
+The server creates it with mode 0700 when missing and refuses one that other
+users can read. Each file is named by an internal ID and never changes. A
+file whose name ends in `#` and a number is an unfinished write left by a
+crash. Delete such files only while the server is stopped.
+
+### S3-compatible bucket
+
+```dotenv
+FILE_STORAGE=s3
+FILE_STORAGE_S3_ENDPOINT=https://s3.example.com
+FILE_STORAGE_S3_REGION=us-east-1
+FILE_STORAGE_S3_BUCKET=xenon-sync
+FILE_STORAGE_S3_PREFIX=files
+FILE_STORAGE_S3_ACCESS_KEY_ID=...
+FILE_STORAGE_S3_SECRET_ACCESS_KEY=...
+```
+
+Create the bucket yourself and keep it private. The server sets no ACL,
+signs no public link and gives no client a key, URL or credential. Grant
+the key `GetObject`, `PutObject` and `DeleteObject` on the prefix and
+nothing else. Each item is the object `<prefix>/<id>`, written once.
+
+The server needs path-style requests (`https://endpoint/bucket/key`), SigV4
+signing, and conditional writes (`If-None-Match: *` on `PutObject`), which
+stop a retried write from replacing a file. These are the settings for
+common services. They are not certified, so run a test installation against
+yours first:
+
+| Service | Endpoint | Region |
+| --- | --- | --- |
+| Amazon S3 | leave unset | the bucket's region |
+| MinIO | `https://minio.example.com:9000` | `us-east-1` unless you changed it |
+| Cloudflare R2 | `https://<account id>.r2.cloudflarestorage.com` | `auto` |
+
+A service that ignores `If-None-Match` still works, but loses the guarantee
+that a retry cannot replace a file. Leave bucket lifecycle and expiry rules
+off for the prefix. The server decides when a file can go: a rule that
+deletes or archives objects can remove a file the database still uses, and
+reading it then answers `500`. Object versioning is harmless, but its old
+versions are yours to expire.
+
+### Retention
+
+The server removes a file only through housekeeping, at least an hour after
+its last reference left the database or its upload was abandoned. The file
+store therefore holds every referenced file, plus deleted and abandoned ones
+for up to an hour and one housekeeping interval. A removal that fails is
+retried on the next pass. Restore point limits and retention
+(`RESTORE_POINT_*`) apply the same way with every provider.
 
 ## Backups
 
@@ -865,8 +958,18 @@ reference has been gone from the database for an hour.
    every `HOUSEKEEPING_INTERVAL_SECS` after that. Stop the server for the
    copy, or take both copies between two passes.
 
+For a local directory, copy it with a tool that keeps the files whole,
+for example `rsync -a /var/lib/xenon/files/ /backup/files/`, or archive a
+stopped installation's volume. For a bucket, copy the prefix, for example
+`rclone copy remote:xenon-sync/files /backup/files` or
+`aws s3 sync s3://xenon-sync/files /backup/files`. Copy into an empty or
+matching destination: an old copy merged with a new one is complete, but
+keeps files the new database no longer needs.
+
 To restore, put the files back first, then the database, then start the
-server. A restored reference whose file is missing or altered is never
+server. Restore the complete set into the same path or prefix, or point
+`FILE_STORAGE_PATH` or `FILE_STORAGE_S3_PREFIX` at where you restored it.
+A file directory you restore must again be mode 0700. A restored reference whose file is missing or altered is never
 served: reading that restore point or snapshot answers `500` until you
 restore the file. Removals that were pending at the cut are in the
 database copy (`unreferenced_files`) and run again. Removing a file that is

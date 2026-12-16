@@ -1,20 +1,18 @@
 use super::Database;
 use crate::{
     error::AppResult,
-    files::{sha256, Files, Staged},
+    files::{sha256, Staged},
 };
 use uuid::Uuid;
 
 impl Database {
+    /// `Database::with_files` keeps a separate store away from SQLite.
     pub(super) async fn stage_file(
         &self,
         _: Uuid,
         bytes: &[u8],
         _: Option<i64>,
     ) -> AppResult<Staged> {
-        if !matches!(self.files, Files::Database) {
-            return Err(anyhow::anyhow!("SQLite requires database file storage").into());
-        }
         Ok(Staged {
             file_id: None,
             sha256: sha256(bytes),

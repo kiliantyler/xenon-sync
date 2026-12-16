@@ -1,23 +1,34 @@
 //! Encrypted file storage (docs/protocol.md §18.4): the portable lifecycle
 //! traces in `fixtures/file-lifecycle-v1.json`, run against the database
-//! provider and against a separate store the test controls, plus the
-//! upgrade and snapshot cases that only the Rust server has.
+//! provider and against the filesystem and S3 providers, plus the upgrade,
+//! startup and snapshot cases that only the Rust server has. The S3 service
+//! runs in the test process: no test reaches a real bucket.
 
 mod common;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
 use futures::future::BoxFuture;
+use futures::TryStreamExt;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto::Builder as ConnBuilder;
+use object_store::aws::AmazonS3Builder;
+use object_store::local::LocalFileSystem;
+use object_store::path::Path as Key;
+use object_store::{ObjectStore, ObjectStoreExt};
+use s3s::auth::SimpleAuth;
+use s3s::service::S3ServiceBuilder;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 use xenon_sync_server::config::Config;
 use xenon_sync_server::database::Database;
-use xenon_sync_server::files::{FileStore, Files};
+use xenon_sync_server::files::{FileStore, Files, ObjectFiles, S3Settings};
 use xenon_sync_server::housekeeping;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
@@ -29,11 +40,16 @@ mod storage;
 use installation::Installation;
 use storage::PASSWORD;
 use storage::{register, register_device, server_for, test_config};
-/// A separate file store held in memory, with the faults the traces inject.
-/// While `fail_stage` is set a transfer stops after a strict prefix arrived.
-#[derive(Default)]
-struct MemoryStore {
-    files: Mutex<HashMap<Uuid, Vec<u8>>>,
+
+/// A production file store, with the faults the traces inject and a second
+/// client that looks at its objects behind the server's back. While
+/// `fail_stage` is set a transfer stops after a strict prefix arrived.
+struct TestStore {
+    backend: Backend,
+    inner: ObjectFiles,
+    /// The same objects, reached without the server.
+    raw: Arc<dyn ObjectStore>,
+    prefix: Key,
     fail_stage: AtomicBool,
     fail_remove: AtomicBool,
     /// Set to make every transfer hang after part of the bytes arrived.
@@ -41,6 +57,184 @@ struct MemoryStore {
     /// What happens in the database while a transfer is under way: this
     /// statement runs before the bytes arrive.
     meanwhile: Mutex<Option<(PgPool, &'static str)>>,
+}
+
+/// Where a test store keeps its objects, in a temporary directory removed
+/// with the last clone.
+#[derive(Clone)]
+enum Backend {
+    Filesystem(PathBuf, #[allow(dead_code)] Arc<Installation>),
+    /// An S3-compatible service in this process, and the prefix the server
+    /// gets in its bucket. The bucket also holds `OUTSIDE`, which is not the
+    /// server's.
+    S3 {
+        endpoint: String,
+        prefix: String,
+        _dir: Arc<Installation>,
+    },
+}
+
+const BUCKET: &str = "xenon-test";
+const OUTSIDE: &str = "not-xenon/keep";
+
+impl Backend {
+    async fn filesystem() -> Self {
+        let dir = Installation::new();
+        Self::Filesystem(dir.0.join("files"), Arc::new(dir))
+    }
+
+    /// Starts an S3-compatible service with one bucket, served until the
+    /// test's runtime ends.
+    async fn s3() -> Self {
+        let dir = Installation::new();
+        std::fs::create_dir(dir.0.join(BUCKET)).unwrap();
+        let mut builder = S3ServiceBuilder::new(s3s_fs::FileSystem::new(&dir.0).unwrap());
+        builder.set_auth(SimpleAuth::from_single(S3_KEY_ID, S3_SECRET));
+        let service = builder.build();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let connection = ConnBuilder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(socket), service.clone())
+                    .into_owned();
+                tokio::spawn(connection);
+            }
+        });
+        let backend = Self::S3 {
+            endpoint,
+            prefix: "installation".into(),
+            _dir: Arc::new(dir),
+        };
+        let raw = backend.raw();
+        raw.put(&Key::from(OUTSIDE), b"other data".to_vec().into())
+            .await
+            .unwrap();
+        backend
+    }
+
+    fn settings(&self, secret: &str) -> S3Settings {
+        let Self::S3 {
+            endpoint, prefix, ..
+        } = self
+        else {
+            panic!("not an S3 backend");
+        };
+        S3Settings {
+            endpoint: Some(endpoint.clone()),
+            region: "auto".into(),
+            bucket: BUCKET.into(),
+            prefix: prefix.clone(),
+            access_key_id: S3_KEY_ID.into(),
+            secret_access_key: secret.into(),
+        }
+    }
+
+    /// What the server knows about the store that no client may learn.
+    fn private(&self) -> Vec<String> {
+        match self {
+            Self::Filesystem(root, _) => vec![root.display().to_string()],
+            Self::S3 {
+                endpoint, prefix, ..
+            } => vec![
+                endpoint.clone(),
+                BUCKET.into(),
+                format!("{prefix}/"),
+                S3_KEY_ID.into(),
+                S3_SECRET.into(),
+            ],
+        }
+    }
+
+    /// The store a starting server opens.
+    fn open(&self) -> anyhow::Result<ObjectFiles> {
+        match self {
+            Self::Filesystem(root, _) => ObjectFiles::filesystem(root),
+            Self::S3 { .. } => ObjectFiles::s3(&self.settings(S3_SECRET)),
+        }
+    }
+
+    fn raw(&self) -> Arc<dyn ObjectStore> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        match self {
+            Self::Filesystem(root, _) => Arc::new(LocalFileSystem::new_with_prefix(root).unwrap()),
+            Self::S3 { endpoint, .. } => Arc::new(
+                AmazonS3Builder::new()
+                    .with_endpoint(endpoint)
+                    .with_allow_http(true)
+                    .with_region("auto")
+                    .with_bucket_name(BUCKET)
+                    .with_access_key_id(S3_KEY_ID)
+                    .with_secret_access_key(S3_SECRET)
+                    .build()
+                    .unwrap(),
+            ),
+        }
+    }
+}
+
+const S3_KEY_ID: &str = "test-key-id";
+const S3_SECRET: &str = "test-secret-access-key";
+
+impl TestStore {
+    async fn on(backend: Backend) -> Arc<Self> {
+        let prefix = match &backend {
+            Backend::Filesystem(..) => Key::default(),
+            Backend::S3 { prefix, .. } => Key::from(prefix.as_str()),
+        };
+        Arc::new(Self {
+            inner: backend.open().unwrap(),
+            raw: backend.raw(),
+            backend,
+            prefix,
+            fail_stage: AtomicBool::default(),
+            fail_remove: AtomicBool::default(),
+            stalled: AtomicBool::default(),
+            meanwhile: Mutex::default(),
+        })
+    }
+
+    async fn filesystem() -> Arc<Self> {
+        Self::on(Backend::filesystem().await).await
+    }
+
+    fn key(&self, id: Uuid) -> Key {
+        self.prefix.clone().join(id.to_string())
+    }
+
+    /// Objects under the server's prefix, complete or partial. Anything else
+    /// in the bucket must still be there.
+    async fn count(&self) -> usize {
+        let all: Vec<_> = self.raw.list(None).try_collect().await.unwrap();
+        let ours = all
+            .iter()
+            .filter(|meta| meta.location.prefix_matches(&self.prefix))
+            .count();
+        let outside = all.iter().any(|meta| meta.location.as_ref() == OUTSIDE);
+        assert_eq!(outside, matches!(self.backend, Backend::S3 { .. }));
+        ours
+    }
+
+    async fn bytes(&self, id: Uuid) -> Vec<u8> {
+        let held = self.raw.get(&self.key(id)).await.unwrap();
+        held.bytes().await.unwrap().to_vec()
+    }
+
+    async fn replace(&self, id: Uuid, bytes: Vec<u8>) {
+        self.raw.put(&self.key(id), bytes.into()).await.unwrap();
+    }
+
+    async fn ids(&self) -> Vec<Uuid> {
+        let all: Vec<_> = self
+            .raw
+            .list(Some(&self.prefix))
+            .try_collect()
+            .await
+            .unwrap();
+        all.iter()
+            .map(|meta| meta.location.filename().unwrap().parse().unwrap())
+            .collect()
+    }
 }
 
 /// Moves every reservation and pending cleanup past its deadline.
@@ -51,30 +245,25 @@ async fn expire_records(pool: &PgPool) {
         .unwrap();
 }
 
-impl FileStore for MemoryStore {
+impl FileStore for TestStore {
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let meanwhile = self.meanwhile.lock().unwrap().clone();
             if let Some((pool, statement)) = meanwhile {
                 sqlx::query(statement).execute(&pool).await?;
             }
+            let half = &bytes[..bytes.len() / 2];
             if self.stalled.load(Ordering::SeqCst) {
-                let half = bytes[..bytes.len() / 2].to_vec();
-                self.files.lock().unwrap().insert(id, half);
+                // Blocks until the part has landed, so the zero deadline
+                // cannot drop the transfer before it wrote anything.
+                futures::executor::block_on(self.inner.stage(id, half))?;
                 std::future::pending::<()>().await;
             }
-            {
-                let mut files = self.files.lock().unwrap();
-                if self.fail_stage.load(Ordering::SeqCst) {
-                    files.insert(id, bytes[..bytes.len() / 2].to_vec());
-                    anyhow::bail!("injected fault: the transfer stopped");
-                }
-                if files.get(&id).is_some_and(|held| held != bytes) {
-                    anyhow::bail!("other bytes are already staged under this id");
-                }
-                files.insert(id, bytes.to_vec());
+            if self.fail_stage.load(Ordering::SeqCst) {
+                self.inner.stage(id, half).await?;
+                anyhow::bail!("injected fault: the transfer stopped");
             }
-            Ok(())
+            self.inner.stage(id, bytes).await
         })
     }
 
@@ -88,7 +277,7 @@ impl FileStore for MemoryStore {
     }
 
     fn read(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> {
-        Box::pin(async move { Ok(self.files.lock().unwrap().get(&id).cloned()) })
+        self.inner.read(id)
     }
 
     fn remove(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
@@ -96,20 +285,19 @@ impl FileStore for MemoryStore {
             if self.fail_remove.load(Ordering::SeqCst) {
                 anyhow::bail!("injected fault: the store refused the removal");
             }
-            self.files.lock().unwrap().remove(&id);
-            Ok(())
+            self.inner.remove(id).await
         })
     }
 }
 
 /// The app over `pool`, storing files in `store` or, without one, in the
 /// database.
-fn state_for(pool: PgPool, config: Config, store: Option<Arc<MemoryStore>>) -> AppState {
+fn state_for(pool: PgPool, config: Config, store: Option<Arc<TestStore>>) -> AppState {
     let files = match store {
         Some(store) => Files::Store(store),
         None => Files::Database,
     };
-    AppState::new(Database::from(pool).with_files(files), config)
+    AppState::new(Database::from(pool).with_files(files).unwrap(), config)
 }
 
 // --- portable lifecycle traces ---
@@ -127,7 +315,9 @@ struct Adapter {
     /// Carries the owner's web session.
     web: TestServer,
     devices: TestServer,
-    store: Option<Arc<MemoryStore>>,
+    store: Option<Arc<TestStore>>,
+    /// What a restarted server starts with.
+    config: Config,
     csrf: String,
     /// Principal (`a`, `b`, `foreign`) to its device id and access token.
     principals: HashMap<String, (String, String)>,
@@ -152,22 +342,18 @@ impl Probe {
 }
 
 impl Adapter {
-    async fn new(
-        pool: PgPool,
-        store: Option<Arc<MemoryStore>>,
-        fixture: &Value,
-        limit: i64,
-    ) -> Self {
+    async fn new(pool: PgPool, store: Option<Arc<TestStore>>, fixture: &Value, limit: i64) -> Self {
         let mut config = test_config();
         config.restore_points.max_account_bytes = limit;
-        let state = state_for(pool.clone(), config, store.clone());
-        Self::start(Probe::Postgres(pool), state, store, fixture).await
+        let state = state_for(pool.clone(), config.clone(), store.clone());
+        Self::start(Probe::Postgres(pool), state, store, config, fixture).await
     }
 
     async fn start(
         probe: Probe,
         state: AppState,
-        store: Option<Arc<MemoryStore>>,
+        store: Option<Arc<TestStore>>,
+        config: Config,
         fixture: &Value,
     ) -> Self {
         let web = server_for(state.clone(), true);
@@ -198,11 +384,48 @@ impl Adapter {
             web,
             devices,
             store,
+            config,
             csrf,
             principals,
             files,
             responses: Vec::new(),
         }
+    }
+
+    /// Stops the server and starts a new one on the same database and file
+    /// store, which it opens again. Devices keep their credentials, and the
+    /// owner signs in on the web again.
+    async fn restart(&mut self) {
+        if let Probe::Sqlite(_) = self.probe {
+            // One server holds the SQLite file at a time.
+            self.state.db.close().await;
+        }
+        let store = match &self.store {
+            Some(store) => Some(TestStore::on(store.backend.clone()).await),
+            None => None,
+        };
+        self.state = match &self.probe {
+            Probe::Postgres(pool) => state_for(pool.clone(), self.config.clone(), store.clone()),
+            Probe::Sqlite(_) => AppState::new(
+                xenon_sync_server::database::connect(&self.config)
+                    .await
+                    .unwrap(),
+                self.config.clone(),
+            ),
+        };
+        self.store = store;
+        self.devices = server_for(self.state.clone(), false);
+        self.web = server_for(self.state.clone(), true);
+        let res = self
+            .web
+            .post("/api/xenon/v1/auth/login")
+            .json(&json!({ "email": OWNER, "authKey": common::test_auth_key(PASSWORD) }))
+            .await;
+        res.assert_status_ok();
+        self.csrf = res.json::<Value>()["csrfToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
     }
 
     fn token(&self, step: &Value) -> &str {
@@ -328,7 +551,7 @@ impl Adapter {
             },
             "stored" => {
                 match (&self.store, &self.probe) {
-                    (Some(store), _) => json!(store.files.lock().unwrap().len()),
+                    (Some(store), _) => json!(store.count().await),
                     (None, Probe::Sqlite(pool)) => {
                         json!(sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM bookmark_restore_points WHERE envelope IS NOT NULL").fetch_one(pool).await.unwrap())
                     }
@@ -383,6 +606,10 @@ impl Adapter {
                 }
                 json!("expired")
             }
+            "restart" => {
+                self.restart().await;
+                json!("restarted")
+            }
             "sweep" => {
                 housekeeping::run_once(&self.state).await;
                 json!("swept")
@@ -395,7 +622,9 @@ impl Adapter {
                 match (&self.store, &self.probe) {
                     (Some(store), _) => {
                         let file_id = self.file_id(step).await;
-                        store.files.lock().unwrap().get_mut(&file_id).unwrap()[at] ^= 1;
+                        let mut bytes = store.bytes(file_id).await;
+                        bytes[at] ^= 1;
+                        store.replace(file_id, bytes).await;
                     }
                     (None, Probe::Sqlite(pool)) => {
                         let mut bytes = envelope.into_bytes();
@@ -423,7 +652,8 @@ impl Adapter {
             "lose" => {
                 let file_id = self.file_id(step).await;
                 let store = self.store.as_ref().unwrap();
-                assert!(store.files.lock().unwrap().remove(&file_id).is_some());
+                assert!(store.ids().await.contains(&file_id));
+                store.raw.delete(&store.key(file_id)).await.unwrap();
                 json!("lost")
             }
             "inspect" => {
@@ -445,8 +675,11 @@ impl Adapter {
                 .unwrap()
                 };
                 assert_eq!(ids.is_empty(), self.store.is_none());
+                // Nor where the store is or how the server signs in to it.
+                let private = self.store.iter().flat_map(|store| store.backend.private());
+                let private: Vec<String> = ids.iter().map(Uuid::to_string).chain(private).collect();
                 let leaked = self.responses.iter().any(|body| {
-                    body.contains("fileId") || ids.iter().any(|id| body.contains(&id.to_string()))
+                    body.contains("fileId") || private.iter().any(|text| body.contains(text))
                 });
                 json!(if leaked { "leaked" } else { "opaque" })
             }
@@ -458,7 +691,8 @@ impl Adapter {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Provider {
     Database,
-    Separate,
+    Filesystem,
+    S3,
 }
 
 async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
@@ -470,7 +704,11 @@ async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
         .iter()
         .find(|trace| trace["name"] == name)
         .unwrap_or_else(|| panic!("no trace named {name:?}"));
-    let store = (provider == Provider::Separate).then(|| Arc::new(MemoryStore::default()));
+    let store = match provider {
+        Provider::Database => None,
+        Provider::Filesystem => Some(TestStore::filesystem().await),
+        Provider::S3 => Some(TestStore::on(Backend::s3().await).await),
+    };
     let limit = trace["limit"].as_i64().unwrap();
     let mut adapter = Adapter::new(pool, store, &fixture, limit).await;
     check_trace(&mut adapter, trace).await;
@@ -501,18 +739,29 @@ macro_rules! lifecycle_traces {
 
 lifecycle_traces! {
     database_opaque_round_trip: Database, "opaque bytes round trip";
-    separate_opaque_round_trip: Separate, "opaque bytes round trip";
+    filesystem_opaque_round_trip: Filesystem, "opaque bytes round trip";
+    s3_opaque_round_trip: S3, "opaque bytes round trip";
     database_isolation_and_revocation: Database, "account isolation and revoked access";
-    separate_isolation_and_revocation: Separate, "account isolation and revoked access";
+    filesystem_isolation_and_revocation: Filesystem, "account isolation and revoked access";
+    s3_isolation_and_revocation: S3, "account isolation and revoked access";
     database_repeated_upload_and_removal: Database, "a repeated upload and a repeated removal change nothing";
-    separate_repeated_upload_and_removal: Separate, "a repeated upload and a repeated removal change nothing";
-    separate_interrupted_upload: Separate, "an interrupted upload stays private until its reservation expires";
-    separate_cleanup_retries: Separate, "cleanup after a removal retries until the bytes are gone";
+    filesystem_repeated_upload_and_removal: Filesystem, "a repeated upload and a repeated removal change nothing";
+    s3_repeated_upload_and_removal: S3, "a repeated upload and a repeated removal change nothing";
+    filesystem_interrupted_upload: Filesystem, "an interrupted upload stays private until its reservation expires";
+    s3_interrupted_upload: S3, "an interrupted upload stays private until its reservation expires";
+    filesystem_cleanup_retries: Filesystem, "cleanup after a removal retries until the bytes are gone";
+    s3_cleanup_retries: S3, "cleanup after a removal retries until the bytes are gone";
     database_damaged_bytes: Database, "damaged bytes are never served";
-    separate_damaged_bytes: Separate, "damaged bytes are never served";
-    separate_missing_bytes: Separate, "missing bytes are never served";
+    filesystem_damaged_bytes: Filesystem, "damaged bytes are never served";
+    s3_damaged_bytes: S3, "damaged bytes are never served";
+    filesystem_missing_bytes: Filesystem, "missing bytes are never served";
+    s3_missing_bytes: S3, "missing bytes are never served";
     database_account_erasure: Database, "erasing an account removes only its own files";
-    separate_account_erasure: Separate, "erasing an account removes only its own files";
+    filesystem_account_erasure: Filesystem, "erasing an account removes only its own files";
+    s3_account_erasure: S3, "erasing an account removes only its own files";
+    database_restart: Database, "published files survive a restart";
+    filesystem_restart: Filesystem, "published files survive a restart";
+    s3_restart: S3, "published files survive a restart";
 }
 
 /// A trace added to the fixture fails here until a test above runs it on
@@ -524,12 +773,10 @@ fn every_trace_is_bound_to_each_provider_it_allows() {
     for trace in fixture["traces"].as_array().unwrap() {
         let name = trace["name"].as_str().unwrap();
         match trace["stores"].as_array() {
-            None => expected.extend([(Provider::Database, name), (Provider::Separate, name)]),
-            Some(stores) => {
-                assert_eq!(stores, &[json!("separate")], "{name}");
-                expected.push((Provider::Separate, name));
-            }
+            None => expected.push((Provider::Database, name)),
+            Some(stores) => assert_eq!(stores, &[json!("separate")], "{name}"),
         }
+        expected.extend([(Provider::Filesystem, name), (Provider::S3, name)]);
     }
     assert_eq!(BOUND, expected);
 }
@@ -540,7 +787,7 @@ fn every_trace_is_bound_to_each_provider_it_allows() {
 #[sqlx::test(migrations = "./migrations")]
 async fn a_cleanup_record_for_a_referenced_file_removes_nothing(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
     let upload = json!({ "action": "upload", "file": "a" });
     assert_eq!(adapter.run(&upload).await, "published");
@@ -569,7 +816,7 @@ async fn a_cleanup_record_for_a_referenced_file_removes_nothing(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn an_upload_that_outlives_its_reservation_is_not_published(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
     let step = |action: &str| json!({ "action": action, "file": "a" });
 
@@ -592,7 +839,7 @@ async fn an_upload_that_outlives_its_reservation_is_not_published(pool: PgPool) 
 #[sqlx::test(migrations = "./migrations")]
 async fn a_transfer_that_hangs_is_dropped_at_its_deadline(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let mut adapter = Adapter::new(pool, Some(store.clone()), &fixture, 154).await;
     let step = |action: &str| json!({ "action": action, "file": "a" });
 
@@ -614,7 +861,7 @@ async fn a_transfer_that_hangs_is_dropped_at_its_deadline(pool: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn a_reservation_counts_its_lifetime_from_when_it_is_recorded(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
     // A failed transfer leaves its reservation in place to read back.
     store.fail_stage.store(true, Ordering::SeqCst);
@@ -674,7 +921,7 @@ async fn a_reservation_counts_its_lifetime_from_when_it_is_recorded(pool: PgPool
 #[sqlx::test(migrations = "./migrations")]
 async fn a_device_revoked_during_its_transfer_publishes_nothing(pool: PgPool) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
 
     let revoke = "UPDATE devices SET revoked_at = now() WHERE name = 'a'";
@@ -686,6 +933,102 @@ async fn a_device_revoked_during_its_transfer_publishes_nothing(pool: PgPool) {
     assert_eq!(adapter.run(&read).await, "missing");
     let usage = json!({ "action": "usage" });
     assert_eq!(adapter.run(&usage).await, json!([0, 94]));
+}
+
+// --- provider startup and permissions ---
+
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// What `check` says about `store`, as startup reports it.
+async fn startup(store: anyhow::Result<ObjectFiles>) -> Result<(), String> {
+    let files = Files::Store(Arc::new(store.map_err(|e| e.to_string())?));
+    files.check().await.map_err(|e| format!("{e:#}"))
+}
+
+/// A store the server cannot use stops startup with the reason. A new
+/// directory is the server user's alone, and one other users can read is
+/// refused rather than used.
+#[tokio::test]
+async fn a_store_the_server_cannot_use_stops_startup() {
+    use std::os::unix::fs::PermissionsExt;
+    let filesystem = Backend::filesystem().await;
+    let Backend::Filesystem(root, _) = &filesystem else {
+        unreachable!()
+    };
+    assert_eq!(startup(filesystem.open()).await, Ok(()));
+    let mode = std::fs::metadata(root).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+
+    set_mode(root, 0o755);
+    let open = startup(filesystem.open()).await.unwrap_err();
+    assert!(open.contains("is open to other users"), "{open}");
+    set_mode(root, 0o500);
+    let read_only = startup(filesystem.open()).await.unwrap_err();
+    assert!(read_only.contains("Permission denied"), "{read_only}");
+
+    let s3 = Backend::s3().await;
+    assert_eq!(startup(s3.open()).await, Ok(()));
+    let wrong_secret = startup(ObjectFiles::s3(&s3.settings("wrong"))).await;
+    assert!(wrong_secret.unwrap_err().contains("403"));
+
+    // SQLite keeps its bytes in the database and refuses the store.
+    let installation = Installation::new();
+    installation.init();
+    let mut config = test_config();
+    config.database_url = installation.url();
+    let sqlite = xenon_sync_server::database::connect(&config).await.unwrap();
+    let refused = sqlite.with_files(Files::Store(Arc::new(s3.open().unwrap())));
+    assert_eq!(
+        refused.err().map(|e| e.to_string()).as_deref(),
+        Some(
+            "SQLite keeps snapshots and restore points in the database: set FILE_STORAGE=database"
+        )
+    );
+}
+
+/// An id is written once on every separate store: the same bytes again
+/// succeed, and other bytes neither succeed nor replace the first ones.
+#[tokio::test]
+async fn a_file_is_written_once() {
+    for backend in [Backend::filesystem().await, Backend::s3().await] {
+        let store = backend.open().unwrap();
+        let id = Uuid::new_v4();
+        store.stage(id, b"first").await.unwrap();
+        store.stage(id, b"first").await.unwrap();
+        let other = store.stage(id, b"other").await.unwrap_err().to_string();
+        assert_eq!(other, "other bytes are already stored under this id");
+        assert_eq!(
+            store.read(id).await.unwrap().as_deref(),
+            Some(&b"first"[..])
+        );
+    }
+}
+
+/// A directory the server may no longer write to fails the upload the way
+/// an interrupted transfer does: nothing is published, and the same upload
+/// succeeds once the permission is back.
+#[sqlx::test(migrations = "./migrations")]
+async fn an_upload_the_store_refuses_publishes_nothing(pool: PgPool) {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    let store = TestStore::filesystem().await;
+    let Backend::Filesystem(root, _) = &store.backend else {
+        unreachable!()
+    };
+    let mut adapter = Adapter::new(pool, Some(store.clone()), &fixture, 154).await;
+    let step = |action: &str| json!({ "action": action, "file": "a" });
+
+    set_mode(root, 0o500);
+    assert_eq!(adapter.run(&step("upload")).await, "interrupted");
+    set_mode(root, 0o700);
+    assert_eq!(adapter.run(&step("read")).await, "missing");
+    assert_eq!(adapter.run(&step("stored")).await, 0);
+
+    adapter.run(&step("expire")).await;
+    assert_eq!(adapter.run(&step("upload")).await, "published");
+    assert_eq!(adapter.run(&step("read")).await, "file");
 }
 
 // --- upgrade from the 0001 baseline ---
@@ -850,7 +1193,7 @@ async fn snapshot(devices: &TestServer, token: &str) -> axum_test::TestResponse 
 
 #[sqlx::test(migrations = "./migrations")]
 async fn a_compacted_snapshot_is_read_back_from_the_separate_store(pool: PgPool) {
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let state = state_for(pool.clone(), test_config(), Some(store.clone()));
     let (devices, web) = (
         server_for(state.clone(), false),
@@ -866,7 +1209,7 @@ async fn a_compacted_snapshot_is_read_back_from_the_separate_store(pool: PgPool)
         .await
         .unwrap();
     assert_eq!((rows.data, rows.operations), (None, 0));
-    assert_eq!(store.files.lock().unwrap().len(), 1);
+    assert_eq!(store.count().await, 1);
     let res = snapshot(&devices, &token).await;
     res.assert_status_ok();
     assert_eq!(
@@ -879,7 +1222,7 @@ async fn a_compacted_snapshot_is_read_back_from_the_separate_store(pool: PgPool)
 /// only its digest can tell from the real one.
 #[sqlx::test(migrations = "./migrations")]
 async fn a_replaced_snapshot_is_refused_instead_of_read_as_empty(pool: PgPool) {
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let state = state_for(pool.clone(), test_config(), Some(store.clone()));
     let (devices, web) = (
         server_for(state.clone(), false),
@@ -890,8 +1233,8 @@ async fn a_replaced_snapshot_is_refused_instead_of_read_as_empty(pool: PgPool) {
     snapshot(&devices, &token).await.assert_status_ok();
 
     let empty = gzip(b"[]");
-    for bytes in store.files.lock().unwrap().values_mut() {
-        *bytes = empty.clone();
+    for id in store.ids().await {
+        store.replace(id, empty.clone()).await;
     }
 
     let res = snapshot(&devices, &token).await;
@@ -904,7 +1247,7 @@ async fn a_replaced_snapshot_is_refused_instead_of_read_as_empty(pool: PgPool) {
 /// next pass must keep it.
 #[sqlx::test(migrations = "./migrations")]
 async fn the_log_is_kept_while_its_snapshot_cannot_be_opened(pool: PgPool) {
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let state = state_for(pool.clone(), test_config(), Some(store));
     let (devices, web) = (
         server_for(state.clone(), false),
@@ -930,7 +1273,7 @@ async fn the_log_is_kept_while_its_snapshot_cannot_be_opened(pool: PgPool) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn erasing_an_account_reclaims_its_snapshot_file(pool: PgPool) {
-    let store = Arc::new(MemoryStore::default());
+    let store = TestStore::filesystem().await;
     let state = state_for(pool.clone(), test_config(), Some(store.clone()));
     let (devices, web) = (
         server_for(state.clone(), false),
@@ -938,7 +1281,7 @@ async fn erasing_an_account_reclaims_its_snapshot_file(pool: PgPool) {
     );
     account_ready_to_compact(&devices, &web, "snap@example.com").await;
     compaction::run_once(&state).await.unwrap();
-    assert_eq!(store.files.lock().unwrap().len(), 1);
+    assert_eq!(store.count().await, 1);
 
     xenon_sync_server::auth::account::delete_user_by_email(&state.db, "snap@example.com")
         .await
@@ -948,10 +1291,10 @@ async fn erasing_an_account_reclaims_its_snapshot_file(pool: PgPool) {
     // A read that found the reference just before the erasure may still be
     // fetching the file, so the first pass leaves the bytes.
     housekeeping::run_once(&state).await;
-    assert_eq!(store.files.lock().unwrap().len(), 1);
+    assert_eq!(store.count().await, 1);
     expire_records(&pool).await;
     housekeeping::run_once(&state).await;
-    assert_eq!(store.files.lock().unwrap().len(), 0);
+    assert_eq!(store.count().await, 0);
 }
 
 #[tokio::test]
@@ -974,8 +1317,9 @@ async fn sqlite_inline_lifecycle() {
             .unwrap();
         let mut adapter = Adapter::start(
             Probe::Sqlite(pool.clone()),
-            AppState::new(db, config),
+            AppState::new(db, config.clone()),
             None,
+            config,
             &fixture,
         )
         .await;

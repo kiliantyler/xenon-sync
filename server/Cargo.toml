@@ -45,9 +45,18 @@ flate2 = "1.1.10"
 age = "0.13"
 croner = "5"
 zstd = "0.14"
+# Separate encrypted file stores (src/files.rs): a local directory or an
+# S3-compatible bucket. Ring keeps one TLS crypto provider, as SQLx uses.
+object_store = { version = "0.14", default-features = false, features = ["fs", "aws-base", "ring", "reqwest"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
 axum-test = { version = "21", features = ["ws"] }
+# An S3-compatible service in the test process, so no test reaches a real bucket.
+s3s = "0.17"
+s3s-fs = "0.17"
+hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 
 # Keep the real password and backup work factors affordable in tests.
 [profile.test.package.argon2]
