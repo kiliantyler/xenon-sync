@@ -657,7 +657,7 @@
       "retentionMeta": "Unpinned points older than 90 days are removed, never your newest. Pinned points stay until you remove them.",
       "operator": "Service backups",
       "operatorTitle": "Disaster recovery copies",
-      "operatorMeta": "The service keeps restricted, encrypted copies for up to 35 days to recover from an outage. They can't restore your data for you, and no backup holds your keys."
+      "operatorMeta": "Daily backups include encrypted files and expire after 7 days. They help restore the service after an outage. They cannot unlock your data."
     },
     "privacy": {
       "title": "What Xenon knows about me",
@@ -666,9 +666,9 @@
       "accountId": "Account ID",
       "accountIdMeta": "Random. Not linked to your name. Kept until you delete the account.",
       "passkeys": "Passkeys: {{n}}",
-      "passkeysMeta": "Each passkey's credential ID and public key, never its private key. Removed with the passkey or the account.",
+      "passkeysMeta": "The public key and a hash of each credential ID. Removed with the passkey or account.",
       "emailKept": "Email fingerprint",
-      "emailKeptMeta": "A keyed fingerprint of your address, not the address. Codes go out through Resend, which gets the address only to send the message.",
+      "emailKeptMeta": "The service uses your address to send a code and keeps a keyed fingerprint until you remove the address or delete your account.",
       "emailNone": "No email",
       "emailNoneMeta": "No address or fingerprint is kept.",
       "sessions": "Sign-in sessions",
@@ -680,17 +680,17 @@
       "pointsMeta": "Encrypted bookmark snapshots. Removed by retention, by you or with the account.",
       "unknown": "What the service never sees",
       "unknownTitle": "Your readable data",
-      "unknownMeta": "Your browsing content, bookmark titles, device names, your readable email address, your keys and your recovery kit. This site uses no analytics or third-party scripts.",
+      "unknownMeta": "Your browsing content, bookmark titles, device names, private keys and recovery kit. This site uses no analytics or third-party scripts.",
       "providers": "Who stores it",
       "provider": {
         "convex": "Convex",
-        "convexMeta": "Runs the account service and stores its records and encrypted files. Restricted backups expire after 35 days.",
+        "convexMeta": "Stores account records and encrypted files in the US. Random IDs remain for 35 days to prevent restores from undoing deletions.",
         "resend": "Resend",
-        "resendMeta": "Sends sign-in codes when you use email. Gets the address only to send the message.",
+        "resendMeta": "Keeps messages and delivery logs in the US for 30 days. Addresses suppressed after bounces or complaints stay on the list until removed.",
         "vercel": "Vercel",
-        "vercelMeta": "Serves this website's files. Account requests go straight to the account service.",
+        "vercelMeta": "Serves this site and processes connection data such as your IP address. Account requests go directly to Convex.",
         "posthog": "PostHog",
-        "posthogMeta": "Receives the service's daily totals, rounded down to tens. Nothing in them identifies you, your account or your devices."
+        "posthogMeta": "Keeps rounded daily totals in the US for 12 months. The totals contain no account or device identifiers."
       }
     },
     "errors": {

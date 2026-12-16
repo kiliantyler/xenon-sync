@@ -1661,6 +1661,19 @@ challenge or a rejected proof, restart the ceremony. If a registration
 response was lost, try discoverable sign-in first. Never replay an
 enrollment with an unknown outcome or assume it created a vault.
 
+#### Operator recovery transport
+
+Only the separate [deletion ledger](deployment.md#independent-deletion-ledger)
+accepts `POST /fences`. Account clients never contact it. The source sends
+an environment-specific bearer key and a JSON object with `rows` and
+`through`. Each of at most 100 rows contains only `kind` (account, device,
+kit or reset), random `id`, `at` and `expiresAt` in Unix milliseconds.
+`through` is null except on the final page, which carries the copy's start
+time. The receiver acknowledges a committed page with 204, refuses missing
+or incorrect authorization with 403 and rejects invalid pages with 400.
+After any failure the next run repeats the full pass. The operator reads
+the ledger internally. There is no HTTP read or delete route.
+
 #### Hosted portal handoff
 
 The account portal (`web/src/hosted/`) manages the account but never

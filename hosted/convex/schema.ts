@@ -1,3 +1,4 @@
+import { fenceTable } from "../fences";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
@@ -58,7 +59,7 @@ const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()), re
 export const kit = { kitId: v.string(), verifier: v.string(), wrap: v.string() };
 export const labelled = v.object({ sealed: v.string(), revision: v.number() });
 // An erased account, a removed device, a retired recovery kit or a reset namespace.
-export const fence = v.union(v.literal("account"), v.literal("device"), v.literal("kit"), v.literal("reset"));
+export { fence } from "../fences";
 export const pointKind = v.union(
   v.literal("manual"),
   v.literal("scheduled"),
@@ -258,10 +259,7 @@ export default defineSchema({
   // What an operator backup taken earlier must not bring back: an erased
   // account, a removed device, a retired kit or a reset namespace. Each
   // fence outlives the last backup that could restore what it retired.
-  fences: defineTable({ kind: fence, id: v.string(), at: v.number(), ...expiry })
-    .index("by_kind", ["kind", "id"])
-    .index("by_at", ["at"])
-    .index("by_expiry", ["expiresAt"]),
+  fences: fenceTable(),
   // Allowlisted per-day totals (metrics.ts) and the days sealed for export.
   // No account, device or request identity, and no time finer than the day.
   metrics: defineTable({ day: v.number(), name: v.string(), value: v.number() }).index("by_day", ["day", "name"]),

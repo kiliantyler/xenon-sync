@@ -136,47 +136,61 @@ named as in [`hosted/convex/schema.ts`](hosted/convex/schema.ts):
 | `receipts`, `charges` | Fingerprints of accepted changes, so a retry is not applied twice, and the bytes each one counts against your quota | Yes, no content | You delete the account |
 | `files`, `chunks` | Encrypted restore points: their kind, size, bookmark count, digest, pinned flag and dates, and the bytes in Convex File Storage | Not the bookmarks | 90 days unless pinned or your newest, your removal, or account deletion |
 | `cleanup`, `scans` | Storage IDs of bytes waiting for removal, and the sweep's progress | Yes, no content | Removed |
-| `fences` | Random IDs of deleted accounts, removed devices, replaced kits and reset accounts, so a restored backup cannot bring them back | Yes | 35 days, the backup retention |
+| `fences` | Random IDs of deleted accounts, removed devices, replaced kits and reset accounts, so a restored backup cannot bring them back | Yes | 35 days after the change, or longer if erasure is still running |
 | `windows`, `capacity` | Request counts per minute and service-wide totals, with no account in them | Yes | 1 minute, or kept as totals |
 | `metrics`, `reports` | Daily totals, such as accounts created or changes accepted, with no account, device or time finer than the day | Yes | 14 days |
 
 **Residual metadata.** Encryption hides content, not activity. The service
 can see when each of your devices connects and writes, how many changes and
 bytes it sends, which device approved another, and the size and dates of
-restore points. It never sees bookmark titles, addresses, history, tab
-contents, device names or your email address in readable form.
+restore points. It cannot read bookmark titles, web addresses, history, tab
+contents or device names. It processes an email address when you enter one.
 
-**Optional email.** If you add an email address for sign-in codes, the
-service keeps only a keyed fingerprint of it. To send a code, it passes the
-address to Resend in that request and keeps nothing else of it. The message
-is plain text with the code and no links.
+**Optional email.** When you request a code, the service uses the address
+you enter and keeps a keyed fingerprint to recognize it on later requests.
+It sends the address and a plain-text code to Resend. The message contains
+no links. Open and click tracking are off. Removing the address clears the
+account lookup. Resend keeps its own records as described below.
 
-**Deleting your account.** In the account portal, deletion stops every
-sign-in and device of the account at once. Background passes then erase
-everything in the table above that belongs to it. The encrypted restore
-point bytes go an hour after their record, so a download already under way
-can finish. Removing a device or passkey removes its records the same way. Restricted operator backups keep a
-copy until they expire after 35 days. A restored backup deletes the account
-again before the service accepts traffic
-([incidents and restore](docs/deployment.md#incidents-and-restore)).
+**Deleting your account.** Deletion ends sign-in and device access immediately.
+Background jobs remove account records and encrypted files. Daily production
+backups include File Storage and expire after 7 days. A copy made before
+deletion can contain the encrypted data and readable metadata listed above
+until it expires. Restricted records of deletions and revocations contain
+random IDs so that a [restore](docs/deployment.md#incidents-and-restore)
+can reapply them before access resumes. The service copies the record type, random ID, change time and expiry
+to a separate restricted Convex deployment. Both copies use the same
+35-day window. The service keeps an unfinished erasure record until
+cleanup succeeds.
+Daily totals have no account identifier to trace or remove.
 
 ## Providers of the managed service
 
-What the service does with your data is described above. These providers
-process it on the service's behalf, under their own terms:
+The account portal and status page are separate from the account API.
+Serving requests requires network information such as an IP address.
+Application retention limits do not determine how long providers keep
+edge, diagnostic or abuse-prevention records.
 
-| Provider | What it processes | Its own retention |
+| Provider | What it processes | Retention |
 | --- | --- | --- |
-| [Convex](https://www.convex.dev/legal/privacy) | Runs the account service and stores every record above, including the encrypted files, and its backups | Backups: 35 days. Request logs: _to be confirmed_ |
-| [Vercel](https://vercel.com/legal/privacy-policy) | Serves the account portal's and status page's files. Account requests go straight to Convex | Request logs: _to be confirmed_ |
-| [Resend](https://resend.com/legal/privacy-policy) | Receives your address and the code to deliver a sign-in email, only if you use email | Message logs: _to be confirmed_ |
-| [PostHog](https://posthog.com/privacy) | Receives the daily totals described under [Analytics](#analytics-and-tracking) | _To be confirmed_ |
+| [Convex](https://www.convex.dev/legal/privacy) | Account service and encrypted files in Northern Virginia, US. Cloudflare handles incoming traffic. | [Daily backups](https://docs.convex.dev/database/backup-restore) expire after 7 days. Request and edge log retention remains _to be confirmed_. |
+| [Vercel](https://vercel.com/legal/privacy-notice) | Serves the portal and status files over its global network. The portal sends account requests directly to Convex. | Request and IP log retention remains _to be confirmed_. |
+| [Resend](https://resend.com/security/gdpr) | Processes recipients, messages and delivery logs in the US. TypeSafe checks a sample for spam and phishing without retaining it. | Messages and logs last 30 days. Resend reports 7-day backups. Hard bounces and complaints can leave an address on its [suppression list](https://resend.com/changelog/suppression-list-support) until removed. |
+| [PostHog](https://posthog.com/docs/privacy/data-storage) | Receives aggregate events in its US region. | The event retention setting is 12 months. Older events are removed during monthly cleanup. Existing event backups can persist for about two more weeks. |
+
+Deleting a Xenon Account does not delete a delivered message from your
+mailbox or instantly erase a provider's logs. For questions about removal,
+[contact us](#contact). Providers publish their subprocessors separately.
+See [Convex](https://www.convex.dev/legal/subprocessors),
+[Vercel](https://vercel.com/legal/sub-processors),
+[Resend](https://resend.com/legal/subprocessors) and
+[PostHog](https://posthog.com/subprocessors).
 
 ## The status page
 
-`status.xenonbrowser.com` is a static page about the managed service. It
-sets no cookies, loads nothing from another site and runs no analytics. Its
-only stored value is the light or dark theme you pick, kept in your browser.
+The static page at `status.xenonbrowser.com` sets no cookies and runs no
+analytics. It stores your theme preference in your browser. During private
+testing Vercel requires a separate sign-in before serving the page.
 
 ## Analytics and tracking
 
@@ -187,8 +201,9 @@ advertising code of any kind.
 The managed account service counts what it does (for example accounts
 created, operations accepted, requests refused) as daily totals. It can
 send those totals to a PostHog Cloud project with no person profile, no
-location lookup and no identifier: no account, device, email address,
-network address, URL, title or exact time. Totals are rounded down to tens,
+location lookup or customer identifiers. Reports use a single service ID
+and a batch ID derived from the UTC day. They contain no device IDs, account
+IDs, email addresses, client IPs, URLs, titles or individual event times. Totals are rounded down to tens,
 so a total below 10 is never sent, and nothing is sent while the service has
 fewer than 10 accounts. See
 [`docs/analytics.md`](docs/analytics.md) for every name it sends.

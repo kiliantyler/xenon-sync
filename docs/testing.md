@@ -86,6 +86,14 @@ result to that field.
 
 ## Hosted accounts (`hosted/`)
 
+`hosted/tests/ledger.test.ts` runs the source and the independent recovery
+deployment in separate in-memory databases. It checks partial transfers,
+retry, authorization, expiry and the record consumed by reconciliation.
+The ledger uses the hosted workspace's pinned Convex and TypeScript packages.
+For receiver changes, regenerate the checked-in bindings from `hosted/ledger/`
+with `../node_modules/.bin/convex codegen --typecheck disable` targeting
+the ledger deployment and run `pnpm --dir hosted run typecheck` from the root.
+
 From the root run `pnpm --dir hosted test`. Vitest loads the real schema,
 HTTP router and internal mutations into a fresh `convex-test` deployment
 for each case. The synthetic authenticator signs with disposable P-256

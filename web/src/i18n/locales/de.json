@@ -657,7 +657,7 @@
       "retentionMeta": "Nicht angeheftete Punkte, die älter als 90 Tage sind, werden entfernt, nie aber dein neuester. Angeheftete Punkte bleiben, bis du sie entfernst.",
       "operator": "Sicherungen des Dienstes",
       "operatorTitle": "Kopien für den Notfall",
-      "operatorMeta": "Der Dienst bewahrt bis zu 35 Tage lang zugriffsbeschränkte, verschlüsselte Kopien auf, um sich von einem Ausfall zu erholen. Sie können deine Daten nicht für dich wiederherstellen, und keine Sicherung enthält deine Schlüssel."
+      "operatorMeta": "Tägliche Sicherungen enthalten verschlüsselte Dateien und verfallen nach 7 Tagen. Sie helfen bei der Wiederherstellung des Dienstes, können aber deine Daten nicht entschlüsseln."
     },
     "privacy": {
       "title": "Was Xenon über mich weiß",
@@ -666,9 +666,9 @@
       "accountId": "Konto-ID",
       "accountIdMeta": "Zufällig. Nicht mit deinem Namen verknüpft. Bleibt, bis du das Konto löschst.",
       "passkeys": "Passkeys: {{n}}",
-      "passkeysMeta": "Die Anmelde-ID und der öffentliche Schlüssel jedes Passkeys, nie sein privater Schlüssel. Wird mit dem Passkey oder dem Konto entfernt.",
+      "passkeysMeta": "Der öffentliche Schlüssel und ein Hash der Anmeldedaten-ID. Sie werden mit dem Passkey oder Konto gelöscht.",
       "emailKept": "E-Mail-Fingerabdruck",
-      "emailKeptMeta": "Ein verschlüsselter Fingerabdruck deiner Adresse, nicht die Adresse. Codes gehen über Resend raus, das die Adresse nur zum Versand erhält.",
+      "emailKeptMeta": "Der Dienst verwendet deine Adresse zum Senden eines Codes und speichert einen schlüsselbasierten Fingerabdruck, bis du die Adresse entfernst oder dein Konto löschst.",
       "emailNone": "Keine E-Mail",
       "emailNoneMeta": "Es wird weder eine Adresse noch ein Fingerabdruck gespeichert.",
       "sessions": "Anmeldesitzungen",
@@ -680,17 +680,17 @@
       "pointsMeta": "Verschlüsselte Lesezeichen-Momentaufnahmen. Entfernt nach Ablauf, durch dich oder mit dem Konto.",
       "unknown": "Was der Dienst nie sieht",
       "unknownTitle": "Deine lesbaren Daten",
-      "unknownMeta": "Deine Browserinhalte, Lesezeichentitel, Gerätenamen, deine lesbare E-Mail-Adresse, deine Schlüssel und dein Wiederherstellungskit. Diese Seite nutzt keine Analyse und keine Skripte von Drittanbietern.",
+      "unknownMeta": "Deine Browserinhalte, Lesezeichentitel, Gerätenamen, privaten Schlüssel und dein Wiederherstellungskit. Diese Seite verwendet keine Analyse- oder Drittanbieterskripte.",
       "providers": "Wer es speichert",
       "provider": {
         "convex": "Convex",
-        "convexMeta": "Betreibt den Kontodienst und speichert seine Datensätze und verschlüsselten Dateien. Zugriffsbeschränkte Sicherungen laufen nach 35 Tagen ab.",
+        "convexMeta": "Speichert Kontodaten und verschlüsselte Dateien in den USA. Zufällige IDs bleiben 35 Tage erhalten, damit gelöschte Daten bei einer Wiederherstellung gelöscht bleiben.",
         "resend": "Resend",
-        "resendMeta": "Versendet Anmeldecodes, wenn du E-Mail nutzt. Erhält die Adresse nur zum Versand.",
+        "resendMeta": "Speichert Nachrichten und Zustellprotokolle 30 Tage in den USA. Nach Fehlzustellungen oder Beschwerden gesperrte Adressen bleiben bis zur Entfernung auf der Sperrliste.",
         "vercel": "Vercel",
-        "vercelMeta": "Liefert die Dateien dieser Website aus. Kontoanfragen gehen direkt an den Kontodienst.",
+        "vercelMeta": "Stellt diese Website bereit und verarbeitet Verbindungsdaten wie deine IP-Adresse. Kontoanfragen gehen direkt an Convex.",
         "posthog": "PostHog",
-        "posthogMeta": "Erhält die täglichen Gesamtzahlen des Dienstes, auf Zehner abgerundet. Nichts darin identifiziert dich, dein Konto oder deine Geräte."
+        "posthogMeta": "Speichert gerundete Tagessummen ohne Konto- oder Gerätekennungen für 12 Monate in den USA."
       }
     },
     "errors": {

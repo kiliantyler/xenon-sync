@@ -657,7 +657,7 @@
       "retentionMeta": "Les points non épinglés de plus de 90 jours sont retirés, jamais le plus récent. Les points épinglés restent jusqu'à ce que vous les retiriez.",
       "operator": "Sauvegardes du service",
       "operatorTitle": "Copies de reprise après sinistre",
-      "operatorMeta": "Le service conserve jusqu'à 35 jours des copies chiffrées à accès restreint pour se remettre d'une panne. Elles ne peuvent pas restaurer vos données à votre place, et aucune sauvegarde ne contient vos clés."
+      "operatorMeta": "Les sauvegardes quotidiennes incluent les fichiers chiffrés et expirent après 7 jours. Elles permettent de rétablir le service après une panne sans pouvoir déchiffrer vos données."
     },
     "privacy": {
       "title": "Ce que Xenon sait de moi",
@@ -666,9 +666,9 @@
       "accountId": "ID de compte",
       "accountIdMeta": "Aléatoire. Non lié à votre nom. Conservé jusqu'à la suppression du compte.",
       "passkeys": "Clés d'accès : {{n}}",
-      "passkeysMeta": "L'identifiant et la clé publique de chaque clé d'accès, jamais sa clé privée. Retirés avec la clé d'accès ou le compte.",
+      "passkeysMeta": "La clé publique et une empreinte de l’identifiant de chaque clé d’accès. Elles sont supprimées avec la clé d’accès ou le compte.",
       "emailKept": "Empreinte de l'e-mail",
-      "emailKeptMeta": "Une empreinte à clé de votre adresse, pas l'adresse. Les codes partent via Resend, qui reçoit l'adresse uniquement pour envoyer le message.",
+      "emailKeptMeta": "Le service utilise votre adresse pour envoyer un code et conserve une empreinte calculée avec une clé jusqu’à la suppression de l’adresse ou du compte.",
       "emailNone": "Aucun e-mail",
       "emailNoneMeta": "Aucune adresse ni empreinte n'est conservée.",
       "sessions": "Sessions de connexion",
@@ -680,17 +680,17 @@
       "pointsMeta": "Des instantanés chiffrés de favoris. Retirés à expiration, par vous ou avec le compte.",
       "unknown": "Ce que le service ne voit jamais",
       "unknownTitle": "Vos données lisibles",
-      "unknownMeta": "Votre contenu de navigation, les titres de vos favoris, les noms de vos appareils, votre adresse e-mail lisible, vos clés et votre kit de récupération. Ce site n'utilise ni statistiques ni scripts tiers.",
+      "unknownMeta": "Votre contenu de navigation, les titres de vos favoris, les noms de vos appareils, vos clés privées et votre kit de récupération. Ce site n’utilise ni outil d’analyse ni script tiers.",
       "providers": "Qui le stocke",
       "provider": {
         "convex": "Convex",
-        "convexMeta": "Fait tourner le service de comptes et stocke ses enregistrements et fichiers chiffrés. Les sauvegardes à accès restreint expirent après 35 jours.",
+        "convexMeta": "Conserve les données du compte et les fichiers chiffrés aux États-Unis. Les identifiants aléatoires restent 35 jours pour empêcher une restauration d’annuler les suppressions.",
         "resend": "Resend",
-        "resendMeta": "Envoie les codes de connexion quand vous utilisez l'e-mail. Reçoit l'adresse uniquement pour envoyer le message.",
+        "resendMeta": "Conserve les messages et les journaux de livraison aux États-Unis pendant 30 jours. Les adresses bloquées après un rejet ou une plainte restent sur la liste jusqu’à leur retrait.",
         "vercel": "Vercel",
-        "vercelMeta": "Sert les fichiers de ce site web. Les requêtes du compte vont directement au service de comptes.",
+        "vercelMeta": "Héberge ce site et traite les données de connexion comme votre adresse IP. Les requêtes du compte vont directement à Convex.",
         "posthog": "PostHog",
-        "posthogMeta": "Reçoit les totaux quotidiens du service, arrondis à la dizaine inférieure. Rien dans ces totaux ne vous identifie, ni votre compte ni vos appareils."
+        "posthogMeta": "Conserve les totaux quotidiens arrondis aux États-Unis pendant 12 mois, sans identifiants de compte ni d’appareil."
       }
     },
     "errors": {

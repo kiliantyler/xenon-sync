@@ -1,0 +1,6 @@
+{
+  "name": "xenon-sync-ledger",
+  "private": true,
+  "type": "module",
+  "peerDependencies": { "convex": "*" }
+}

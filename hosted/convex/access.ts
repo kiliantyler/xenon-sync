@@ -162,7 +162,7 @@ export async function charge(db: DatabaseWriter, proof: Grant, resourceId: strin
   return "accepted";
 }
 
-// Operator backups expire on this rotation. Fences outlive it.
+// Deletion records must outlive the oldest restorable operator backup.
 const backupMs = () => limit("BACKUP_RETENTION_DAYS", 35, 3650) * 86_400_000;
 
 // Record what a backup taken before now must not bring back

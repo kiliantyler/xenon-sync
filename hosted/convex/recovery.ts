@@ -1,34 +1,23 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { fence, findAccount } from "./access";
 import { revokeDevice, startOver } from "./vault";
+import { record, recoveryRecord, retirement } from "../fences";
 
-// Operator disaster recovery (deployment.md, Incidents and restore). This is
-// not a user's restore point: it never reads or rolls back encrypted content.
-const record = {
-  erasedAccounts: v.array(v.string()),
-  revokedDevices: v.array(v.string()),
-  retiredKits: v.array(v.string()),
-  resetAccounts: v.array(v.string()),
-};
-
+const bounds = { since: v.number(), cursor: v.union(v.string(), v.null()) };
 // Export from the live deployment into the operator's independent record:
 // every fence set at or after `since`, one page at a time.
 export const ledger = internalQuery({
-  args: { since: v.number(), cursor: v.union(v.string(), v.null()) },
+  args: bounds,
   returns: v.object({ ...record, cursor: v.string(), done: v.boolean() }),
   handler: async ({ db }, { since, cursor }) => {
     const page = await db
       .query("fences")
       .withIndex("by_at", (q) => q.gte("at", since))
       .paginate({ cursor, numItems: 1000 });
-    const ids = (kind: string) => page.page.filter((row) => row.kind === kind).map((row) => row.id);
     return {
-      erasedAccounts: ids("account"),
-      revokedDevices: ids("device"),
-      retiredKits: ids("kit"),
-      resetAccounts: ids("reset"),
+      ...recoveryRecord(page.page),
       cursor: page.continueCursor,
       done: page.isDone,
     };
@@ -84,5 +73,55 @@ export const reconcile = internalMutation({
     for (const { accountId, generation } of erasing)
       await scheduler.runAfter(0, internal.vault.erase, { accountId, generation });
     return done && erasing.length < page;
+  },
+});
+
+// Send only the four fields in the operator contract. A full pass also
+// repairs missed deliveries without depending on a cursor from a backup.
+export const copyPage = internalQuery({
+  args: { cursor: bounds.cursor },
+  returns: v.object({ rows: v.array(retirement), cursor: v.string(), done: v.boolean() }),
+  handler: async ({ db }, { cursor }) => {
+    // A later retirement updates `at` in place. Page by immutable creation
+    // order so that update cannot hide a pre-checkpoint row. New inserts
+    // land ahead of the cursor and will be picked up on the next pass.
+    const page = await db.query("fences").order("desc").paginate({ cursor, numItems: 100 });
+    return {
+      rows: page.page.map(({ kind, id, at, expiresAt }) => ({ kind, id, at, expiresAt })),
+      cursor: page.continueCursor,
+      done: page.isDone,
+    };
+  },
+});
+
+export const copyFences = internalAction({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx): Promise<number> => {
+    const target = process.env.XENON_LEDGER_ORIGIN;
+    const key = process.env.XENON_LEDGER_KEY;
+    if (!target && !key) return 0;
+    if (!target || !/^https:\/\/[a-z0-9-]+\.convex\.site$/.test(target) || !key || !/^[\w-]{43}$/.test(key))
+      throw Error("Invalid ledger settings");
+    const through = Date.now();
+    let copied = 0;
+    let cursor: string | null = null;
+    while (true) {
+      const page: { rows: Infer<typeof retirement>[]; cursor: string; done: boolean } = await ctx.runQuery(
+        internal.recovery.copyPage,
+        { cursor },
+      );
+      const response = await fetch(target + "/fences", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({ rows: page.rows, through: page.done ? through : null }),
+      }).catch(() => null);
+      if (response?.status !== 204) throw Error("Ledger delivery failed");
+      copied += page.rows.length;
+      if (page.done) return copied;
+      cursor = page.cursor;
+    }
   },
 });

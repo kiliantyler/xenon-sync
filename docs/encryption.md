@@ -991,8 +991,12 @@ Deletion needs the same fresh proof and its own confirmation, which cannot
 start a reset. In one transaction it also ends every session and removes the
 passkeys and email lookup, then runs the same erasure, whose last pass
 removes the account. A deletion, reset, device removal and kit replacement
-each leave a fence: the account or device ID, kept until the last operator
-backup that predates it expires. Restoring such a backup reapplies them
+each leave a fence containing the kind of change, the random account or
+device ID, the change time and expiry. The independent operator ledger
+receives only those four fields over HTTPS and retains the original expiry.
+These records normally last 35 days, covering all 7 days of production
+backups. The source keeps pending erasures until cleanup finishes. A restore
+reapplies changes since the backup
 ([deployment](deployment.md#incidents-and-restore)).
 
 ### 10.2 Changes of trust
