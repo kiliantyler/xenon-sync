@@ -148,6 +148,18 @@ placeholders or plural forms differ from English ([Translations](../CONTRIBUTING
 `pnpm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose
 stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTING.md#extension).
 
+## Single-container image
+
+`standalone/check.sh` runs the [quick start](installation.md#quick-start-one-container-with-sqlite)
+against the image `docker buildx bake` builds, on throwaway volumes: the refused volumes and
+settings, first start and health check, an account's records, files, settings and device token
+across recreation, closed registration, a missing or replaced key, a backup restored into a fresh
+volume with the documented commands, a WebSocket and HSTS through a Caddy HTTPS proxy, and the
+dashboard's styles, fonts and images with every other host unreachable, against the workspace's
+design pin. It needs Docker, `curl`, `jq` and the installed pnpm workspace, and pulls
+`caddy:2-alpine`. CI does not run it. `pnpm run test:e2e` in `extension/` also runs against the
+image: set `XENON_SYNC_E2E_URL` to its origin.
+
 ## Test checks
 
 The pre-push hook and CI use the same [shared test rules](https://github.com/MaudeCode/.github/blob/main/CI.md#test-checks).

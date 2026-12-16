@@ -4,6 +4,8 @@
 
 The desktop extension, dashboard and server now use the Xenon Sync name.
 
+- One container can run a self-hosted installation: `docker buildx bake` builds it and `docker-compose.standalone.yml` starts it with SQLite, its encrypted files, keys and backups on one volume. It serves the dashboard, API and WebSocket from one origin, creates its keys on the first start and refuses a missing key, a foreign or open volume and another database. Compose installations keep PostgreSQL. See "Quick start" in docs/installation.md.
+
 - `xenon-sync-server migrate check|copy|verify <destination.env>` moves a stopped self-hosted installation between PostgreSQL and SQLite, and its snapshots and restore points between the database, a local directory and an S3-compatible bucket. It refuses an unsupported schema, a source in use, an occupied or shared destination and too little local space, never writes the source, and commits only after the copy reads back identical. Interrupted copies resume. Devices stay signed in after the cutover. See "Moving an installation" in docs/deployment.md.
 
 - The web dashboard now uses `@xenonbrowser/design` with shadcn/ui components, an inset viewport-locked sidebar with an account menu, light/dark themes, a `⌘K` command palette, TanStack Router/Query/Table/Virtual, Zod API validation, and a standalone static design bundle (`design:static`) verified offline under production CSP (`design:check`).

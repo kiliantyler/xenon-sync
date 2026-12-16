@@ -4,6 +4,7 @@ pub mod background;
 pub mod backup;
 pub mod config;
 pub mod crypto;
+pub mod dashboard;
 pub mod database;
 pub mod devices;
 pub mod error;

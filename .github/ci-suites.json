@@ -43,6 +43,10 @@
         ".gitignore",
         "docker-compose.yml",
         "docker-compose.prod.yml",
+        "docker-compose.standalone.yml",
+        "docker-bake.hcl",
+        "standalone/Dockerfile",
+        "standalone/*.sh",
         ".githooks/**",
         ".github/ISSUE_TEMPLATE/**",
         ".github/pull_request_template.md",
@@ -61,6 +65,7 @@
     { "paths": ["third-party-licenses.ts"], "suites": ["extension", "web", "js"] },
     { "paths": [".oxlintrc.json", ".oxfmtrc.json"], "suites": ["js"] },
     { "paths": ["extension/**", "extension/**/.*"], "suites": ["extension", "js"] },
-    { "paths": ["web/**", "web/**/.*"], "suites": ["web", "js"] }
+    { "paths": ["web/**", "web/**/.*"], "suites": ["web", "js"] },
+    { "paths": ["standalone/*.mjs"], "suites": ["js"] }
   ]
 }

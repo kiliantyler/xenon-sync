@@ -36,7 +36,10 @@ Passwords, cookies and site sessions are **not** synced.
 Already running Xenon Sync? Follow [Updating and backups](docs/installation.md#updating-and-backups)
 and stop there. Keep your existing deployment method.
 
-For a new installation, [configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d),
+To try it, or for one server for a few people, [start one container](docs/installation.md#quick-start-one-container-with-sqlite)
+with SQLite and a data volume.
+
+For a PostgreSQL installation, [configure the stack](docs/installation.md#configure-the-secrets-options-a-to-d),
 then choose [prebuilt images](docs/installation.md#a-docker-compose-with-prebuilt-images-recommended),
 [a source build](docs/installation.md#b-docker-compose-built-from-source) or
 [Portainer](docs/installation.md#c-portainer-or-another-stack-ui). The
