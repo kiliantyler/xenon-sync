@@ -89,6 +89,14 @@ is sent. They cover both signup paths, uniform replies, attempt and live-code
 limits, expiry, single use, ambiguous delivery, fresh proof, conflicts,
 removal, account erasure and key rotation, and search function arguments,
 rows, scheduled jobs, responses and console output for the address and code.
+[Vault tests](../hosted/tests/vault.test.ts) simulate installed clients
+and the portal with disposable P-256, HKDF and ChaCha20-Poly1305 keys in
+the test. They cover QR and manual pairing with matching phrases, key
+substitution, denial, expiry and one-time collection through the portable
+pairing traces. They also cover kit confirmation, recovery and superseded
+kits, removal with rotation, generation fences, sealed labels and reset
+with resumable erasure, and search rows, scheduled jobs and console output
+for every secret, code and root.
 The hosted backend exports no metrics yet.
 
 For an additional bundle check in a fresh local checkout with no deployment

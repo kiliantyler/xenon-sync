@@ -1613,11 +1613,10 @@ approval, recovery and its dashboard's read-only snapshot.
 
 #### Hosted account API
 
-The hosted workspace implements accounts and replication. The public
-Convex query `version:version` returns the §18.1 descriptor with `rulesets`
-and `sendTab`. Enrollment, file publication, pairing and lifecycle
-flows are separate work. Keep installed clients disabled until enrollment
-and key custody are available.
+The hosted workspace implements accounts, replication and the
+[vault lifecycle](#hosted-vault-api). The public Convex query
+`version:version` returns the §18.1 descriptor with `rulesets` and
+`sendTab`. File publication is separate work.
 
 Use the deployment's HTTP actions endpoint with HTTPS, no redirects
 and JSON POST bodies of at most 16 KiB under `/api/xenon/v1/accounts/`.
@@ -1629,7 +1628,7 @@ client data. Values use unpadded base64url and expiry uses Unix milliseconds.
 | --- | --- | --- |
 | `begin` | Only `purpose`, either `register` or `login` | WebAuthn creation or request options. Registration uses a random user handle. Login has no account hint. |
 | `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. |
-| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `deviceLimit`, `remainingBytes` under the account limit, and `email` (whether a verified address is attached). No grant, key or credential data. |
+| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `enrolled` device IDs in enrollment order, `vault` (`empty`, `ready`, `rotate` after a removal or `erasing` after a reset), `kit` (`none`, `unconfirmed` or `confirmed`), `deviceLimit`, `remainingBytes` under the account limit, and `email` (whether a verified address is attached). No grant, key, label or credential data. Show each device under a generic alias. |
 | `logout` | Same as inventory | Empty object. This session is invalid immediately. |
 | `email/begin` | `email` alone to sign in, or `accountId` and `email` with a fresh passkey session to attach or change the address | `challenge` and `expiresAt`. The same reply for known and unknown addresses. Only a known address, or the one being attached, receives a six-digit code. |
 | `email/finish` | `challenge` and `code`, plus `accountId` with the same session when attaching | Sign-in returns the `finish` session fields. Attaching returns an empty object and replaces any previous address. |
@@ -1659,6 +1658,56 @@ identical `finish` request if its challenge is still valid. For an expired
 challenge or a rejected proof, restart the ceremony. If a registration
 response was lost, try discoverable sign-in first. Never replay an
 enrollment with an unknown outcome or assume it created a vault.
+
+#### Hosted vault API
+
+[Encryption §10](encryption.md#hosted-vault-implementation) defines what
+each value proves. Keys and wraps are opaque to the service: a raw
+uncompressed P-256 public key in unpadded base64url (87 characters starting
+with `B`), a client-sealed string of at most 1,024 characters, or a keyring
+of at most 12,288. A device `verifier` is the lowercase hexadecimal SHA-256
+of its 43-character secret. A kit is `kitId` (43 characters), `verifier`
+(the same SHA-256 of the encoded `recoveryAuthKey`) and `wrap`. Each
+`device` is `publicKey` (its identity key) and `verifier`.
+
+These account paths take `accountId` and the bearer session like
+`inventory`. A malformed body, wrong proof or refused session returns 401.
+
+| Path | Request | Success (200) |
+| --- | --- | --- |
+| `vault/initialize` | `device` and `kit` | `deviceId` and `generation`. 409 `exists` once the vault has a kit or device, 409 `erasing` during a reset and 409 `quota` at the device limit. |
+| `recovery/begin` | `kitId`, `generation` and `proof` (`recoveryAuthKey`) | The kit's `wrap` and any `keyring`. |
+| `recovery/finish` | The same, plus a new `device` and a replacement `kit` with a new `kitId` | `deviceId` and `generation`. The old kit stops working. |
+| `pairing/begin` | `publicKey` (the ephemeral pairing key) and `device` | `requestId`, intended `deviceId`, `generation` and `expiresAt`, five minutes ahead. 429 `limited` with three live requests. |
+| `devices/revoke` | `deviceId`, with a passkey session | Empty object. |
+| `reset/begin` | Nothing else, with a passkey session from the last five minutes | `confirmation` and `expiresAt`, two minutes ahead. |
+| `reset/finish` | `confirmation`, with a passkey session from the last five minutes | Empty object. Erasure follows. |
+
+Installed devices call Convex functions with the §18.3 proof (`accountId`,
+`deviceId`, `generation`, `token`) unless noted. Refusal returns null,
+false or `denied`.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `vault:pending` (query) | Proof | Undecided, unexpired requests at this generation: `requestId`, `deviceId`, `publicKey`, `expiresAt`. The approver's hint channel. |
+| `vault:approve` | Proof, `requestId`, the compared requester `publicKey`, `approverKey` and sealed `grant` | `approved`. `expired` for a decided, expired or voided request. `denied` for a different key. |
+| `vault:deny` | Proof and `requestId` | True if the request was undecided. |
+| `vault:collect` | `accountId`, `requestId`, `generation` and the requester's device `token`, no proof | `pending`, `denied`, `expired`, `quota`, or once `{deviceId, approverKey, grant, keyring?}`. A stale generation or any other collector returns `denied`. |
+| `vault:state` (query) | Proof | `kit` (`kitId`, `confirmed`) or null, `rotate`, sealed `profile`, and each device's `deviceId`, `active`, `publicKey` and sealed `label`. |
+| `vault:confirmKit` | Proof, `kitId` and `proof` | True when the proof matches the current kit. |
+| `vault:replaceKit` | Proof and a `kit` with a new `kitId` | True. The new kit starts unconfirmed. |
+| `vault:revoke` | Proof and `target` device ID | True if it existed. Requires rotation before new writes. |
+| `vault:rotate` | Proof, `wraps` (`deviceId`, `wrap`) for exactly the active devices, a new `kit` and optional `keyring` | The new generation, or null if the set, kit or generation is wrong. |
+| `vault:rekey` (query) | `accountId`, `deviceId` and `token`, no generation | `generation`, this device's `wrap` and any `keyring`, after a rotation. |
+| `vault:describe` | Proof, optional `target` device, `sealed` and `revision` | `accepted`, `conflict` unless `revision` is exactly one more, or `denied`. Without `target`, sets the account profile. |
+
+Pairing hints come from `vault:pending`. A decision never travels in a hint.
+After a lost `vault:approve` reply, read `vault:pending` again. After a
+lost `vault:collect` reply, call it again: `expired` means it was consumed,
+so check the device secret and pair again if needed. After `vault:rotate`
+with an unknown outcome, call `vault:rekey`. While `vault` is `rotate`,
+`sync:append` rejects new writes with `rotation_required`, and identical
+replays still return `duplicate`.
 
 #### Hosted collection scope
 

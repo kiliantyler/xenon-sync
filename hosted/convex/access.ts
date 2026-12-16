@@ -1,7 +1,7 @@
 import { type ObjectType, v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
-import { limit } from "./policy";
+import { freshMs, limit, sessionMs } from "./policy";
 import { grant, proof } from "./schema";
 
 export const maxDevices = 100;
@@ -31,26 +31,54 @@ export function findDevice(db: DatabaseReader, { accountId, deviceId }: Pick<Gra
     .unique();
 }
 
-// Internal storage boundary for an independently approved enrollment. No public
-// endpoint accepts a verifier or converts account authentication into a grant.
+export const grantMs = 400 * 86_400_000;
+type Enrollment = Pick<Grant, "deviceId" | "verifier"> & { publicKey?: string; expiresAt?: number };
+
+// The one place a grant is created, at the account's current generation.
+export async function enroll(db: DatabaseWriter, account: Doc<"accounts">, device: Enrollment) {
+  const { accountId, generation } = account;
+  if (await findDevice(db, { accountId, deviceId: device.deviceId })) return "denied" as const;
+  if ((await deviceCount(db, accountId)) >= deviceLimit()) return "quota" as const;
+  await db.insert("devices", { expiresAt: Date.now() + grantMs, ...device, accountId, generation });
+  return "accepted" as const;
+}
+
+// Test and operator boundary for an independently approved enrollment. Account
+// access alone creates a grant only for an empty vault (vault.ts initialize);
+// every later reader needs a trusted device's approval or a recovery kit.
 export const storeGrant = internalMutation({
   args: { ...grant, expiresAt: v.number() },
   returns: v.union(v.literal("accepted"), v.literal("denied"), v.literal("quota")),
-  handler: async ({ db }, args) => {
-    const account = await findAccount(db, args.accountId);
+  handler: async ({ db }, { accountId, generation, ...device }) => {
+    const account = await findAccount(db, accountId);
     if (
       !account ||
-      account.generation !== args.generation ||
-      !Number.isSafeInteger(args.expiresAt) ||
-      args.expiresAt <= Date.now() ||
-      (await findDevice(db, args))
+      account.generation !== generation ||
+      !Number.isSafeInteger(device.expiresAt) ||
+      device.expiresAt <= Date.now()
     )
       return "denied" as const;
-    if ((await deviceCount(db, args.accountId)) >= deviceLimit()) return "quota" as const;
-    await db.insert("devices", args);
-    return "accepted" as const;
+    return enroll(db, account, device);
   },
 });
+
+// A management session proves account access only. It never reads content or grants a reader.
+// "passkey" excludes sessions opened by an email code; "fresh" also needs one issued within freshMs.
+export async function signedIn(db: DatabaseReader, digest: string, need?: "passkey" | "fresh") {
+  const session = await db
+    .query("sessions")
+    .withIndex("by_digest", (q) => q.eq("digest", digest))
+    .unique();
+  const now = Date.now();
+  if (
+    !session ||
+    session.expiresAt <= now ||
+    (need && session.method) ||
+    (need === "fresh" && session.expiresAt - sessionMs + freshMs <= now)
+  )
+    return null;
+  return findAccount(db, session.accountId);
+}
 
 export function activeGrant(device: Doc<"devices"> | null, generation: number): device is Doc<"devices"> {
   return !!device && device.generation === generation && device.expiresAt > Date.now();

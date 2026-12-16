@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
-import { available, findAccount, deviceLimit, accountBytes, deviceCount } from "./access";
+import { available, findAccount, deviceLimit, accountBytes, maxDevices } from "./access";
 import { findEmail, retireFingerprints } from "./email";
 
 // One bounded deployment-wide budget, independent of client-supplied forwarding headers.
@@ -126,6 +126,10 @@ export const manage = internalMutation({
     v.object({
       accountId: v.string(),
       devices: v.number(),
+      // Device IDs in enrollment order. Outside installed clients show only generic aliases.
+      enrolled: v.array(v.string()),
+      vault: v.union(v.literal("empty"), v.literal("ready"), v.literal("rotate"), v.literal("erasing")),
+      kit: v.union(v.literal("none"), v.literal("unconfirmed"), v.literal("confirmed")),
       deviceLimit: v.number(),
       remainingBytes: v.number(),
       email: v.boolean(),
@@ -144,10 +148,21 @@ export const manage = internalMutation({
     const { accountId } = session;
     const account = await findAccount(db, accountId);
     if (!account) return null;
-    const devices = await deviceCount(db, accountId);
+    const enrolled = (
+      await db
+        .query("devices")
+        .withIndex("by_account_device", (q) => q.eq("accountId", accountId))
+        .take(maxDevices)
+    )
+      .sort((a, b) => a._creationTime - b._creationTime)
+      .map((row) => row.deviceId);
+    const { erasing, rotate, kit } = account;
     return {
       accountId,
-      devices,
+      devices: enrolled.length,
+      enrolled,
+      vault: erasing ? "erasing" : rotate ? "rotate" : kit ? "ready" : "empty",
+      kit: kit ? (kit.confirmed ? "confirmed" : "unconfirmed") : "none",
       deviceLimit: deviceLimit(),
       remainingBytes: available(account, accountBytes()),
       email: !!(await findEmail(db, accountId)),
@@ -160,7 +175,7 @@ export const sweep = internalMutation({
   returns: v.null(),
   handler: async ({ db }) => {
     const now = Date.now();
-    for (const table of ["challenges", "sessions", "emailChallenges"] as const) {
+    for (const table of ["challenges", "sessions", "emailChallenges", "pairings"] as const) {
       const rows = await db
         .query(table)
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))

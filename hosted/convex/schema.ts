@@ -52,6 +52,10 @@ export const snapshot = {
   layers: v.array(record),
 };
 const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()), receiptSlots: v.optional(v.number()) };
+// Encryption §10: only clients can open these. A kit holds the recovery proof
+// verifier and the authenticated wrap of the current root, never the code.
+export const kit = { kitId: v.string(), verifier: v.string(), wrap: v.string() };
+export const labelled = v.object({ sealed: v.string(), revision: v.number() });
 export default defineSchema({
   operations: defineTable({ ...account, entry: record }).index("by_cursor", ["accountId", "entry.serverCursor"]),
   receipts: defineTable({ ...account, identity: v.string(), fingerprint: v.string() }).index("by_operation", [
@@ -101,7 +105,32 @@ export default defineSchema({
     ...usage,
     head: v.optional(v.number()),
     floor: v.optional(v.number()),
+    kit: v.optional(v.object({ ...kit, confirmed: v.boolean() })),
+    // Earlier roots, sealed under the current one by the rotating client.
+    keyring: v.optional(v.string()),
+    profile: v.optional(labelled),
+    // A revocation blocks new writes until a fresh root replaces the one the removed device held.
+    rotate: v.optional(v.boolean()),
+    reset: v.optional(v.object({ digest: v.string(), ...expiry })),
+    erasing: v.optional(v.boolean()),
   }).index("by_account", ["accountId"]),
+  pairings: defineTable({
+    ...account,
+    requestId: v.string(),
+    deviceId: v.string(),
+    generation: v.number(),
+    publicKey: v.string(),
+    deviceKey: v.string(),
+    verifier: v.string(),
+    approver: v.optional(v.id("devices")),
+    approverKey: v.optional(v.string()),
+    grant: v.optional(v.string()),
+    denied: v.optional(v.boolean()),
+    ...expiry,
+  })
+    .index("by_request", ["requestId"])
+    .index("by_account", ["accountId", "expiresAt"])
+    .index("by_expiry", ["expiresAt"]),
   passkeys: defineTable({ ...account, ...credential }).index("by_hash", ["credentialHash"]),
   challenges: defineTable({
     digest: v.string(),
@@ -155,5 +184,9 @@ export default defineSchema({
     sequence: v.optional(v.number()),
     ack: v.optional(v.number()),
     collections: v.optional(v.array(collection)),
+    // The device's static P-256 key, so a rotating client can wrap a new root to it.
+    publicKey: v.optional(v.string()),
+    label: v.optional(labelled),
+    rekey: v.optional(v.string()),
   }).index("by_account_device", ["accountId", "deviceId"]),
 });

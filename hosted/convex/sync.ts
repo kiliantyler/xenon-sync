@@ -102,8 +102,9 @@ export const append = mutation({
       rejected: { operationId: string; reason: string }[] = [];
     let head = account.head ?? 0;
     let sequence = device.sequence ?? 0;
-    // Never advance the replay ceiling past a retryable refusal.
-    let blocked = false;
+    // Never advance the replay ceiling past a retryable refusal. After a
+    // revocation, new writes wait for a fresh root (encryption §10.2).
+    let blocked = account.rotate ? "rotation_required" : null;
     for (const op of operations) {
       const { operationId, objectId, objectType, operationType, deviceSequence } = op;
       const reject = (reason: string) =>
@@ -149,7 +150,7 @@ export const append = mutation({
         continue;
       }
       if (blocked) {
-        reject("batch_blocked");
+        reject(blocked);
         continue;
       }
       if (deviceSequence <= sequence) {
@@ -168,7 +169,7 @@ export const append = mutation({
         continue;
       }
       if (op.revision !== undefined && op.revision !== (owner?.winner.revision ?? 0) + 1) {
-        blocked = true;
+        blocked = "batch_blocked";
         reject("revision_conflict");
         continue;
       }
@@ -194,7 +195,7 @@ export const append = mutation({
       // Reserve a receipt as well as bytes for each live object's cleanup.
       const liveDelta = (terminal(winner) ? 0 : 1) - (prior && !terminal(prior) ? 1 : 0);
       if (!(await adjustUsage(db, accountId, bytes(op), liveDelta * cleanupBytes, 1 + liveDelta))) {
-        blocked = true;
+        blocked = "batch_blocked";
         reject("storage_quota_exceeded");
         continue;
       }

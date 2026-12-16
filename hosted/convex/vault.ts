@@ -1,0 +1,598 @@
+import { v, type Infer } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type ActionCtx,
+  type DatabaseReader,
+  type DatabaseWriter,
+} from "./_generated/server";
+import {
+  activeGrant,
+  adjustUsage,
+  authenticate,
+  deviceCount,
+  digest as hash,
+  enroll,
+  findAccount,
+  findDevice,
+  grantMs,
+  maxDevices,
+  signedIn,
+} from "./access";
+import { digest, random, sessionDigest } from "./policy";
+import { kit, labelled, proof } from "./schema";
+
+// Encryption §10.1–10.2. Clients hold every key, phrase and recovery code.
+// The service stores public keys, proof verifiers and opaque wraps, and
+// enforces who may collect them, once, before expiry.
+const pairingMs = 300_000;
+const resetMs = 120_000;
+const livePairings = 3;
+const sealedLimit = 1024;
+const keyringLimit = 12_288;
+const id = /^[A-Za-z0-9_-]{43}$/;
+// A raw uncompressed P-256 point (0x04 || x || y) in unpadded base64url.
+const pointKey = /^B[A-Za-z0-9_-]{86}$/;
+const hexDigest = /^[0-9a-f]{64}$/;
+
+const device = v.object({ publicKey: v.string(), verifier: v.string() });
+const kitArgs = v.object(kit);
+type Kit = Infer<typeof kitArgs>;
+const sealed = (value: string | undefined, max = sealedLimit) => !!value && value.length <= max;
+const validDevice = (d: Infer<typeof device>) => pointKey.test(d.publicKey) && hexDigest.test(d.verifier);
+// A replacement must carry a new kit ID, so the superseded kit cannot match it.
+const validKit = (k: Kit, current?: Kit) =>
+  id.test(k.kitId) && hexDigest.test(k.verifier) && sealed(k.wrap) && k.kitId !== current?.kitId;
+
+function request(db: DatabaseReader, requestId: string) {
+  return db
+    .query("pairings")
+    .withIndex("by_request", (q) => q.eq("requestId", requestId))
+    .unique();
+}
+
+function accountRows(db: DatabaseReader, accountId: string) {
+  return {
+    devices: () =>
+      db
+        .query("devices")
+        .withIndex("by_account_device", (q) => q.eq("accountId", accountId))
+        .take(maxDevices),
+    listeners: () =>
+      db
+        .query("listeners")
+        .withIndex("by_device", (q) => q.eq("accountId", accountId))
+        .take(maxDevices),
+    pairings: () =>
+      db
+        .query("pairings")
+        .withIndex("by_account", (q) => q.eq("accountId", accountId))
+        .take(livePairings * 4),
+  };
+}
+
+async function remove(db: DatabaseWriter, rows: Promise<Array<{ _id: Id<TableNames> }>>) {
+  for (const row of await rows) await db.delete(row._id);
+}
+
+function undecided(row: Doc<"pairings"> | null, { accountId, generation }: { accountId: string; generation: number }) {
+  return (
+    !!row &&
+    row.accountId === accountId &&
+    row.generation === generation &&
+    !row.approver &&
+    !row.denied &&
+    row.expiresAt > Date.now()
+  );
+}
+
+// Removing a device ends its grant, live channel and uncollected approvals at
+// once, and blocks new writes until a remaining client installs a fresh root.
+async function revokeDevice(db: DatabaseWriter, account: Doc<"accounts">, deviceId: string) {
+  const { accountId } = account;
+  const row = await findDevice(db, { accountId, deviceId });
+  if (!row) return false;
+  await db.delete(row._id);
+  const listener = await db
+    .query("listeners")
+    .withIndex("by_device", (q) => q.eq("accountId", accountId).eq("deviceId", deviceId))
+    .unique();
+  if (listener) await db.delete(listener._id);
+  await db.patch(account._id, { rotate: true });
+  return true;
+}
+
+// Claim the empty vault by conditional creation. A concurrent loser joins instead.
+export const initialize = internalMutation({
+  args: { session: v.string(), deviceId: v.string(), device, kit: kitArgs },
+  returns: v.union(v.literal("denied"), v.literal("exists"), v.literal("erasing"), v.literal("quota"), v.number()),
+  handler: async ({ db }, args) => {
+    const account = await signedIn(db, args.session);
+    if (!account || !validDevice(args.device) || !validKit(args.kit)) return "denied" as const;
+    if (account.erasing) return "erasing" as const;
+    if (account.kit || (await deviceCount(db, account.accountId))) return "exists" as const;
+    const result = await enroll(db, account, { deviceId: args.deviceId, ...args.device });
+    if (result !== "accepted") return result;
+    await db.patch(account._id, { kit: { ...args.kit, confirmed: false } });
+    return account.generation;
+  },
+});
+
+// Without `replace`, release the kit's wrap to a matching proof. With it,
+// consume the proof: enroll the recovering device and replace the kit together.
+export const recover = internalMutation({
+  args: {
+    session: v.string(),
+    kitId: v.string(),
+    generation: v.number(),
+    verifier: v.string(),
+    replace: v.optional(v.object({ deviceId: v.string(), device, kit: kitArgs })),
+  },
+  returns: v.union(
+    v.literal("denied"),
+    v.literal("quota"),
+    v.number(),
+    v.object({ wrap: v.string(), keyring: v.optional(v.string()) }),
+  ),
+  handler: async ({ db }, { session, kitId, generation, verifier: proven, replace }) => {
+    const account = await signedIn(db, session);
+    const current = account?.kit;
+    if (!current || current.kitId !== kitId || account.generation !== generation || current.verifier !== proven)
+      return "denied" as const;
+    if (!replace) return { wrap: current.wrap, ...(account.keyring && { keyring: account.keyring }) };
+    if (!validDevice(replace.device) || !validKit(replace.kit, current)) return "denied" as const;
+    const result = await enroll(db, account, { deviceId: replace.deviceId, ...replace.device });
+    if (result !== "accepted") return result;
+    await db.patch(account._id, { kit: { ...replace.kit, confirmed: false } });
+    return generation;
+  },
+});
+
+// A session may only ask. A trusted device approves and the requester collects.
+export const pair = internalMutation({
+  args: { session: v.string(), requestId: v.string(), deviceId: v.string(), publicKey: v.string(), device },
+  returns: v.union(
+    v.literal("denied"),
+    v.literal("limited"),
+    v.object({ generation: v.number(), expiresAt: v.number() }),
+  ),
+  handler: async ({ db }, { session, device: { publicKey: deviceKey, verifier }, ...args }) => {
+    const account = await signedIn(db, session);
+    if (
+      !account?.kit ||
+      account.erasing ||
+      !pointKey.test(args.publicKey) ||
+      !validDevice({ publicKey: deviceKey, verifier })
+    )
+      return "denied" as const;
+    const { accountId, generation } = account;
+    const now = Date.now();
+    const live = await db
+      .query("pairings")
+      .withIndex("by_account", (q) => q.eq("accountId", accountId).gt("expiresAt", now))
+      .take(livePairings);
+    if (live.length === livePairings) return "limited" as const;
+    const expiresAt = now + pairingMs;
+    await db.insert("pairings", { ...args, accountId, generation, deviceKey, verifier, expiresAt });
+    return { generation, expiresAt };
+  },
+});
+
+export const dismiss = internalMutation({
+  args: { session: v.string(), deviceId: v.string() },
+  returns: v.boolean(),
+  handler: async ({ db }, { session, deviceId }) => {
+    const account = await signedIn(db, session, "passkey");
+    return !!account && revokeDevice(db, account, deviceId);
+  },
+});
+
+// Starting over takes fresh passkey proof twice: once to issue a short-lived
+// confirmation and again to spend it. Old grants end in the same transaction;
+// their encrypted data is erased before the empty vault can be claimed.
+export const reset = internalMutation({
+  args: { session: v.string(), digest: v.string(), confirm: v.boolean() },
+  returns: v.union(v.null(), v.number()),
+  handler: async ({ db, scheduler }, { session, digest: confirmation, confirm }) => {
+    const account = await signedIn(db, session, "fresh");
+    if (!account) return null;
+    const now = Date.now();
+    if (!confirm) {
+      const expiresAt = now + resetMs;
+      await db.patch(account._id, { reset: { digest: confirmation, expiresAt } });
+      return expiresAt;
+    }
+    if (account.reset?.digest !== confirmation || account.reset.expiresAt <= now) return null;
+    const rows = accountRows(db, account.accountId);
+    for (const table of [rows.devices, rows.listeners, rows.pairings]) await remove(db, table());
+    const generation = account.generation + 1;
+    await db.patch(account._id, {
+      generation,
+      kit: undefined,
+      keyring: undefined,
+      profile: undefined,
+      rotate: undefined,
+      reset: undefined,
+      erasing: true,
+    });
+    await scheduler.runAfter(0, internal.vault.erase, { accountId: account.accountId });
+    return generation;
+  },
+});
+
+const batch = 64;
+
+// The resumable erasure path: delete the account's encrypted records in
+// bounded passes, then release their usage. Retired bytes count against
+// capacity until they are physically gone.
+export const erase = internalMutation({
+  args: { accountId: v.string() },
+  returns: v.null(),
+  handler: async ({ db, scheduler }, { accountId }): Promise<null> => {
+    const scans = [
+      () =>
+        db
+          .query("operations")
+          .withIndex("by_cursor", (q) => q.eq("accountId", accountId))
+          .take(batch),
+      () =>
+        db
+          .query("receipts")
+          .withIndex("by_operation", (q) => q.eq("accountId", accountId))
+          .take(batch),
+      () =>
+        db
+          .query("objects")
+          .withIndex("by_object", (q) => q.eq("accountId", accountId))
+          .take(batch),
+      () =>
+        db
+          .query("snapshots")
+          .withIndex("by_object", (q) => q.eq("accountId", accountId))
+          .take(batch),
+      () =>
+        db
+          .query("earlierLayers")
+          .withIndex("by_position", (q) => q.eq("accountId", accountId))
+          .take(batch),
+      () =>
+        db
+          .query("charges")
+          .withIndex("by_account_resource", (q) => q.eq("accountId", accountId))
+          .take(batch),
+    ];
+    for (const scan of scans) {
+      const rows = await scan();
+      for (const row of rows) await db.delete(row._id);
+      if (rows.length === batch) {
+        await scheduler.runAfter(0, internal.vault.erase, { accountId });
+        return null;
+      }
+    }
+    const account = await findAccount(db, accountId);
+    if (!account?.erasing) return null;
+    await adjustUsage(db, accountId, -account.usedBytes, -(account.reservedBytes ?? 0), -(account.receiptSlots ?? 0));
+    await db.patch(account._id, { head: undefined, floor: undefined, erasing: undefined });
+    return null;
+  },
+});
+
+const publicRequest = v.object({
+  requestId: v.string(),
+  deviceId: v.string(),
+  publicKey: v.string(),
+  expiresAt: v.number(),
+});
+
+// The approver's hint channel. It never carries a grant or decision.
+export const pending = query({
+  args: proof,
+  returns: v.union(v.null(), v.array(publicRequest)),
+  handler: async ({ db }, args) => {
+    if (!(await authenticate(db, args))) return null;
+    const now = Date.now();
+    const rows = await db
+      .query("pairings")
+      .withIndex("by_account", (q) => q.eq("accountId", args.accountId).gt("expiresAt", now))
+      .take(livePairings);
+    return rows
+      .filter((row) => undecided(row, args))
+      .map(({ requestId, deviceId, publicKey, expiresAt }) => ({ requestId, deviceId, publicKey, expiresAt }));
+  },
+});
+
+// The approver echoes the requester key whose phrase the user compared, so a
+// substituted key cannot be approved.
+export const approve = mutation({
+  args: { ...proof, requestId: v.string(), publicKey: v.string(), approverKey: v.string(), grant: v.string() },
+  returns: v.union(v.literal("approved"), v.literal("expired"), v.literal("denied")),
+  handler: async ({ db }, { requestId, publicKey, approverKey, grant, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (!auth || !pointKey.test(approverKey) || !sealed(grant)) return "denied" as const;
+    const row = await request(db, requestId);
+    if (!undecided(row, args)) return "expired" as const;
+    if (row!.publicKey !== publicKey) return "denied" as const;
+    await db.patch(row!._id, { approver: auth.device._id, approverKey, grant });
+    return "approved" as const;
+  },
+});
+
+export const deny = mutation({
+  args: { ...proof, requestId: v.string() },
+  returns: v.boolean(),
+  handler: async ({ db }, { requestId, ...args }) => {
+    const row = await request(db, requestId);
+    if (!(await authenticate(db, args)) || !undecided(row, args)) return false;
+    await db.patch(row!._id, { denied: true });
+    return true;
+  },
+});
+
+// Only the holder of the request's device secret collects, once. Anyone else,
+// the approver included, is refused without learning the request's state.
+export const collect = mutation({
+  args: { accountId: v.string(), requestId: v.string(), generation: v.number(), token: v.string() },
+  returns: v.union(
+    v.literal("denied"),
+    v.literal("expired"),
+    v.literal("pending"),
+    v.literal("quota"),
+    v.object({ deviceId: v.string(), approverKey: v.string(), grant: v.string(), keyring: v.optional(v.string()) }),
+  ),
+  handler: async ({ db }, { accountId, requestId, generation, token }) => {
+    const account = await findAccount(db, accountId);
+    if (!account || account.generation !== generation || !id.test(token)) return "denied" as const;
+    const row = await request(db, requestId);
+    if (!row) return "expired" as const;
+    if (row.accountId !== accountId || row.verifier !== (await hash(token)) || row.denied) return "denied" as const;
+    const { approver, approverKey, grant } = row;
+    const pending = !approver || !approverKey || !grant;
+    // A changed generation, expiry or revoked approver voids the request.
+    if (
+      row.generation !== generation ||
+      row.expiresAt <= Date.now() ||
+      (!pending && !activeGrant(await db.get(approver), generation))
+    ) {
+      await db.delete(row._id);
+      return "expired" as const;
+    }
+    if (pending) return "pending" as const;
+    const result = await enroll(db, account, {
+      deviceId: row.deviceId,
+      verifier: row.verifier,
+      publicKey: row.deviceKey,
+    });
+    if (result !== "accepted") return result;
+    await db.delete(row._id);
+    return { deviceId: row.deviceId, approverKey, grant, ...(account.keyring && { keyring: account.keyring }) };
+  },
+});
+
+// What an installed client needs to manage the vault. Labels stay sealed.
+export const state = query({
+  args: proof,
+  returns: v.union(
+    v.null(),
+    v.object({
+      kit: v.union(v.null(), v.object({ kitId: v.string(), confirmed: v.boolean() })),
+      rotate: v.boolean(),
+      profile: v.optional(labelled),
+      devices: v.array(
+        v.object({
+          deviceId: v.string(),
+          active: v.boolean(),
+          publicKey: v.optional(v.string()),
+          label: v.optional(labelled),
+        }),
+      ),
+    }),
+  ),
+  handler: async ({ db }, args) => {
+    const auth = await authenticate(db, args);
+    if (!auth) return null;
+    const { kit: current, rotate, profile } = auth.account;
+    const devices = await accountRows(db, args.accountId).devices();
+    return {
+      kit: current ? { kitId: current.kitId, confirmed: current.confirmed } : null,
+      rotate: !!rotate,
+      ...(profile && { profile }),
+      devices: devices.map((row) => ({
+        deviceId: row.deviceId,
+        active: activeGrant(row, args.generation),
+        ...(row.publicKey && { publicKey: row.publicKey }),
+        ...(row.label && { label: row.label }),
+      })),
+    };
+  },
+});
+
+// Re-entering the saved kit proves the user holds a copy that opens the vault.
+export const confirmKit = mutation({
+  args: { ...proof, kitId: v.string(), proof: v.string() },
+  returns: v.boolean(),
+  handler: async ({ db }, { kitId, proof: entered, ...args }) => {
+    const auth = await authenticate(db, args);
+    const current = auth?.account.kit;
+    if (!current || current.kitId !== kitId || !id.test(entered) || current.verifier !== (await hash(entered)))
+      return false;
+    await db.patch(auth.account._id, { kit: { ...current, confirmed: true } });
+    return true;
+  },
+});
+
+export const replaceKit = mutation({
+  args: { ...proof, kit: kitArgs },
+  returns: v.boolean(),
+  handler: async ({ db }, { kit: next, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (!auth || !validKit(next, auth.account.kit)) return false;
+    await db.patch(auth.account._id, { kit: { ...next, confirmed: false } });
+    return true;
+  },
+});
+
+export const revoke = mutation({
+  args: { ...proof, target: v.string() },
+  returns: v.boolean(),
+  handler: async ({ db }, { target, ...args }) => {
+    const auth = await authenticate(db, args);
+    return !!auth && revokeDevice(db, auth.account, target);
+  },
+});
+
+// Install a fresh root: every remaining trusted device receives its own wrap,
+// sealed to its static key, and the kit is replaced, all conditional on the
+// old generation. Pending pairings and live channels end with it.
+export const rotate = mutation({
+  args: {
+    ...proof,
+    wraps: v.array(v.object({ deviceId: v.string(), wrap: v.string() })),
+    kit: kitArgs,
+    keyring: v.optional(v.string()),
+  },
+  returns: v.union(v.null(), v.number()),
+  handler: async ({ db }, { wraps, kit: next, keyring, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (
+      !auth ||
+      wraps.length > maxDevices ||
+      !validKit(next, auth.account.kit) ||
+      (keyring !== undefined && !sealed(keyring, keyringLimit))
+    )
+      return null;
+    const rows = accountRows(db, args.accountId);
+    const devices = await rows.devices();
+    const remaining = devices.filter((row) => activeGrant(row, args.generation));
+    const sealedFor = new Map(wraps.map(({ deviceId, wrap }) => [deviceId, wrap]));
+    if (
+      sealedFor.size !== wraps.length ||
+      sealedFor.size !== remaining.length ||
+      remaining.some((row) => !sealed(sealedFor.get(row.deviceId)))
+    )
+      return null;
+    const generation = args.generation + 1;
+    const expiresAt = Date.now() + grantMs;
+    for (const row of devices) {
+      const rekey = sealedFor.get(row.deviceId);
+      if (rekey && remaining.includes(row)) await db.patch(row._id, { generation, rekey, expiresAt });
+      else await db.delete(row._id);
+    }
+    await remove(db, rows.pairings());
+    await remove(db, rows.listeners());
+    await db.patch(auth.account._id, { generation, kit: { ...next, confirmed: false }, keyring, rotate: undefined });
+    return generation;
+  },
+});
+
+// A device learns the new generation and its wrap with its unchanged secret.
+export const rekey = query({
+  args: { accountId: v.string(), deviceId: v.string(), token: v.string() },
+  returns: v.union(v.null(), v.object({ generation: v.number(), wrap: v.string(), keyring: v.optional(v.string()) })),
+  handler: async ({ db }, args) => {
+    const account = await findAccount(db, args.accountId);
+    const auth = account && (await authenticate(db, { ...args, generation: account.generation }));
+    if (!auth?.device.rekey) return null;
+    const { generation, keyring } = auth.account;
+    return { generation, wrap: auth.device.rekey, ...(keyring && { keyring }) };
+  },
+});
+
+// Set the sealed account profile (nickname and appearance), or a device's label.
+export const describe = mutation({
+  args: { ...proof, target: v.optional(v.string()), sealed: v.string(), revision: v.number() },
+  returns: v.union(v.literal("accepted"), v.literal("conflict"), v.literal("denied")),
+  handler: async ({ db }, { target, sealed: text, revision, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (!auth || !sealed(text)) return "denied" as const;
+    const row = target === undefined ? null : await findDevice(db, { accountId: args.accountId, deviceId: target });
+    if (target !== undefined && !row) return "denied" as const;
+    if (revision !== ((row ? row.label : auth.account.profile)?.revision ?? 0) + 1) return "conflict" as const;
+    if (row) await db.patch(row._id, { label: { sealed: text, revision } });
+    else await db.patch(auth.account._id, { profile: { sealed: text, revision } });
+    return "accepted" as const;
+  },
+});
+
+type Body = Record<string, unknown>;
+type Refusal = "denied" | "exists" | "erasing" | "quota" | "limited";
+const codes: Record<string, number> = { limited: 429, exists: 409, erasing: 409, quota: 409 };
+function reply<T>(result: T, ok: (value: Exclude<T, Refusal>) => object) {
+  if (result === "denied") return null;
+  if (typeof result === "string" && codes[result]) return Response.json({ error: result }, { status: codes[result] });
+  return Response.json(ok(result as Exclude<T, Refusal>));
+}
+
+export const vaultPaths = [
+  "vault/initialize",
+  "recovery/begin",
+  "recovery/finish",
+  "pairing/begin",
+  "devices/revoke",
+  "reset/begin",
+  "reset/finish",
+];
+
+// Management-session routes. Returns null for a malformed or refused request;
+// the router answers it with 401. Convex validates each argument shape. Raw
+// proofs and confirmations are hashed here and never reach a mutation
+// argument, row or log.
+export async function vaultRoute(ctx: ActionCtx, path: string, body: Body, token?: string) {
+  const { accountId, ...rest } = body;
+  if (!token || typeof accountId !== "string" || !id.test(accountId)) return null;
+  const session = await sessionDigest(accountId, token);
+  const deviceId = crypto.randomUUID();
+  switch (path) {
+    case "vault/initialize": {
+      const args = rest as { device: Infer<typeof device>; kit: Kit };
+      const result = await ctx.runMutation(internal.vault.initialize, { ...args, session, deviceId });
+      return reply(result, (generation) => ({ deviceId, generation }));
+    }
+    case "recovery/begin":
+    case "recovery/finish": {
+      const {
+        proof: entered,
+        kitId,
+        generation,
+        ...replacement
+      } = rest as { kitId: string; generation: number } & Body;
+      const finish = path === "recovery/finish";
+      if (typeof entered !== "string" || !id.test(entered) || (!finish && Object.keys(replacement).length)) return null;
+      const result = await ctx.runMutation(internal.vault.recover, {
+        session,
+        kitId,
+        generation,
+        verifier: await hash(entered),
+        ...(finish && { replace: { ...(replacement as { device: Infer<typeof device>; kit: Kit }), deviceId } }),
+      });
+      return reply(result, (value) => (typeof value === "number" ? { deviceId, generation: value } : value));
+    }
+    case "pairing/begin": {
+      const requestId = random();
+      const args = rest as { publicKey: string; device: Infer<typeof device> };
+      const result = await ctx.runMutation(internal.vault.pair, { ...args, session, requestId, deviceId });
+      return reply(result, (value) => ({ requestId, deviceId, ...value }));
+    }
+    case "devices/revoke": {
+      const result = await ctx.runMutation(internal.vault.dismiss, { ...(rest as { deviceId: string }), session });
+      return result ? Response.json({}) : null;
+    }
+    case "reset/begin":
+    case "reset/finish": {
+      const { confirmation, ...extra } = rest;
+      const confirm = path === "reset/finish";
+      if (
+        Object.keys(extra).length ||
+        (confirm ? typeof confirmation !== "string" || !id.test(confirmation) : confirmation !== undefined)
+      )
+        return null;
+      const issued = confirm ? (confirmation as string) : random();
+      const result = await ctx.runMutation(internal.vault.reset, { session, digest: await digest(issued), confirm });
+      if (result === null) return null;
+      return Response.json(confirm ? {} : { confirmation: issued, expiresAt: result });
+    }
+  }
+  return null;
+}
