@@ -8,7 +8,7 @@ use xenon_sync_server::auth::normalize_email;
 use xenon_sync_server::config::{BackupOff, Config, LogFormat};
 use xenon_sync_server::files::Files;
 use xenon_sync_server::state::AppState;
-use xenon_sync_server::{app, backup, database};
+use xenon_sync_server::{app, backup, dashboard, database};
 
 /// How long shutdown waits for in-use database connections to be returned
 /// before exiting anyway (e.g. a compaction pass still running).
@@ -42,6 +42,7 @@ async fn serve() -> anyhow::Result<Duration> {
     if !args.is_empty() {
         return run_command(&config, &args).await.map(|()| Duration::ZERO);
     }
+    let dashboard_dir = dashboard::dir_from_env()?;
 
     if !config.require_encryption {
         tracing::warn!(
@@ -97,7 +98,10 @@ async fn serve() -> anyhow::Result<Duration> {
     );
 
     let db = state.db.clone();
-    let router = app(state);
+    let router = match &dashboard_dir {
+        Some(dir) => dashboard::serve(app(state), dir),
+        None => app(state),
+    };
 
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "starting Xenon Sync server");
 
