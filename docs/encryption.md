@@ -878,9 +878,10 @@ after 15 minutes. Store only SHA-256 of the UTF-8 string
 on every use. A bounded sweep removes expired sessions, challenges and
 the service-wide minute counter. The service retains the aggregate number
 of public enrollments to enforce the deployment allowance. No source address or per-person request
-history is needed. No HTTP action creates a device grant. The internal
-grant store is for already approved enrollments. Account access cannot
-supply that authorization. Resource transactions check the device
+history is needed. Account access creates a device grant only by claiming
+an empty vault. Every later reader needs a trusted device's approval or a
+recovery kit ([vault implementation](#hosted-vault-implementation)).
+Resource transactions check the device
 verifier, account binding, generation and expiry before reading receipts
 or charging account and global capacity.
 
@@ -912,6 +913,78 @@ secret as its verifier. Each replication transaction checks the supplied
 secret against that device's enrollment and the active account generation.
 Do not log function arguments. Never use the management token as a device
 secret or send the stored verifier as proof.
+
+#### Hosted vault implementation
+
+The [vault API](protocol.md#hosted-vault-api) stores public keys, proof
+verifiers and opaque wraps. Each installed client generates its device
+secret and a static P-256 identity key and sends only the secret's verifier
+and the public key. The service issues random UUID device IDs and 32-byte
+request IDs. A session may claim the vault only while it has no kit, no
+enrolled device and no erasure in progress. The claiming client sends its
+first kit with its own enrollment.
+
+A kit uses a client-generated 32-byte kit ID and a §9.1 recovery code. The
+service keeps the lowercase hexadecimal SHA-256 of the encoded
+`recoveryAuthKey` and the client's wrap of the current root. A device
+confirms the kit by sending the `recoveryAuthKey` it derived again from the
+re-entered code, and the service compares it with the verifier. Confirmation
+is a flag, never access. Recovery needs a session, the kit ID, the current
+generation and the proof. It first releases the wrap for local unwrapping.
+The second step enrolls the recovering device and installs a replacement
+kit with a new kit ID in one transaction, so the old kit stops matching.
+Every rotation and reset also replaces or removes the kit.
+
+To join, a signed-in installed client opens a request with its ephemeral
+pairing key, its device verifier and its identity key. A request expires
+after five minutes. An account has at most three live requests. An approver
+either scans a QR code carrying the request ID, intended device ID and
+requester key, or reads the pending list and compares the phrase. Either
+way it echoes the requester key it compared, and the service refuses
+approval of any other key. The client authenticates the account,
+generation, request ID and device ID as AAD on the sealed root. A denial
+marks the request. The requester then sees `denied` until expiry. The
+service enrolls the requester, consumes the request and releases the grant
+in one transaction, and only to the holder of the request's device secret.
+Every other collector, the approver included, receives the same `denied`.
+A changed generation, expiry or revoked approver voids the request. If the
+collection reply is lost, the requester checks whether its secret already
+authenticates. If it does but the grant is lost, it removes itself and
+pairs again. That removal still requires rotation, because the service
+cannot tell whether the grant was opened.
+
+A trusted device or a passkey session can remove a device. A session
+opened by an email code cannot. Removal deletes the grant and live
+listener. The removed device's uncollected approvals become unusable, and
+new operations, labels and live tabs return `rotation_required` until a
+remaining client rotates. The
+rotating client sends, at the old generation, one wrap of a fresh root per
+active device, sealed to that device's identity key, a new kit and
+optionally a keyring that seals earlier roots under the new one. The
+service commits all of it conditional on the old generation. It drops
+expired grants and ends pending requests and listeners. Each remaining
+device fetches its own wrap with its unchanged secret and continues at the
+new generation. A grant lasts 400 days from enrollment or the last rotation.
+
+An installed client seals the account nickname and appearance, and each
+device label, with the current SDEK. The service keeps them opaque, each
+with a revision that advances by exactly one. The portal sees enrolled
+device IDs, never labels, and shows generic aliases such as Device 1.
+
+Removal and rotation protect only what is written afterwards. Data a removed
+device already decrypted, exported or cached stays with it, along with the
+old root it held. The service cannot recall any of it.
+
+A reset needs a passkey session issued within the last five minutes, used
+twice. `reset/begin` issues a 32-byte confirmation, stored as a digest and
+valid for two minutes. `reset/finish` spends it. In one transaction it
+removes every grant, listener, pairing, kit, keyring and profile,
+increments the generation, marks the account erasing and schedules
+erasure. Erasure deletes the account's operations, receipts, object
+ledgers, snapshots, earlier layers and charges in bounded, resumable
+passes bound to the reset's generation. Their usage stays charged until the
+last pass releases it and resets the cursor. The vault cannot be claimed again before then.
+Planned account deletion reuses this erasure.
 
 ### 10.2 Changes of trust
 

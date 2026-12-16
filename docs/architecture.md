@@ -198,7 +198,7 @@ can be advertised.
 
 | Profile | Transactional data | Encrypted files | Notifications | Availability |
 | --- | --- | --- | --- | --- |
-| Hosted, managed | Convex | Convex File Storage | Convex subscriptions | [Accounts and replication](protocol.md#hosted-replication-api), enrollment and files planned |
+| Hosted, managed | Convex | Convex File Storage | Convex subscriptions | [Accounts and replication](protocol.md#hosted-replication-api), [vault lifecycle](protocol.md#hosted-vault-api), files planned |
 | Custom, single Rust instance | PostgreSQL | Same database | WebSocket | Current default |
 | Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Current |
 | Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Current |

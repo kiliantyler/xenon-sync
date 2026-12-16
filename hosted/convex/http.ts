@@ -18,6 +18,7 @@ import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { challengeMs, digest, random, relyingParty, sessionDigest } from "./policy";
 import { emailRoute } from "./email";
+import { vaultPaths, vaultRoute } from "./vault";
 
 const http = httpRouter();
 const algorithms = [-7]; // ES256
@@ -182,6 +183,7 @@ async function handle(ctx: ActionCtx, request: Request, path: string, rp: Relyin
     return finish(ctx, body as unknown as RegistrationResponseJSON | AuthenticationResponseJSON, rp);
   const token = request.headers.get("Authorization")?.match(/^Bearer +([a-zA-Z0-9_-]{43})$/i)?.[1];
   if (path.startsWith("email/")) return (await emailRoute(ctx, path, body, token)) ?? denied();
+  if (vaultPaths.includes(path)) return (await vaultRoute(ctx, path, body, token)) ?? denied();
   if (Object.keys(body).length !== 1) return denied();
   if (path === "begin")
     return body.purpose === "register" || body.purpose === "login" ? begin(ctx, body.purpose, rp.id) : denied();
@@ -193,7 +195,8 @@ async function handle(ctx: ActionCtx, request: Request, path: string, rp: Relyin
   return result ? Response.json(result) : denied();
 }
 
-for (const path of ["begin", "finish", "inventory", "logout", "email/begin", "email/finish", "email/remove"]) {
+const paths = ["begin", "finish", "inventory", "logout", "email/begin", "email/finish", "email/remove", ...vaultPaths];
+for (const path of paths) {
   for (const method of ["POST", "OPTIONS"] as const) {
     http.route({
       path: base + path,

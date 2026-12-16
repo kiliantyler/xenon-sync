@@ -16,6 +16,7 @@ import type * as http from "../http.js";
 import type * as live from "../live.js";
 import type * as policy from "../policy.js";
 import type * as sync from "../sync.js";
+import type * as vault from "../vault.js";
 import type * as version from "../version.js";
 
 import type {
@@ -33,6 +34,7 @@ declare const fullApi: ApiFromModules<{
   live: typeof live;
   policy: typeof policy;
   sync: typeof sync;
+  vault: typeof vault;
   version: typeof version;
 }>;
 

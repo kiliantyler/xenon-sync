@@ -6,6 +6,8 @@ import type { DatabaseReader } from "./_generated/server";
 export const challengeMs = 120_000;
 export const sessionMs = 900_000;
 export const sessionLimit = 8;
+// Sensitive changes need a passkey session issued within the last five minutes.
+export const freshMs = 300_000;
 
 export const random = () => isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(32)));
 export const digest = async (text: string) =>

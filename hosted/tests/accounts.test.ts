@@ -157,6 +157,9 @@ test("a session is scoped to one account and logout cuts off further use", async
   expect(await ok(post(t, "inventory", { accountId }, token))).toEqual({
     accountId,
     devices: 0,
+    enrolled: [],
+    vault: "empty",
+    kit: "none",
     deviceLimit: 8,
     remainingBytes: 10485760,
     email: false,

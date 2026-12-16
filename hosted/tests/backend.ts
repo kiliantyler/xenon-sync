@@ -28,6 +28,7 @@ export function trace(name: string): {
     as?: string;
     op?: string;
     abort?: boolean;
+    loseReply?: boolean;
     generation?: number;
   }>;
 } {

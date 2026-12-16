@@ -362,27 +362,30 @@ test.each(["revoke", "rotate", "expire"])(
     const send = () => t.mutation(api.live.send, { ...a, target: b.deviceId, id: randomUUID(), envelope: envelope() });
     expect(await send()).toBe("delivered");
     expect((await watch())?.tab).toBeTruthy();
-    await t.run(async ({ db }) => {
-      const row = (await db
-        .query("devices")
-        .withIndex("by_account_device", (q) => q.eq("accountId", b.accountId).eq("deviceId", b.deviceId))
-        .unique())!;
-      if (action === "revoke") await db.delete(row._id);
-      else if (action === "expire") await db.patch(row._id, { expiresAt: 0 });
-      else {
-        const account = (await db.query("accounts").unique())!;
-        await db.patch(account._id, { generation: 2 });
-        const writer = (await db
+    // A revocation holds writes until the remaining device installs a fresh root.
+    const rotate = (remaining: (typeof a)[]) =>
+      t.mutation(api.vault.rotate, {
+        ...a,
+        wraps: remaining.map(({ deviceId }) => ({ deviceId, wrap: token() })),
+        kit: { kitId: token(), verifier: createHash("sha256").update(token()).digest("hex"), wrap: token() },
+      });
+    if (action === "expire")
+      await t.run(async ({ db }) => {
+        const row = (await db
           .query("devices")
-          .withIndex("by_account_device", (q) => q.eq("accountId", a.accountId).eq("deviceId", a.deviceId))
+          .withIndex("by_account_device", (q) => q.eq("accountId", b.accountId).eq("deviceId", b.deviceId))
           .unique())!;
-        await db.patch(writer._id, { generation: 2 });
-        a.generation = 2;
-      }
-    });
+        await db.patch(row._id, { expiresAt: 0 });
+      });
+    else {
+      if (action === "revoke") expect(await t.mutation(api.vault.revoke, { ...a, target: b.deviceId })).toBe(true);
+      a.generation = (await rotate(action === "revoke" ? [a] : [a, b]))!;
+      expect(a.generation).toBe(2);
+    }
     expect((await t.mutation(api.sync.append, { ...a, operations: [op] }))?.accepted).toEqual([op.operationId]);
     expect(await watch()).toBeNull();
-    expect(await send()).toBe("denied");
+    // A rotated device stays a valid target, but its old listener is gone.
+    expect(await send()).toBe(action === "rotate" ? "unavailable" : "denied");
     expect(await t.mutation(api.live.open, b)).toBeNull();
     expect(await t.mutation(api.live.take, { ...b, listener })).toBeNull();
     expect(await t.query(api.sync.changes, { ...b, cursor: 0 })).toBeNull();

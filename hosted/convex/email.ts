@@ -2,16 +2,15 @@ import { v, type ObjectType } from "convex/values";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { internal } from "./_generated/api";
 import { internalMutation, type ActionCtx, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
-import { findAccount } from "./access";
+import { findAccount, signedIn } from "./access";
 import { openSession } from "./accounts";
-import { digest, random, sessionDigest, sessionMs } from "./policy";
+import { digest, random, sessionDigest } from "./policy";
 import { lookup } from "./schema";
 
 // Encryption §10.1 and §10.4: the address exists only in the HTTP action that
 // delivers the code. Mutations, rows, jobs and errors see keyed fingerprints
 // and digests, never the address or the code.
 export const emailChallengeMs = 600_000;
-export const freshMs = 300_000;
 const maxAttempts = 5;
 const liveChallenges = 3;
 const id = /^[a-zA-Z0-9_-]{43}$/;
@@ -116,18 +115,6 @@ async function owner(db: DatabaseReader, candidates: Lookup[]) {
   return null;
 }
 
-// Sensitive changes need a passkey session issued within the last five minutes.
-async function freshSession(db: DatabaseReader, digest: string) {
-  const session = await db
-    .query("sessions")
-    .withIndex("by_digest", (q) => q.eq("digest", digest))
-    .unique();
-  const now = Date.now();
-  if (!session || session.method || session.expiresAt <= now || session.expiresAt - sessionMs + freshMs <= now)
-    return null;
-  return (await findAccount(db, session.accountId)) ? session : null;
-}
-
 // Removes lookup and pending codes. Account deletion must call this in its transaction.
 export async function forgetEmail(db: DatabaseWriter, accountId: string) {
   for (const table of ["emails", "emailChallenges"] as const) {
@@ -181,7 +168,7 @@ export const request = internalMutation({
     const now = Date.now();
     let accountId: string | undefined;
     if (session !== undefined) {
-      const fresh = await freshSession(db, session);
+      const fresh = await signedIn(db, session, "fresh");
       if (!fresh) return "denied" as const;
       accountId = fresh.accountId;
     }
@@ -244,7 +231,7 @@ export const verify = internalMutation({
       await link(db, found.accountId, candidates);
       return { accountId: found.accountId };
     }
-    const fresh = await freshSession(db, session!);
+    const fresh = await signedIn(db, session!, "fresh");
     if (!fresh || fresh.accountId !== row.accountId) return "denied" as const;
     if (found && found.accountId !== row.accountId) return "conflict" as const;
     await forgetEmail(db, row.accountId);
@@ -264,7 +251,7 @@ export const remove = internalMutation({
   args: { session: v.string() },
   returns: v.boolean(),
   handler: async ({ db }, { session }) => {
-    const fresh = await freshSession(db, session);
+    const fresh = await signedIn(db, session, "fresh");
     if (!fresh) return false;
     await forgetEmail(db, fresh.accountId);
     return true;
