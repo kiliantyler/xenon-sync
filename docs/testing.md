@@ -145,6 +145,11 @@ typecheck` and `pnpm run build`, and `pnpm lint` and `pnpm fmt:check` at the rep
 [Web dashboard](../CONTRIBUTING.md#web-dashboard). In `web/`, `pnpm run design:static` exports the pinned `@xenonbrowser/design` static bundle and `pnpm run design:check` runs the offline Playwright browser audit across production CSP headers, light/dark themes, RTL Arabic, 200% text, reduced motion, print isolation, `/sync/` subpath builds, and the phone/iPhone Duo viewport matrix. It also builds the hosted account portal and serves it under `web/vercel.json` against a synthetic account service and the synthetic installed client in `web/design-check/handoff-receiver.ts`, which the portal's UI tests (`web/src/hosted/App.test.tsx`) use too. The translation tests in both clients fail when a language's keys,
 placeholders or plural forms differ from English ([Translations](../CONTRIBUTING.md#translations)).
 
+The status page's feed, states and Vercel headers are tested in `web/status/status.test.ts`, and
+`design:check` builds it in each state of `web/status/fixtures.ts` and audits every one across the
+viewport matrix with every other host unreachable. `hosted/tests/privacy.test.ts` fails when
+[PRIVACY.md](../PRIVACY.md)'s inventory of the managed service and its tables differ.
+
 `pnpm run test:e2e` in `extension/` drives the built extension in two throwaway browser profiles against a local Compose
 stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTING.md#extension).
 
@@ -154,10 +159,14 @@ stack of its own. CI does not run it; the steps are in [Extension](../CONTRIBUTI
 against the image `docker buildx bake` builds, on throwaway volumes: the refused volumes and
 settings, first start and health check, an account's records, files, settings and device token
 across recreation, closed registration, a missing or replaced key, a backup restored into a fresh
-volume with the documented commands, a WebSocket and HSTS through a Caddy HTTPS proxy, and the
+volume with the documented commands, a WebSocket and HSTS through a Caddy HTTPS proxy, the
 dashboard's styles, fonts and images with every other host unreachable, against the workspace's
-design pin. It needs Docker, `curl`, `jq` and the installed pnpm workspace, and pulls
-`caddy:2-alpine`. CI does not run it. `pnpm run test:e2e` in `extension/` also runs against the
+design pin, and an image that names no managed service, Convex, Vercel, Resend or PostHog host. Its
+record is the encrypted bookmark of `web/src/vault/fixtures/extension-vectors.json`:
+`standalone/open-bookmark.mjs` opens it with the fixture's synthetic key after upload and again
+after the restore. Set `XENON_SYNC_IMAGE` to check another tag, and `XENON_SYNC_PREVIOUS_IMAGE` to
+start the installation on an earlier build and upgrade it to the checked one. It needs Docker,
+`curl`, `jq` and the installed pnpm workspace, and pulls `caddy:2-alpine`. CI does not run it. `pnpm run test:e2e` in `extension/` also runs against the
 image: set `XENON_SYNC_E2E_URL` to its origin.
 
 ## Test checks

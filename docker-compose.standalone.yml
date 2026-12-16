@@ -9,7 +9,8 @@
 # installation converts the other's data.
 services:
   xenon-sync:
-    image: xenon-sync:local
+    # XENON_SYNC_IMAGE selects another build, as standalone/check.sh does.
+    image: ${XENON_SYNC_IMAGE:-xenon-sync:local}
     pull_policy: never
     restart: unless-stopped
     environment:

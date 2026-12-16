@@ -1,7 +1,43 @@
 # Installing Xenon Sync
 
-Installing Xenon Sync takes four steps: run the server, create your account,
-install the extension, and connect your browser.
+This is the guide to running your own Xenon Sync server. It takes four
+steps: run the server, create your account, install the extension, and
+connect your browser.
+
+## Managed or self-hosted
+
+Xenon Sync has two profiles behind one protocol
+([compatibility matrix](architecture.md#profile-capabilities)). A browser
+connects to one of them, chosen by its user, and never moves data between
+them on its own ([protocol §18.6](protocol.md#186-switching-services)).
+
+| | Self-hosted (this guide) | Managed Xenon Account |
+| --- | --- | --- |
+| Who runs it | You, on your own server | The Xenon project. Not open for public registration yet |
+| Sign-in | Email and password, recovery code | Passkeys, optional email code, recovery kit |
+| Synced data | Bookmarks, history, tabs, tab groups, rulesets, restore points, sent tabs | Bookmarks, tabs, settings, rules, restore points, sent tabs. No history |
+| Where data lives | Your PostgreSQL or SQLite database and file store | Convex, with restore points in Convex File Storage |
+| Backups | Yours to take, copy and restore | The service's, kept 35 days |
+| Analytics | None | Aggregate daily totals to PostHog ([details](analytics.md)) |
+| Other services | None | Convex, Vercel (account portal and status page), Resend (email codes), PostHog |
+
+Either way your data is encrypted on your devices and the server stores
+only ciphertext ([privacy](../PRIVACY.md)). A self-hosted server needs no
+Xenon account, and never contacts the managed service, Convex, Vercel,
+Resend or PostHog: it runs with no internet access beyond what your users
+need to reach it.
+
+## Requirements
+
+- A host with persistent local disk for the database and files. One server
+  process per installation: replicas, network shares and container
+  filesystems that disappear on recreation are unsupported.
+- [Docker Engine](https://docs.docker.com/engine/install/) with the Compose
+  v2 plugin, or for [option E](#e-without-docker) a stable Rust toolchain,
+  the Node.js major in `.node-version` and SQLite or PostgreSQL 16.
+- A domain name and a TLS proxy for use from any other machine.
+- Browsers: Helium and other Chromium browsers 116 or newer, Firefox 159 or
+  newer.
 
 ## 1. Run the server
 
@@ -286,6 +322,57 @@ Traefik and other proxies need the same three things (and, like nginx, must
 allow large request bodies). Details, including how
 real client IPs reach the rate limiter and when to narrow
 `WEB_TRUSTED_PROXY_CIDRS`, are in [`deployment.md`](deployment.md).
+
+### The server's address
+
+The extension and dashboard use one HTTPS origin, for example
+`https://sync.example.com`, with no path. Whatever you put in front of the
+server must serve, on that origin:
+
+- the dashboard at `/` and the API under `/api/xenon/v1/`, unchanged;
+- `GET /api/xenon/v1/version`, without credentials, answering the
+  [version document](protocol.md#13-protocol-compatibility);
+- the WebSocket at `/api/xenon/v1/ws`, with the upgrade forwarded and
+  long-lived connections allowed ([option D](#d-reverse-proxy-with-https));
+- a certificate the browsers trust, and no redirect to another origin:
+  clients refuse one.
+
+Check it from another machine before connecting a browser:
+
+```bash
+curl -s https://sync.example.com/api/xenon/v1/version   # {"apiVersion":"v1",...}
+```
+
+### Database and file storage
+
+The database (PostgreSQL or SQLite) and the place encrypted snapshots and
+restore points are kept (the database itself, a local directory or an
+S3-compatible bucket) are separate choices, so there are six
+[supported combinations](architecture.md#profile-capabilities). The
+one-container quick start uses SQLite with files in `/data/files`; the
+Compose stack uses PostgreSQL with files in the database. A local directory
+must be on a persistent local disk; for files off the host, use a
+[bucket](deployment.md#s3-compatible-bucket).
+
+Changing `DATABASE_URL` or `FILE_STORAGE` never converts anything: the
+server starts empty, or refuses to start, on the new setting. To move an
+existing installation, stop it and use the verified
+[`migrate` command](deployment.md#moving-an-installation), which copies,
+checks and leaves the source intact for rollback. Its destination is
+always a new, empty database. For example, after a backup, to move a Compose
+stack to an empty PostgreSQL database with files in a bucket, both written
+into `destination.env` as in [step 2](deployment.md#steps):
+
+```bash
+docker compose stop server
+docker compose run --rm -v ./destination.env:/run/destination.env:ro server migrate check /run/destination.env
+docker compose run --rm -v ./destination.env:/run/destination.env:ro server migrate copy /run/destination.env
+docker compose run --rm -v ./destination.env:/run/destination.env:ro server migrate verify /run/destination.env
+```
+
+Then put the destination's settings in `.env` and start the server.
+[`server/tests/migrate_flow.rs`](../server/tests/migrate_flow.rs) runs these
+moves between every database and file store ([testing](testing.md#moving-an-installation)).
 
 ### E. Without Docker
 

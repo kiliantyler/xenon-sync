@@ -191,9 +191,11 @@ the key hierarchy is in [`encryption.md`](encryption.md).
 
 ## Deployment Topology
 
-The custom profile runs a single Docker Compose stack: `server` + `web` + `postgres`, with TLS handled
-by a reverse proxy you run in front of `web`. The server and the dashboard can
-also be run without Docker. No third-party SaaS dependency of any kind.
+The custom profile runs one server process: either one container with SQLite
+that also serves the dashboard, or a Docker Compose stack of `server` + `web` +
+`postgres`. TLS is handled by a reverse proxy you run in front of it. The server
+and the dashboard can also be run without Docker. No third-party SaaS dependency
+of any kind ([where data lives](deployment.md#topology-and-where-data-lives)).
 
 ## Profile capabilities
 
