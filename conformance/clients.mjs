@@ -159,8 +159,13 @@ class Device {
     const socket = new WebSocket(url);
     const frames = [];
     let waiting = null;
+    let malformed = null;
     socket.onmessage = (event) => {
-      frames.push(JSON.parse(event.data));
+      try {
+        frames.push(JSON.parse(event.data));
+      } catch {
+        malformed ??= `a frame that is not JSON: ${String(event.data).slice(0, 80)}`;
+      }
       waiting?.();
     };
     socket.onclose = () => waiting?.();
@@ -175,6 +180,7 @@ class Device {
       async next(type, timeoutMs = 10_000) {
         const deadline = Date.now() + timeoutMs;
         for (;;) {
+          if (malformed) fail(malformed);
           const index = frames.findIndex((frame) => frame.type === type);
           if (index >= 0) return frames.splice(index, 1)[0];
           if (socket.readyState === WebSocket.CLOSED) return null;
@@ -195,8 +201,10 @@ class Device {
           return false;
         }
       },
-      close() {
+      /** Closes the channel and waits until it has. */
+      async close() {
         socket.close();
+        if (!(await this.closed())) fail("the live channel did not close");
       },
     };
     if (!(await this.channel.next("connected"))) fail(`${this.name}: the server closed the channel`);
@@ -256,15 +264,16 @@ export async function scenario(origin, { quota }) {
       const second = await state.a.operation(state.object, "update", { title: "Second" });
       const { serverCursor } = await state.a.upload(second);
       const hint = await channel.next("changes_available");
-      if (!hint || hint.cursor < serverCursor) fail(`hint ${JSON.stringify(hint)} is behind ${serverCursor}`);
+      if (!Number.isInteger(hint?.cursor) || hint.cursor < serverCursor)
+        fail(`hint ${JSON.stringify(hint)} is behind ${serverCursor}`);
       equal(ids(await state.b.pull()), [second.operationId]);
-      channel.close();
+      await channel.close();
       // B is offline while A writes, then reconnects and resumes from its own cursor.
       const third = await state.a.operation(state.object, "update", { title: "Third" });
       await state.a.upload(third);
       await state.b.listen();
       equal(ids(await state.b.pull()), [third.operationId]);
-      state.b.channel.close();
+      await state.b.channel.close();
     },
     async concurrent() {
       await state.a.pull();
@@ -350,13 +359,18 @@ export async function scenario(origin, { quota }) {
       const other = await register(call, `readiness-quota-${run}@example.test`);
       const full = await Device.password(call, origin, other, "Quota");
       const padding = "x".repeat(4096);
+      const stored = [];
       let refused = null;
       for (let written = 0; written <= 2 * quota && !refused; written += padding.length) {
         const op = await full.operation(crypto.randomUUID(), "create", { title: padding });
-        refused = (await full.upload(op)).rejected[0] ?? null;
+        const response = await full.upload(op);
+        stored.push(...response.accepted);
+        refused = response.rejected[0] ?? null;
       }
+      if (!stored.length) fail("the account was refused before it stored anything");
       equal(refused?.reason, "storage_quota_exceeded");
       const own = await full.pull();
+      equal(ids(own), stored);
       if (own.some((change) => change.value.title !== padding)) fail("the full account reads another account's change");
       const later = await state.a.operation(state.object, "update", { title: "After quota" });
       equal((await state.a.upload(later)).accepted, [later.operationId]);
@@ -385,15 +399,15 @@ export async function scenario(origin, { quota }) {
       );
       await expect(call("POST", "/auth/login", { body: { email, authKey: keys.authKey } }), 401);
       state.account.keys = fresh;
-      const device = await Device.password(call, origin, state.account, "Recovered");
-      same(device.ak, state.account.ak, "the key under the new password");
+      state.recovered = await Device.password(call, origin, state.account, "Recovered");
+      same(state.recovered.ak, state.account.ak, "the key under the new password");
       // Device credentials survive a password reset.
       await expect(call("GET", "/sync/changes?cursor=0", { token: state.a.token }));
     },
     async erasure() {
       const session = await signIn(call, state.account);
       await expect(call("DELETE", "/auth/account", { session, body: { authKey: state.account.keys.authKey } }), 204);
-      for (const device of [state.a, state.paired])
+      for (const device of [state.a, state.paired, state.recovered])
         await expect(call("GET", "/sync/changes?cursor=0", { token: device.token }), 401);
       const { email, keys } = state.account;
       await expect(call("POST", "/auth/login", { body: { email, authKey: keys.authKey } }), 401);

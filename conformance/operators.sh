@@ -29,6 +29,9 @@ revision=${XENON_CONFORMANCE_REVISION:-$(git -C "$root" rev-parse HEAD)}
 # Small enough for the scenario to fill one account's storage quickly.
 quota=65536
 port=${XENON_SYNC_PORT:-18280}
+# The guides' settings come from their own files, never from this shell's environment.
+# shellcheck disable=SC2046 # one name per word
+unset $(grep -oE '^[A-Z_][A-Z0-9_]*' "$root/.env.example")
 work=$(mktemp -d)
 quick_project=xenon-readiness-quick-$$
 compose_project=xenon-readiness-compose-$$
@@ -54,7 +57,7 @@ record() {
     local id=$1 result=$2 detail=${3:-}
     jq -nc --arg id "$id" --arg result "$result" --arg detail "$detail" \
         '{id: $id, result: $result} + (if $detail == "" then {} else {detail: $detail} end)' >>"$work/$guide.checks"
-    echo "$(tr a-z A-Z <<<"$result")  $guide $id${detail:+: $detail}"
+    echo "$(tr '[:lower:]' '[:upper:]' <<<"$result")  $guide $id${detail:+: $detail}"
 }
 # Runs the scenario against an origin and records each of its checks.
 clients() {
@@ -93,10 +96,14 @@ finish() {
         >"$out/$guide.json"
 }
 
+# The ID of the image under test: the evidence names it, and a tag moved during the run fails the guide.
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+
 # --- quick start ----------------------------------------------------------------
 guide=quick-start
 : >"$work/$guide.checks"
 : >"$work/$guide.server"
+tested=$(image_id "$image") || tested=""
 if XENON_SYNC_IMAGE=$image XENON_SYNC_PORT=$port "$root/standalone/check.sh" "$work/screenshots" >"$work/$guide.log" 2>&1; then
     record guide passed
 else
@@ -128,7 +135,14 @@ if "$root/standalone/no-managed-hosts.sh" "$image" 2>"$work/managed.log"; then
 else
     record no-managed-hosts failed "$(cat "$work/managed.log")"
 fi
-finish "$(docker image inspect -f '{{.Id}}' "$image")"
+if [ -z "$tested" ]; then
+    record image failed "no image $image"
+elif [ "$(image_id "$image")" != "$tested" ]; then
+    record image failed "$image changed during the run"
+else
+    record image passed
+fi
+finish "$tested"
 
 # --- Docker Compose with PostgreSQL, built from this checkout (option B) ----------
 guide=compose-postgres
@@ -156,14 +170,25 @@ if stack up -d --build >"$work/$guide.log" 2>&1 && ready "$origin"; then
     else
         record registration-closed failed "ALLOW_REGISTRATION=false left registration open"
     fi
-    images=$(for service in server web; do docker inspect -f '{{.Image}}' "$(stack ps -q "$service")"; done)
-    # shellcheck disable=SC2086 # one image ID per line
-    if "$root/standalone/no-managed-hosts.sh" $images 2>"$work/managed.log"; then
+    images=() missing=()
+    for service in server web; do
+        if id=$(docker inspect -f '{{.Image}}' "$(stack ps -q "$service")" 2>/dev/null); then
+            images+=("$id")
+        else
+            missing+=("$service")
+        fi
+    done
+    if [ ${#missing[@]} = 0 ]; then
+        record image passed
+    else
+        record image failed "no running ${missing[*]} container"
+    fi
+    if [ ${#images[@]} = 2 ] && "$root/standalone/no-managed-hosts.sh" "${images[@]}" 2>"$work/managed.log"; then
         record no-managed-hosts passed
     else
-        record no-managed-hosts failed "$(cat "$work/managed.log")"
+        record no-managed-hosts failed "$(cat "$work/managed.log" 2>/dev/null)"
     fi
-    finish "$(tr '\n' ' ' <<<"$images" | sed 's/ $//')"
+    finish "${images[*]}"
 else
     guide_failed
     finish ""

@@ -40,7 +40,10 @@ export async function seal(ak, aad, value, keyVersion = 1) {
   return { v: 2, keyVersion, alg: "xchacha20poly1305", ...body };
 }
 export async function open(ak, aad, envelope) {
-  const key = await sdek(ak, envelope.keyVersion);
+  const { v, alg, keyVersion } = envelope;
+  if (v !== 2 || alg !== "xchacha20poly1305" || !Number.isInteger(keyVersion) || keyVersion < 1)
+    throw new Error(`unsupported record envelope v${v} ${alg} keyVersion ${keyVersion}`);
+  const key = await sdek(ak, keyVersion);
   return JSON.parse(new TextDecoder().decode(opened(key, envelope, text.encode(JSON.stringify(aad)))));
 }
 

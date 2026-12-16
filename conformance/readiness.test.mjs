@@ -14,6 +14,7 @@ function ready() {
   const ids = [...manifest.clientChecks, ...manifest.guideChecks];
   return {
     manifest,
+    expected: ["hosted", "sqlite-s3"],
     revision,
     conformance: {
       schema: 1,
@@ -111,4 +112,37 @@ test("CI suites that did not pass on the revision are refused", () => {
   assert.deepEqual(check(evidence).errors, [
     `the CI suites ${manifest.ciSuites.join(", ")} did not pass on ${revision}: failure`,
   ]);
+});
+
+test("a configuration the conformance report leaves out, or reports with no suites, is refused", () => {
+  const evidence = ready();
+  evidence.conformance.configurations = [{ id: "hosted", suites: {} }];
+  assert.deepEqual(check(evidence).errors, [
+    "conformance: missing configuration sqlite-s3",
+    "conformance: hosted did not pass",
+  ]);
+});
+
+test("a second result for a guide or a check cannot hide a failure", () => {
+  const evidence = ready();
+  const quick = guide(evidence, "quick-start");
+  quick.checks.push({ id: "erasure", result: "failed" });
+  evidence.guides.push({ ...guide(evidence, "compose-postgres"), checks: [] });
+  const report = check(evidence);
+  assert.deepEqual(report.errors, [
+    "quick-start reported erasure twice",
+    "2 results for the compose-postgres operator guide",
+  ]);
+  assert.deepEqual(
+    report.operatorGuides.map((g) => g.result),
+    ["failed", "failed"],
+  );
+});
+
+test("a guide with no checks is reported, not thrown", () => {
+  const evidence = ready();
+  delete guide(evidence, "quick-start").checks;
+  const { errors } = check(evidence);
+  assert.equal(errors[0], "the quick-start guide reported no checks");
+  assert.ok(errors.includes("missing: quick-start erasure"));
 });

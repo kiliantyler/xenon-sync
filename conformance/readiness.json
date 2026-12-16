@@ -22,7 +22,7 @@
     "recovery-path",
     "erasure"
   ],
-  "guideChecks": ["guide", "registration-closed", "no-managed-hosts"],
+  "guideChecks": ["guide", "registration-closed", "no-managed-hosts", "image"],
   "website": [
     {
       "repository": "xenonbrowser/browser",

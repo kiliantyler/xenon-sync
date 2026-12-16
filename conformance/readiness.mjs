@@ -6,6 +6,7 @@
 //
 //   node conformance/readiness.mjs --revision <sha> --conformance <report> \
 //     --operators <evidence directory> --ci <success|failure|...> [--report <file>]
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,7 @@ import { parseArgs } from "node:util";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Checks the evidence against the manifest. Returns the report; `errors` is empty when it passes. */
-export function check({ manifest, revision, conformance, guides, ci, versions }) {
+export function check({ manifest, expected, revision, conformance, guides, ci, versions }) {
   const errors = [];
   if (manifest.schema !== 1) errors.push(`unknown readiness manifest schema ${manifest.schema}`);
   if (!/^[0-9a-f]{40}$/.test(revision ?? "")) errors.push(`revision ${revision} is not a full commit SHA`);
@@ -27,23 +28,38 @@ export function check({ manifest, revision, conformance, guides, ci, versions })
     for (const error of conformance.errors ?? []) errors.push(`conformance: ${error}`);
     if (!conformance.configurations?.length) errors.push("conformance: no configuration reported");
   }
-  const configurations = (conformance?.configurations ?? []).map((config) => {
-    const results = Object.values(config.suites).flatMap(Object.values);
-    const passed = results.every((result) => result === "passed" || result === "declared");
+  const reported = conformance?.configurations ?? [];
+  if (conformance)
+    for (const id of expected)
+      if (!reported.some((config) => config.id === id)) errors.push(`conformance: missing configuration ${id}`);
+  const configurations = reported.map((config) => {
+    const results = Object.values(config.suites ?? {}).flatMap(Object.values);
+    const passed = results.length > 0 && results.every((result) => result === "passed" || result === "declared");
     if (!passed) errors.push(`conformance: ${config.id} did not pass`);
     return { id: config.id, result: passed ? "passed" : "failed" };
   });
 
   const required = [...manifest.clientChecks, ...manifest.guideChecks];
   const operatorGuides = Object.keys(manifest.operatorGuides).map((guide) => {
-    const evidence = guides.find((g) => g.guide === guide);
-    if (!evidence) {
-      errors.push(`missing: the ${guide} operator guide`);
-      return { guide, result: "missing" };
+    const found = guides.filter((g) => g.guide === guide);
+    if (found.length !== 1) {
+      errors.push(
+        found.length
+          ? `${found.length} results for the ${guide} operator guide`
+          : `missing: the ${guide} operator guide`,
+      );
+      return { guide, result: found.length ? "failed" : "missing" };
     }
+    const [evidence] = found;
+    const before = errors.length;
     if (evidence.schema !== 1) errors.push(`unknown ${guide} evidence schema ${evidence.schema}`);
     if (evidence.revision !== revision) errors.push(`the ${guide} guide ran ${evidence.revision}, not ${revision}`);
-    const results = new Map(evidence.checks.map((c) => [c.id, c]));
+    if (!Array.isArray(evidence.checks)) errors.push(`the ${guide} guide reported no checks`);
+    const results = new Map();
+    for (const c of Array.isArray(evidence.checks) ? evidence.checks : []) {
+      if (results.has(c?.id)) errors.push(`${guide} reported ${c.id} twice`);
+      else results.set(c?.id, c);
+    }
     for (const id of required) {
       const result = results.get(id);
       if (!result) errors.push(`missing: ${guide} ${id}`);
@@ -52,7 +68,7 @@ export function check({ manifest, revision, conformance, guides, ci, versions })
     }
     for (const id of results.keys())
       if (!required.includes(id)) errors.push(`${guide} reported an unknown check ${id}`);
-    const passed = required.every((id) => results.get(id)?.result === "passed");
+    const passed = errors.length === before;
     return { guide, image: evidence.image, server: evidence.server, result: passed ? "passed" : "failed" };
   });
   for (const evidence of guides)
@@ -61,6 +77,7 @@ export function check({ manifest, revision, conformance, guides, ci, versions })
   if (servers.size > 1)
     errors.push(`the operator guides report different protocol versions: ${[...servers].join(", ")}`);
 
+  if (!versions) errors.push(`no migrations or design pin found at ${revision}`);
   if (ci !== "success") errors.push(`the CI suites ${manifest.ciSuites.join(", ")} did not pass on ${revision}: ${ci}`);
 
   return {
@@ -79,14 +96,16 @@ export function check({ manifest, revision, conformance, guides, ci, versions })
   };
 }
 
-/** Schema identities read from this checkout: migrations and the design pin. */
-export function versionsAt(base = root) {
+/** Schema identities at a revision: its latest migrations and its design pin. */
+export function versionsAt(revision, base = root) {
+  const git = (...args) => execFileSync("git", ["-C", base, ...args], { encoding: "utf8" });
   const latest = (dir) =>
-    readdirSync(join(base, dir))
+    git("ls-tree", "--name-only", `${revision}:${dir}`)
+      .split("\n")
       .filter((f) => f.endsWith(".sql"))
       .sort()
       .at(-1) ?? null;
-  const pin = readFileSync(join(base, "pnpm-workspace.yaml"), "utf8").match(/"@xenonbrowser\/design":\s*"([^"]+)"/);
+  const pin = git("show", `${revision}:pnpm-workspace.yaml`).match(/"@xenonbrowser\/design":\s*"([^"]+)"/);
   return {
     postgresMigration: latest("server/migrations"),
     sqliteMigration: latest("server/sqlite-migrations"),
@@ -123,11 +142,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } catch {}
   const report = check({
     manifest: JSON.parse(readFileSync(join(root, "conformance/readiness.json"), "utf8")),
+    expected: JSON.parse(readFileSync(join(root, "conformance/profiles.json"), "utf8")).configurations.map((c) => c.id),
     revision: values.revision,
     conformance: read(values.conformance),
     guides: files.map((f) => read(join(values.operators, f))).filter(Boolean),
     ci: values.ci,
-    versions: versionsAt(),
+    versions: (() => {
+      try {
+        return versionsAt(values.revision);
+      } catch {
+        return null;
+      }
+    })(),
   });
   if (values.report) writeFileSync(values.report, JSON.stringify(report, null, 2) + "\n");
   for (const config of report.configurations) console.log(`${config.id.padEnd(20)} ${config.result}`);
