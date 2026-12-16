@@ -139,10 +139,12 @@ test("a second result for a guide or a check cannot hide a failure", () => {
   );
 });
 
-test("a guide with no checks is reported, not thrown", () => {
+test("a guide with no checks, or a check without an ID, is reported, not thrown", () => {
   const evidence = ready();
   delete guide(evidence, "quick-start").checks;
+  guide(evidence, "compose-postgres").checks.push(null);
   const { errors } = check(evidence);
   assert.equal(errors[0], "the quick-start guide reported no checks");
   assert.ok(errors.includes("missing: quick-start erasure"));
+  assert.ok(errors.includes("compose-postgres reported a check without an ID: null"));
 });

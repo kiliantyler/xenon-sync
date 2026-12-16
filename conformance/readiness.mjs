@@ -57,7 +57,8 @@ export function check({ manifest, expected, revision, conformance, guides, ci, v
     if (!Array.isArray(evidence.checks)) errors.push(`the ${guide} guide reported no checks`);
     const results = new Map();
     for (const c of Array.isArray(evidence.checks) ? evidence.checks : []) {
-      if (results.has(c?.id)) errors.push(`${guide} reported ${c.id} twice`);
+      if (typeof c?.id !== "string") errors.push(`${guide} reported a check without an ID: ${JSON.stringify(c)}`);
+      else if (results.has(c.id)) errors.push(`${guide} reported ${c.id} twice`);
       else results.set(c?.id, c);
     }
     for (const id of required) {
