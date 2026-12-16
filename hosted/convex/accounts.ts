@@ -3,6 +3,7 @@ import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_g
 import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
 import { available, findAccount, deviceLimit, accountBytes, maxDevices } from "./access";
+import { maxPoints, pointBytes } from "./points";
 import { findEmail, retireFingerprints } from "./email";
 
 // One bounded deployment-wide budget, independent of client-supplied forwarding headers.
@@ -132,6 +133,8 @@ export const manage = internalMutation({
       kit: v.union(v.literal("none"), v.literal("unconfirmed"), v.literal("confirmed")),
       deviceLimit: v.number(),
       remainingBytes: v.number(),
+      restorePoints: v.number(),
+      remainingPointBytes: v.number(),
       email: v.boolean(),
     }),
   ),
@@ -165,6 +168,13 @@ export const manage = internalMutation({
       kit: kit ? (kit.confirmed ? "confirmed" : "unconfirmed") : "none",
       deviceLimit: deviceLimit(),
       remainingBytes: available(account, accountBytes()),
+      restorePoints: (
+        await db
+          .query("files")
+          .withIndex("by_created", (q) => q.eq("accountId", accountId).eq("published", true))
+          .take(maxPoints())
+      ).length,
+      remainingPointBytes: Math.max(0, pointBytes() - (account.fileBytes ?? 0)),
       email: !!(await findEmail(db, accountId)),
     };
   },
@@ -185,6 +195,13 @@ export const sweep = internalMutation({
     const window = await db.query("windows").unique();
     if (window && window.expiresAt <= now) await db.delete(window._id);
     await retireFingerprints(db);
+    // A fence outlives the last backup that could restore what it retired,
+    // and an erased account's fence also outlives its erasure.
+    const fences = await db
+      .query("fences")
+      .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
+      .take(1000);
+    for (const row of fences) if (row.kind !== "account" || !(await findAccount(db, row.id))) await db.delete(row._id);
     return null;
   },
 });

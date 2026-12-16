@@ -1,8 +1,8 @@
-import { type ObjectType, v } from "convex/values";
+import { type Infer, type ObjectType, v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { freshMs, limit, sessionMs } from "./policy";
-import { grant, proof } from "./schema";
+import { fence as fenceKind, grant, proof } from "./schema";
 
 export const maxDevices = 100;
 export const deviceLimit = () => limit("MAX_DEVICES", 8, maxDevices);
@@ -155,4 +155,20 @@ export async function charge(db: DatabaseWriter, proof: Grant, resourceId: strin
   if (!(await adjustUsage(db, accountId, bytes))) return "quota";
   await db.insert("charges", { accountId, deviceId, resourceId, bytes });
   return "accepted";
+}
+
+// Operator backups expire on this rotation. Fences outlive it.
+const backupMs = () => limit("BACKUP_RETENTION_DAYS", 35, 3650) * 86_400_000;
+
+// Record what a backup taken before now must not bring back
+// (deployment.md, Incidents and restore). Only the namespace or device ID.
+export async function fence(db: DatabaseWriter, kind: Infer<typeof fenceKind>, id: string) {
+  const at = Date.now();
+  const expiresAt = at + backupMs();
+  const row = await db
+    .query("fences")
+    .withIndex("by_kind", (q) => q.eq("kind", kind).eq("id", id))
+    .unique();
+  if (row) await db.patch(row._id, { at, expiresAt });
+  else await db.insert("fences", { kind, id, at, expiresAt });
 }

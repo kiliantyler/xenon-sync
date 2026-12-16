@@ -261,17 +261,12 @@ test("deleting an account removes its lookup and invalidates its pending codes",
   const pending = await ok(begin(t, bob, owner));
   const login = await ok(begin(t, alice));
   const codes = box.sent.slice(-2).map((m) => m.code);
-  // The erasure transaction deletes the account and calls the email cleanup.
-  const { forgetEmail } = await import("../convex/email");
-  await t.run(async ({ db }) => {
-    const account = await db.query("accounts").unique();
-    await db.delete(account!._id);
-    await forgetEmail(db, owner.accountId);
-  });
+  const { accountId, token } = owner;
+  const { confirmation } = await ok(post(t, "delete/begin", { accountId }, token));
+  await ok(post(t, "delete/finish", { accountId, confirmation }, token));
   expect(await rows(t)).toEqual([]);
   expect((await finish(t, pending.challenge, codes[0], owner)).status).toBe(401);
   expect((await finish(t, login.challenge, codes[1])).status).toBe(401);
-  expect(await t.run(({ db }) => db.query("sessions").collect())).toHaveLength(1);
 });
 
 test("rotation re-keys at email sign-in and retiring the old key purges what remains", async () => {

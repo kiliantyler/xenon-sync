@@ -1,8 +1,9 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import vectors from "../../web/src/vault/fixtures/protocol-v1.json";
 import { convexTest } from "convex-test";
 import { beforeEach, afterEach, expect, vi } from "vitest";
+import { api, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
 import fixture from "./relying-party.json";
 
@@ -125,4 +126,90 @@ export function handlers(module: Record<string, unknown>) {
   return Object.values(module)
     .filter((fn) => typeof fn === "function" && "isMutation" in fn)
     .map((fn) => vi.spyOn(fn as unknown as { _handler(ctx: unknown, args: unknown): unknown }, "_handler"));
+}
+
+export const secret = () => randomBytes(32).toString("base64url");
+export const hexOf = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+export const v7 = () => randomUUID().replace(/^(.{14})./, "$17");
+export type Proof = { accountId: string; deviceId: string; generation: number; token: string };
+
+// An enrolled installed client. Pairing has its own suite; here a device
+// only needs a grant at the account's generation.
+export async function device(t: Backend, accountId: string, generation = 1): Promise<Proof> {
+  const token = secret();
+  const deviceId = randomUUID();
+  const enrolled = await t.mutation(internal.access.storeGrant, {
+    accountId,
+    deviceId,
+    generation,
+    verifier: hexOf(token),
+    expiresAt: Date.now() + 400 * 86_400_000,
+  });
+  expect(enrolled).toBe("accepted");
+  return { accountId, deviceId, generation, token };
+}
+
+type Kind = "manual" | "scheduled" | "pre_restore" | "pre_import" | "pre_resync" | "mass_delete";
+
+// The installed client's upload: reserve, send each missing chunk, publish.
+// Returns the first refusal, or "published".
+export async function upload(t: Backend, proof: Proof, bytes: Uint8Array, id = v7(), kind: Kind = "manual") {
+  const begun = await t.mutation(api.points.begin, {
+    ...proof,
+    id,
+    kind,
+    bookmarkCount: 1,
+    encryptionVersion: 1,
+    size: bytes.length,
+    sha256: hexOf(bytes),
+  });
+  if (begun === null || typeof begun === "string") return begun;
+  if (begun.published) return "published";
+  for (const index of begun.missing) {
+    const part = bytes.subarray(index * begun.chunkBytes, (index + 1) * begun.chunkBytes);
+    const stored = await t.action(api.points.chunk, { ...proof, id, index, bytes: Uint8Array.from(part).buffer });
+    if (stored !== "stored") return stored;
+  }
+  return t.action(api.points.publish, { ...proof, id });
+}
+
+// Every chunk of a point, each a checked request, or the first refusal.
+export async function download(t: Backend, proof: Proof, id: string) {
+  const parts: Buffer[] = [];
+  for (let index = 0; ; index++) {
+    const chunk = await t.action(api.points.read, { ...proof, id, index });
+    if (chunk === null || typeof chunk === "string") return chunk;
+    parts.push(Buffer.from(chunk.bytes));
+    if (index + 1 === chunk.chunks) return Buffer.concat(parts);
+  }
+}
+
+export const blobCount = (t: Backend) => t.run(async ({ db }) => (await db.system.query("_storage").collect()).length);
+
+type Syscall = (op: string, arg: never) => unknown;
+const outages: Array<() => void> = [];
+afterEach(() => outages.splice(0).forEach((heal) => heal()));
+
+// Fail File Storage below the service, the way a provider outage would. A
+// failed store keeps the first half of its bytes. Call the result to heal.
+export function failStorage(kind: "store" | "remove") {
+  const convex = (globalThis as unknown as { Convex: Record<string, Syscall> }).Convex;
+  const [name, target] = kind === "store" ? ["jsSyscall", "storage/storeBlob"] : ["asyncSyscall", "1.0/storageDelete"];
+  const original = Object.getOwnPropertyDescriptor(convex, name)!;
+  const heal = () => Object.defineProperty(convex, name, original);
+  outages.push(heal);
+  Object.defineProperty(convex, name, {
+    configurable: true,
+    get: () => {
+      const call = original.get!.call(convex) as Syscall;
+      return (op: string, arg: { blob: Blob }) => {
+        if (op !== target) return call(op, arg as never);
+        return (async () => {
+          if (kind === "store") await call(op, { ...arg, blob: arg.blob.slice(0, arg.blob.size >> 1) } as never);
+          throw Error("storage unavailable");
+        })();
+      };
+    },
+  });
+  return heal;
 }

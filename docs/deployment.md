@@ -36,6 +36,10 @@ of the web build, tests and repository.
 | `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
 | `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These include the 256-byte cleanup reservation per live replicated object and exclude provider overhead. |
 | `XENON_ACCOUNT_RECEIPTS`, `XENON_GLOBAL_RECEIPTS` | 100,000 receipt slots per account and 10,000,000 across the deployment, including one cleanup slot per live object. |
+| `XENON_ACCOUNT_POINT_BYTES`, `XENON_ACCOUNT_POINTS`, `XENON_PINNED_POINTS` | 10 MiB, 50 points and 5 pinned points per account for restore points, a budget apart from replication. Their bytes, open uploads and bytes awaiting removal also count toward `XENON_GLOBAL_BYTES`. |
+| `XENON_POINT_RETENTION_DAYS` | 90. Unpinned restore points older than this are removed, never an account's newest. |
+| `XENON_CHUNK_BYTES` | 1 MiB per uploaded chunk, maximum 4 MiB. A point has at most 64 chunks. |
+| `XENON_BACKUP_RETENTION_DAYS` | 35. Set it to at least the provider's backup retention. Deletion fences are kept this long after the change, and an erased account's until its erasure has finished. |
 | `XENON_EMAIL_KEYS` | Unset disables optional email. Comma-separated `version:secret` pairs, newest first, each secret at least 32 random bytes in unpadded base64url. Treat as a credential. |
 | `XENON_RESEND_API_KEY`, `XENON_EMAIL_FROM` | Unset disables optional email. A sending-only Resend key and the verified sender, for example `Xenon Account <account@xenonbrowser.com>`. |
 
@@ -108,23 +112,82 @@ bodies, authorization headers and individual activity out of diagnostics.
 
 ### Incidents and restore
 
+A user's restore point is encrypted bookmark content that only the user's
+installed clients can open or roll back to. An operator backup is a
+restricted disaster-recovery copy of the deployment. Neither replaces the
+other, and no operator backup can recover a user's content key.
+
 1. Close registration on overload. If authorization or data integrity is
    uncertain, isolate the deployment from traffic. Preserve the last known
    good code revision and configuration. Never fail over to a custom server.
 2. The operator owns the backup schedule, access restrictions, retention
    and restore drills. Take a safety backup before a destructive restore.
    [Convex backups](https://docs.convex.dev/database/backup-restore) capture
-   tables. Include file storage when referenced. Keep code, environment
-   configuration and job definitions separately. A backup does not restore
-   scheduled work.
-3. Restore into an isolated deployment with registration closed. Apply the
-   matching code and settings. Discard outstanding challenges and sessions,
-   reconcile later deletions and revocations against independent records,
-   and verify credential bindings, counters, capacity and referenced files.
-   Keep traffic blocked if that evidence is incomplete.
-4. Verify expiry cleanup, sign-in and account isolation with disposable
+   tables. Include file storage, or restore points come back without their
+   bytes and read as `unavailable`. Keep code, environment configuration and
+   job definitions separately. A backup does not restore scheduled work.
+3. Keep an independent, access-controlled record of what a backup must not
+   bring back, outside the deployment and its backups. At least daily, and
+   before any restore while the deployment is reachable, page through
+   `npx convex run recovery:ledger '{"since": <ms>, "cursor": null}'`
+   against the deployment, passing each `cursor` back until `done`. It
+   lists the IDs of deleted accounts, removed devices, accounts whose kit
+   was replaced and accounts that were reset since `since`. Merge the pages
+   into one record with the four arrays `erasedAccounts`, `revokedDevices`,
+   `retiredKits` and `resetAccounts`. It holds random IDs only, no
+   credential or content.
+4. Restore into an isolated deployment with registration closed. Apply the
+   matching code and settings. Run
+   `npx convex run recovery:reconcile '<record>'` with the record of every
+   change since the backup's cut, repeating it until it prints `true`. It
+   deletes erased accounts again, resets reset accounts, removes removed
+   devices, clears superseded kits, discards every session, challenge,
+   pairing and listener and resumes erasures the backup caught halfway.
+   If the record is missing or uncertain, keep traffic blocked. Then verify
+   credential bindings, counters, capacity and referenced files.
+5. Verify expiry cleanup, sign-in and account isolation with disposable
    accounts before resuming traffic. Remove temporary copies under the
-   retention policy. No operator backup can recover a user's content key.
+   retention policy. Every client signs in again. A device that rotated
+   after the cut must pair again or recover with its kit.
+
+#### What a backup keeps until it expires
+
+A Convex backup holds every table: random account and device IDs, passkey
+public keys and counters, session and challenge digests, keyed email
+fingerprints, device verifiers and public keys, sealed wraps, kits and
+labels, encrypted operations and snapshots, restore point metadata and
+replay receipts. With file storage it also holds the encrypted restore
+point chunks. A deleted, reset or removed item stays in every backup taken
+before the change until that backup expires. Content stays encrypted under
+keys the service never held, but the metadata above remains readable to
+anyone with backup access. Publish the actual provider retention in the
+privacy inventory and keep `XENON_BACKUP_RETENTION_DAYS` at least as long.
+
+#### Restoration drill
+
+Rehearse on a schedule and before launch, never against production data or
+the production deployment. Create a separate dev deployment with
+registration closed and disposable accounts that hold a restore point and
+replicated records. Export it with file storage, then delete one account,
+remove a device, replace a kit and record the ledger. Import the export
+into a second fresh deployment, run the reconciliation and confirm that the
+deleted account cannot sign in, the removed device and the old kit are
+refused, the surviving account reads its point back byte for byte and the
+next sweep removes the deleted account's stored bytes. Delete both drill
+deployments afterwards. The hosted [erasure tests](../hosted/tests/erasure.test.ts)
+run the same sequence in memory.
+
+#### Evidence before launch
+
+Keep traffic closed until each of these is recorded:
+
+- the provider's backup schedule, retention and access list, with file
+  storage included, and `XENON_BACKUP_RETENTION_DAYS` at least that long;
+- a completed restoration drill with its reconciliation result;
+- the ledger export job, where its record is kept and who can read it;
+- a deletion on staging that finished: no rows or stored bytes left for the
+  account, its fence present, no cleanup backlog after the next sweep;
+- the provider's log retention and access, checked separately from storage.
 
 ## Quick start (Docker Compose)
 

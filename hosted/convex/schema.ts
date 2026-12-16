@@ -56,6 +56,25 @@ const usage = { usedBytes: v.number(), reservedBytes: v.optional(v.number()), re
 // verifier and the authenticated wrap of the current root, never the code.
 export const kit = { kitId: v.string(), verifier: v.string(), wrap: v.string() };
 export const labelled = v.object({ sealed: v.string(), revision: v.number() });
+// An erased account, a removed device, a retired recovery kit or a reset namespace.
+export const fence = v.union(v.literal("account"), v.literal("device"), v.literal("kit"), v.literal("reset"));
+export const pointKind = v.union(
+  v.literal("manual"),
+  v.literal("scheduled"),
+  v.literal("pre_restore"),
+  v.literal("pre_import"),
+  v.literal("pre_resync"),
+  v.literal("mass_delete"),
+);
+export const point = v.object({
+  kind: pointKind,
+  bookmarkCount: v.number(),
+  encryptionVersion: v.number(),
+  codec: v.optional(v.literal("deflate-raw")),
+  pinned: v.boolean(),
+  createdAt: v.number(),
+  lastRestoredAt: v.optional(v.number()),
+});
 export default defineSchema({
   operations: defineTable({ ...account, entry: record }).index("by_cursor", ["accountId", "entry.serverCursor"]),
   receipts: defineTable({ ...account, identity: v.string(), fingerprint: v.string() }).index("by_operation", [
@@ -111,9 +130,15 @@ export default defineSchema({
     profile: v.optional(labelled),
     // A revocation blocks new writes until a fresh root replaces the one the removed device held.
     rotate: v.optional(v.boolean()),
-    reset: v.optional(v.object({ digest: v.string(), ...expiry })),
+    reset: v.optional(v.object({ digest: v.string(), ...expiry, purpose: v.optional(v.literal("delete")) })),
     erasing: v.optional(v.boolean()),
-  }).index("by_account", ["accountId"]),
+    // Set by account deletion: the last erasure pass removes this row.
+    deleting: v.optional(v.boolean()),
+    // Published restore point bytes, a budget separate from replication.
+    fileBytes: v.optional(v.number()),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_erasing", ["erasing"]),
   pairings: defineTable({
     ...account,
     requestId: v.string(),
@@ -131,7 +156,9 @@ export default defineSchema({
     .index("by_request", ["requestId"])
     .index("by_account", ["accountId", "expiresAt"])
     .index("by_expiry", ["expiresAt"]),
-  passkeys: defineTable({ ...account, ...credential }).index("by_hash", ["credentialHash"]),
+  passkeys: defineTable({ ...account, ...credential })
+    .index("by_hash", ["credentialHash"])
+    .index("by_account", ["accountId"]),
   challenges: defineTable({
     digest: v.string(),
     purpose,
@@ -188,5 +215,53 @@ export default defineSchema({
     publicKey: v.optional(v.string()),
     label: v.optional(labelled),
     rekey: v.optional(v.string()),
-  }).index("by_account_device", ["accountId", "deviceId"]),
+  })
+    .index("by_account_device", ["accountId", "deviceId"])
+    .index("by_device", ["deviceId"]),
+  // Restore points (protocol §16, §18.4). The bytes live in Convex File
+  // Storage as fixed-size chunks; only these rows know their storage IDs.
+  files: defineTable({
+    ...account,
+    fileId: v.string(),
+    deviceId: v.string(),
+    generation: v.number(),
+    size: v.number(),
+    sha256: v.string(),
+    chunkBytes: v.number(),
+    // A stage holds its reservation until it publishes or expires.
+    ...expiry,
+    published: v.boolean(),
+    point,
+  })
+    .index("by_file", ["accountId", "fileId"])
+    .index("by_stage", ["published", "expiresAt"])
+    .index("by_created", ["accountId", "published", "point.createdAt"])
+    .index("by_age", ["published", "point.pinned", "point.createdAt"]),
+  chunks: defineTable({
+    ...account,
+    fileId: v.string(),
+    index: v.number(),
+    storageId: v.id("_storage"),
+    size: v.number(),
+    sha256: v.string(),
+  })
+    .index("by_file", ["accountId", "fileId", "index"])
+    .index("by_storage", ["storageId"]),
+  // Bytes whose reference is gone, removed once due and retried until gone.
+  // Their bytes still count toward global capacity.
+  cleanup: defineTable({ storageId: v.id("_storage"), bytes: v.number(), dueAt: v.number(), attempts: v.number() })
+    .index("by_due", ["dueAt"])
+    .index("by_storage", ["storageId"]),
+  // What an operator backup taken earlier must not bring back: an erased
+  // account, a removed device, a retired kit or a reset namespace. Each
+  // fence outlives the last backup that could restore what it retired.
+  fences: defineTable({ kind: fence, id: v.string(), at: v.number(), ...expiry })
+    .index("by_kind", ["kind", "id"])
+    .index("by_at", ["at"])
+    .index("by_expiry", ["expiresAt"]),
+  // Progress of the sweep's bounded passes over stored bytes and old points.
+  scans: defineTable({ name: v.union(v.literal("orphans"), v.literal("retention")), after: v.number() }).index(
+    "by_name",
+    ["name"],
+  ),
 });

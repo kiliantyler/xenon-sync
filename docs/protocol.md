@@ -1616,7 +1616,7 @@ approval, recovery and its dashboard's read-only snapshot.
 The hosted workspace implements accounts, replication and the
 [vault lifecycle](#hosted-vault-api). The public Convex query
 `version:version` returns the §18.1 descriptor with `rulesets` and
-`sendTab`. File publication is separate work.
+`sendTab`, and `restorePoints` for the [file API](#hosted-file-api).
 
 Use the deployment's HTTP actions endpoint with HTTPS, no redirects
 and JSON POST bodies of at most 16 KiB under `/api/xenon/v1/accounts/`.
@@ -1628,7 +1628,7 @@ client data. Values use unpadded base64url and expiry uses Unix milliseconds.
 | --- | --- | --- |
 | `begin` | Only `purpose`, either `register` or `login` | WebAuthn creation or request options. Registration uses a random user handle. Login has no account hint. |
 | `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. |
-| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `enrolled` device IDs in enrollment order, `vault` (`empty`, `ready`, `rotate` after a removal or `erasing` after a reset), `kit` (`none`, `unconfirmed` or `confirmed`), `deviceLimit`, `remainingBytes` under the account limit, and `email` (whether a verified address is attached). No grant, key, label or credential data. Show each device under a generic alias. |
+| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `enrolled` device IDs in enrollment order, `vault` (`empty`, `ready`, `rotate` after a removal or `erasing` after a reset), `kit` (`none`, `unconfirmed` or `confirmed`), `deviceLimit`, `remainingBytes` under the account limit, `restorePoints` (how many are stored), `remainingPointBytes` under the restore point budget, and `email` (whether a verified address is attached). No grant, key, label or credential data. Show each device under a generic alias. This is the web half of a user export. |
 | `logout` | Same as inventory | Empty object. This session is invalid immediately. |
 | `email/begin` | `email` alone to sign in, or `accountId` and `email` with a fresh passkey session to attach or change the address | `challenge` and `expiresAt`. The same reply for known and unknown addresses. Only a known address, or the one being attached, receives a six-digit code. |
 | `email/finish` | `challenge` and `code`, plus `accountId` with the same session when attaching | Sign-in returns the `finish` session fields. Attaching returns an empty object and replaces any previous address. |
@@ -1682,6 +1682,8 @@ These account paths take `accountId` and the bearer session like
 | `devices/revoke` | `deviceId`, with a passkey session | Empty object. |
 | `reset/begin` | Nothing else, with a passkey session from the last five minutes | `confirmation` and `expiresAt`, two minutes ahead. |
 | `reset/finish` | `confirmation`, with a passkey session from the last five minutes | Empty object. Erasure follows. |
+| `delete/begin` | Nothing else, with a passkey session from the last five minutes | `confirmation` and `expiresAt`, two minutes ahead. |
+| `delete/finish` | The `delete/begin` confirmation, with a passkey session from the last five minutes | Empty object. The account is deleted. A reset confirmation cannot delete and a deletion confirmation cannot reset. |
 
 Installed devices call Convex functions with the §18.3 proof (`accountId`,
 `deviceId`, `generation`, `token`) unless noted. Refusal returns null,
@@ -1710,6 +1712,12 @@ with an unknown outcome, call `vault:rekey`. While `vault` is `rotate`,
 replays still return `duplicate`. `vault:describe` and `live:send` also
 return `rotation_required`. A reset's erasure passes are bound to its
 generation, so a pass left over from an earlier reset changes nothing.
+
+Deletion ends every session, grant, listener and pairing of the account,
+removes its passkeys, email lookup, kit, keyring and profile in the same
+transaction, then runs the reset's erasure. Its last pass removes the
+account itself. Sign-in, inventory and every device call fail from the
+moment `delete/finish` returns.
 
 #### Hosted collection scope
 
@@ -1864,6 +1872,52 @@ the sender. Deletion first hides the reference and reconciles quota, then
 retries physical cleanup until complete. Never remove a still-referenced
 version or reuse its ID. A database provider may commit bytes and reference
 together. The same visibility rules apply.
+
+#### Hosted file API
+
+Hosted keeps restore points (§16) in Convex File Storage. Replication
+snapshots stay rows (§18.3). Installed devices call these functions with the
+§18.3 proof. Refusal of the proof returns null, or false for a boolean. No
+reply carries a storage ID or URL, and the service checks the proof again on
+every call, including each chunk.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `points:begin` | Proof, `id` (UUIDv7), `kind`, `bookmarkCount`, `encryptionVersion: 1`, optional `codec`, `size` and lowercase hexadecimal `sha256` of the whole envelope | `{published, chunkBytes, missing}`: the chunk size this upload uses and the indexes still to send. A refusal (below). |
+| `points:chunk` (action) | Proof, `id`, `index` and the chunk's `bytes` | `stored`, also for a repeat of the same bytes. `conflict` for other bytes at that index, `invalid` for a wrong length, `expired` without a live stage, `interrupted` when storage failed. |
+| `points:publish` (action) | Proof and `id` | `published`, also on a retry. `incomplete` while a chunk is missing or failed its check (begin again for the list), `corrupt` when the chunks do not add up to the declared digest (the stage is discarded), `expired`, `restore_point_limit`. |
+| `points:list` (query) | Proof | `points` newest first with §16.2 metadata (`id`, `deviceId`, `sizeBytes`, `kind`, `bookmarkCount`, `encryptionVersion`, `codec`, `pinned`, `createdAt`, `lastRestoredAt`), and `usedBytes`, `reservedBytes` and `limitBytes` of the restore point budget. |
+| `points:read` (action) | Proof, `id` and `index` | `{bytes, chunks, size, sha256}` for one chunk. `missing` for an unknown point, `unavailable` when its bytes are gone or fail their recorded length and SHA-256. |
+| `points:pin` | Proof, `id` and `pinned` | `accepted`, `missing` or `restore_point_pin_limit`. |
+| `points:remove` | Proof and `id` | True, also when already gone. |
+| `points:applied` | Proof, `id` and `mode` (`merge` or `exact`) | True. Sets `lastRestoredAt`. |
+| `archive:read` (query) | Proof, `table` (`operations`, `snapshots` or `earlierLayers`) and `cursor` (null to start) | `{rows, cursor, done}`: retained log entries, snapshot objects or earlier layers of the whole account, whatever the device's collections. |
+
+`points:begin` refuses with `invalid` for a malformed declaration,
+`conflict` when the ID already holds a different point or another device's
+upload, `rotation_required` while a removal awaits rotation,
+`restore_point_recent` for a second `scheduled` point within 20 hours,
+`restore_point_limit` when the point cannot fit even after evicting every
+unpinned point, `upload_pending` when two uploads are already open or the
+budget is held by open uploads, and `storage_quota_exceeded` at the
+deployment's capacity. A stage reserves its declared size for one hour. An
+expired stage reserves nothing and cannot publish. Retry with the same `id`
+to resume: `missing` lists what is left. Publishing rechecks the grant and
+generation and evicts the oldest unpinned points, automatic kinds before
+manual, to make room. A reservation never evicts.
+
+The restore point budget is separate from replication. Published and
+reserved bytes, and bytes awaiting removal, count against the deployment's
+global capacity shared with replication. Removal, eviction and retention
+hide a point at once and release its account bytes. Its stored chunks go an
+hour later, retried until gone. Unpinned points older than the retention
+period are removed, never an account's newest. Deleting or revoking a device
+keeps its points. Reset and deletion remove them.
+
+A user export is the `inventory` reply for a web session. An installed
+client adds `vault:state`, `points:list`, every chunk through `points:read`
+and every page of `archive:read`, and decrypts locally. An export holds no
+verifier, wrap or grant.
 
 The custom server's restore points (§16) and snapshots (§10.3) are one-shot
 uploads under these rules. The logical file is the point or snapshot. The
