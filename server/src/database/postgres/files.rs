@@ -61,9 +61,11 @@ impl Database {
                 return Err(AppError::Conflict("upload_pending".into()));
             }
         }
+        // The lifetime starts now, not when the transaction began: waiting
+        // for the account lock must not shorten it.
         sqlx::query!(
             "INSERT INTO unreferenced_files (file_id, user_id, reserved_bytes, expires_at) \
-             VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
+             VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))",
             file_id,
             user_id,
             reserved,
