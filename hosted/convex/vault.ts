@@ -25,6 +25,7 @@ import {
   signedIn,
 } from "./access";
 import { forgetEmail } from "./email";
+import { count } from "./metrics";
 import { retire } from "./points";
 import { digest, random, sessionDigest } from "./policy";
 import { kit, labelled, proof } from "./schema";
@@ -107,6 +108,7 @@ export async function revokeDevice(db: DatabaseWriter, account: Doc<"accounts">,
     .unique();
   if (listener) await db.delete(listener._id);
   await db.patch(account._id, { rotate: true });
+  await count(db, "devices.revoked");
   return true;
 }
 
@@ -145,14 +147,20 @@ export const recover = internalMutation({
   handler: async ({ db }, { session, kitId, generation, verifier: proven, replace }) => {
     const account = await signedIn(db, session);
     const current = account?.kit;
-    if (!current || current.kitId !== kitId || account.generation !== generation || current.verifier !== proven)
+    if (!current || current.kitId !== kitId || account.generation !== generation || current.verifier !== proven) {
+      if (current) await count(db, "recovery.refused");
       return "denied" as const;
-    if (!replace) return { wrap: current.wrap, ...(account.keyring && { keyring: account.keyring }) };
+    }
+    if (!replace) {
+      await count(db, "recovery.released");
+      return { wrap: current.wrap, ...(account.keyring && { keyring: account.keyring }) };
+    }
     if (!validDevice(replace.device) || !validKit(replace.kit, current)) return "denied" as const;
     const result = await enroll(db, account, { deviceId: replace.deviceId, ...replace.device });
     if (result !== "accepted") return result;
     await db.patch(account._id, { kit: { ...replace.kit, confirmed: false } });
     await fence(db, "kit", account.accountId);
+    await count(db, "recovery.completed");
     return generation;
   },
 });
@@ -180,9 +188,13 @@ export const pair = internalMutation({
       .query("pairings")
       .withIndex("by_account", (q) => q.eq("accountId", accountId).gt("expiresAt", now))
       .take(livePairings);
-    if (live.length === livePairings) return "limited" as const;
+    if (live.length === livePairings) {
+      await count(db, "pairing.limited");
+      return "limited" as const;
+    }
     const expiresAt = now + pairingMs;
     await db.insert("pairings", { ...args, accountId, generation, deviceKey, verifier, expiresAt });
+    await count(db, "pairing.requested");
     return { generation, expiresAt };
   },
 });
@@ -221,6 +233,7 @@ export async function startOver({ db, scheduler }: MutationCtx, account: Doc<"ac
     await forgetEmail(db, accountId);
   }
   await fence(db, deleting ? "account" : "reset", accountId);
+  if (!deleting) await count(db, "accounts.reset");
   const generation = account.generation + 1;
   await db.patch(account._id, {
     generation,
@@ -332,6 +345,7 @@ export const erase = internalMutation({
     await db.delete(account._id);
     const capacity = (await db.query("capacity").unique())!;
     await db.patch(capacity._id, { accounts: capacity.accounts - 1 });
+    await count(db, "accounts.deleted");
     return null;
   },
 });
@@ -372,6 +386,7 @@ export const approve = mutation({
     if (!undecided(row, args)) return "expired" as const;
     if (row!.publicKey !== publicKey) return "denied" as const;
     await db.patch(row!._id, { approver: auth.device._id, approverKey, grant });
+    await count(db, "pairing.approved");
     return "approved" as const;
   },
 });
@@ -383,6 +398,7 @@ export const deny = mutation({
     const row = await request(db, requestId);
     if (!(await authenticate(db, args)) || !undecided(row, args)) return false;
     await db.patch(row!._id, { denied: true });
+    await count(db, "pairing.denied");
     return true;
   },
 });
@@ -413,6 +429,7 @@ export const collect = mutation({
       (!pending && !activeGrant(await db.get(approver), generation))
     ) {
       await db.delete(row._id);
+      await count(db, "pairing.expired");
       return "expired" as const;
     }
     if (pending) return "pending" as const;
@@ -423,6 +440,7 @@ export const collect = mutation({
     });
     if (result !== "accepted") return result;
     await db.delete(row._id);
+    await count(db, "pairing.collected");
     return { deviceId: row.deviceId, approverKey, grant, ...(account.keyring && { keyring: account.keyring }) };
   },
 });
@@ -474,6 +492,7 @@ export const confirmKit = mutation({
     const current = auth?.account.kit;
     if (!current || current.kitId !== kitId || !id.test(entered) || current.verifier !== (await hash(entered)))
       return false;
+    if (!current.confirmed) await count(db, "kits.confirmed");
     await db.patch(auth.account._id, { kit: { ...current, confirmed: true } });
     return true;
   },
@@ -487,6 +506,7 @@ export const replaceKit = mutation({
     if (!auth || !validKit(next, auth.account.kit)) return false;
     await db.patch(auth.account._id, { kit: { ...next, confirmed: false } });
     await fence(db, "kit", args.accountId);
+    await count(db, "kits.replaced");
     return true;
   },
 });
@@ -541,6 +561,7 @@ export const rotate = mutation({
     await remove(db, rows.listeners());
     await db.patch(auth.account._id, { generation, kit: { ...next, confirmed: false }, keyring, rotate: undefined });
     await fence(db, "kit", args.accountId);
+    await count(db, "keys.rotated");
     return generation;
   },
 });
@@ -583,18 +604,6 @@ function reply<T>(result: T, ok: (value: Exclude<T, Refusal>) => object) {
   if (typeof result === "string" && codes[result]) return Response.json({ error: result }, { status: codes[result] });
   return Response.json(ok(result as Exclude<T, Refusal>));
 }
-
-export const vaultPaths = [
-  "vault/initialize",
-  "recovery/begin",
-  "recovery/finish",
-  "pairing/begin",
-  "devices/revoke",
-  "reset/begin",
-  "reset/finish",
-  "delete/begin",
-  "delete/finish",
-];
 
 // Management-session routes. Returns null for a malformed or refused request;
 // the router answers it with 401. Convex validates each argument shape. Raw

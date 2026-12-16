@@ -13,6 +13,7 @@ import {
   authenticate,
   globalBytes,
 } from "./access";
+import { count, type Rejection } from "./metrics";
 import { positive, uuid, validEnvelope } from "./policy";
 import { ordering, collection, operation, proof, record, snapshot } from "./schema";
 
@@ -58,7 +59,7 @@ type Order = ObjectType<typeof ordering>;
 const terminal = (entry: Order) => entry.operationType === "delete" || entry.operationType === "close";
 const full = (entry: Entry) => ["create", "restore", "set"].includes(entry.operationType);
 
-function invalid(op: ObjectType<typeof operation>) {
+function invalid(op: ObjectType<typeof operation>): Rejection | null {
   if (!vocabulary.get(op.objectType)?.includes(op.operationType)) return "unsupported_collection";
   if (
     !uuid.test(op.operationId) ||
@@ -104,11 +105,16 @@ export const append = mutation({
     let sequence = device.sequence ?? 0;
     // Never advance the replay ceiling past a retryable refusal. After a
     // revocation, new writes wait for a fresh root (encryption §10.2).
-    let blocked = account.rotate ? "rotation_required" : null;
+    let blocked: Rejection | null = account.rotate ? "rotation_required" : null;
+    // Counted once per batch, in its transaction: an aborted batch counts nothing.
+    const tally = new Map<string, number>();
+    const add = (name: string, by = 1) => tally.set(name, (tally.get(name) ?? 0) + by);
     for (const op of operations) {
       const { operationId, objectId, objectType, operationType, deviceSequence } = op;
-      const reject = (reason: string) =>
+      const reject = (reason: Rejection) => {
+        add("operations.rejected." + reason);
         rejected.push({ operationId: uuid.test(operationId) ? operationId : "", reason });
+      };
       const error = invalid(op);
       if (error) {
         reject(error);
@@ -137,8 +143,10 @@ export const append = mutation({
         .withIndex("by_operation", (q) => q.eq("accountId", accountId).eq("identity", identity))
         .unique();
       if (found) {
-        if (found.fingerprint === fingerprint) duplicate.push(operationId);
-        else reject("operation_conflict");
+        if (found.fingerprint === fingerprint) {
+          duplicate.push(operationId);
+          add("operations.duplicate");
+        } else reject("operation_conflict");
         continue;
       }
       if (!selected(device, objectType)) {
@@ -206,11 +214,14 @@ export const append = mutation({
       sequence = deviceSequence;
       await db.insert("operations", { accountId, entry: { ...op, deviceId, generation, serverCursor: ++head } });
       accepted.push(operationId);
+      add("operations.accepted." + group(objectType));
+      add("operations.upload_mib", bytes(op));
     }
     if (accepted.length) {
       await db.patch(account._id, { head });
       await db.patch(device._id, { sequence });
     }
+    for (const [name, by] of tally) await count(db, name, by);
     return { accepted, duplicate, rejected, serverCursor: head };
   },
 });

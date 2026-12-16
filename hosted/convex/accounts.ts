@@ -5,6 +5,7 @@ import { credential, purpose } from "./schema";
 import { available, findAccount, deviceLimit, accountBytes, maxDevices } from "./access";
 import { maxPoints, pointBytes } from "./points";
 import { findEmail, retireFingerprints } from "./email";
+import { count } from "./metrics";
 
 // One bounded deployment-wide budget, independent of client-supplied forwarding headers.
 export const admit = internalMutation({
@@ -20,7 +21,13 @@ export const admit = internalMutation({
       else await db.insert("windows", next);
       return true;
     }
-    if (window.count >= max) return false;
+    if (window.count > max) return false;
+    // Count each window that fills once; later refusals stay read-only.
+    if (window.count === max) {
+      await db.patch(window._id, { count: max + 1 });
+      await count(db, "requests.limited_minutes");
+      return false;
+    }
     await db.patch(window._id, { count: window.count + 1 });
     return true;
   },
@@ -98,6 +105,7 @@ export const complete = internalMutation({
       else await db.insert("capacity", { ...counts, usedBytes: 0 });
       await db.insert("accounts", { accountId, generation: 1, usedBytes: 0 });
       await db.insert("passkeys", { accountId, credentialHash, publicKey, counter });
+      await count(db, "accounts.created");
     } else if (!account || key?.accountId !== accountId || ((counter || key.counter) && counter <= key.counter))
       return "denied" as const;
     const expiry = await openSession(db, accountId, digest);
@@ -116,6 +124,7 @@ export async function openSession(db: DatabaseWriter, accountId: string, digest:
   if (sessions.length === sessionLimit) return "capacity" as const;
   const expiresAt = now + sessionMs;
   await db.insert("sessions", { accountId, digest, scope: "manage", expiresAt, ...(method && { method }) });
+  await count(db, method ? "sessions.email" : "sessions.passkey");
   return expiresAt;
 }
 
@@ -195,6 +204,8 @@ export const sweep = internalMutation({
     const window = await db.query("windows").unique();
     if (window && window.expiresAt <= now) await db.delete(window._id);
     await retireFingerprints(db);
+    // One per minute the scheduler runs: the service's own availability signal.
+    await count(db, "service.heartbeat_minutes");
     // A fence outlives the last backup that could restore what it retired,
     // and an erased account's fence also outlives its erasure.
     const fences = await db

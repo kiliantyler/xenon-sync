@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { internalMutation, type ActionCtx, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import { findAccount, signedIn } from "./access";
 import { openSession } from "./accounts";
+import { count } from "./metrics";
 import { digest, random, sessionDigest } from "./policy";
 import { lookup } from "./schema";
 
@@ -236,6 +237,7 @@ export const verify = internalMutation({
     if (found && found.accountId !== row.accountId) return "conflict" as const;
     await forgetEmail(db, row.accountId);
     await link(db, row.accountId, candidates);
+    await count(db, "email.linked");
     return { accountId: row.accountId };
   },
 });
@@ -253,6 +255,7 @@ export const remove = internalMutation({
   handler: async ({ db }, { session }) => {
     const fresh = await signedIn(db, session, "fresh");
     if (!fresh) return false;
+    if (await findEmail(db, fresh.accountId)) await count(db, "email.removed");
     await forgetEmail(db, fresh.accountId);
     return true;
   },
