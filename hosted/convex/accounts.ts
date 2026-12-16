@@ -1,8 +1,9 @@
 import { v } from "convex/values";
-import { internalMutation, type DatabaseReader } from "./_generated/server";
+import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
 import { available, findAccount, deviceLimit, accountBytes, deviceCount } from "./access";
+import { findEmail, retireFingerprints } from "./email";
 
 // One bounded deployment-wide budget, independent of client-supplied forwarding headers.
 export const admit = internalMutation({
@@ -96,28 +97,39 @@ export const complete = internalMutation({
       else await db.insert("capacity", { ...counts, usedBytes: 0 });
       await db.insert("accounts", { accountId, generation: 1, usedBytes: 0 });
       await db.insert("passkeys", { accountId, credentialHash, publicKey, counter });
-    } else {
-      if (!account || key?.accountId !== accountId || ((counter || key.counter) && counter <= key.counter))
-        return "denied" as const;
-      const sessions = await db
-        .query("sessions")
-        .withIndex("by_account_expiry", (q) => q.eq("accountId", accountId).gt("expiresAt", now))
-        .take(sessionLimit);
-      if (sessions.length === sessionLimit) return "capacity" as const;
-      if (counter) await db.patch(key._id, { counter });
-    }
-    const expiry = now + sessionMs;
-    await db.insert("sessions", { accountId, digest, scope: "manage", expiresAt: expiry });
+    } else if (!account || key?.accountId !== accountId || ((counter || key.counter) && counter <= key.counter))
+      return "denied" as const;
+    const expiry = await openSession(db, accountId, digest);
+    if (expiry !== "capacity" && key && counter) await db.patch(key._id, { counter });
     return expiry;
   },
 });
+
+// Every sign-in method shares the per-account session limit.
+export async function openSession(db: DatabaseWriter, accountId: string, digest: string, method?: "email") {
+  const now = Date.now();
+  const sessions = await db
+    .query("sessions")
+    .withIndex("by_account_expiry", (q) => q.eq("accountId", accountId).gt("expiresAt", now))
+    .take(sessionLimit);
+  if (sessions.length === sessionLimit) return "capacity" as const;
+  const expiresAt = now + sessionMs;
+  await db.insert("sessions", { accountId, digest, scope: "manage", expiresAt, ...(method && { method }) });
+  return expiresAt;
+}
 
 export const manage = internalMutation({
   args: { digest: v.string(), logout: v.boolean() },
   returns: v.union(
     v.null(),
     v.object({}),
-    v.object({ accountId: v.string(), devices: v.number(), deviceLimit: v.number(), remainingBytes: v.number() }),
+    v.object({
+      accountId: v.string(),
+      devices: v.number(),
+      deviceLimit: v.number(),
+      remainingBytes: v.number(),
+      email: v.boolean(),
+    }),
   ),
   handler: async ({ db }, { digest, logout }) => {
     const session = await db
@@ -138,6 +150,7 @@ export const manage = internalMutation({
       devices,
       deviceLimit: deviceLimit(),
       remainingBytes: available(account, accountBytes()),
+      email: !!(await findEmail(db, accountId)),
     };
   },
 });
@@ -147,7 +160,7 @@ export const sweep = internalMutation({
   returns: v.null(),
   handler: async ({ db }) => {
     const now = Date.now();
-    for (const table of ["challenges", "sessions"] as const) {
+    for (const table of ["challenges", "sessions", "emailChallenges"] as const) {
       const rows = await db
         .query(table)
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
@@ -156,6 +169,7 @@ export const sweep = internalMutation({
     }
     const window = await db.query("windows").unique();
     if (window && window.expiresAt <= now) await db.delete(window._id);
+    await retireFingerprints(db);
     return null;
   },
 });

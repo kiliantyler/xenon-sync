@@ -1,6 +1,19 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { backend, stored, trace, type Backend } from "./backend";
+import { randomBytes } from "node:crypto";
+import {
+  backend,
+  encode,
+  handlers,
+  hash,
+  ok,
+  origin,
+  passkey,
+  post,
+  rp,
+  signup,
+  stored,
+  trace,
+  type Backend,
+} from "./backend";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import * as mutations from "../convex/accounts";
@@ -8,73 +21,10 @@ import { authorizeDevice, charge } from "../convex/access";
 import vectors from "../../web/src/vault/fixtures/protocol-v1.json";
 import fixture from "./relying-party.json";
 
-const origin = fixture.webOrigin;
-const rp = new URL(origin).hostname;
-const hash = (data: string | Buffer) => createHash("sha256").update(data).digest();
-const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
-
 beforeEach(() => {
   vi.stubEnv("XENON_RP_ID", rp);
   vi.stubEnv("XENON_REGISTRATION", "true");
 });
-
-function post(t: Backend, path: string, body: unknown, token?: string, headers: Record<string, string> = {}) {
-  return t.fetch("/api/xenon/v1/accounts/" + path, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: origin,
-      ...(token && { Authorization: "Bearer " + token }),
-      ...headers,
-    },
-    body: JSON.stringify(body),
-  });
-}
-
-async function ok(request: Promise<Response>) {
-  const response = await request;
-  expect(response.status).toBe(200);
-  return response.json();
-}
-
-// Synthetic ES256 authenticator. No browser, account, hardware or stored private key.
-function passkey(invalidPoint = false) {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const { x, y } = publicKey.export({ format: "jwk" });
-  const cose = isoCBOR.encode(
-    new Map<number, number | Uint8Array<ArrayBuffer>>([
-      [1, 2],
-      [3, -7],
-      [-1, 1],
-      [-2, invalidPoint ? Buffer.alloc(32) : Buffer.from(x!, "base64url")],
-      [-3, invalidPoint ? Buffer.alloc(32) : Buffer.from(y!, "base64url")],
-    ]),
-  );
-  const id = randomBytes(32);
-  const credential = { id: encode(id), rawId: encode(id), type: "public-key", clientExtensionResults: {} };
-  function respond(challenge: string, userHandle?: string, site = origin, flags = 5, domain = rp) {
-    const type = userHandle ? "webauthn.get" : "webauthn.create";
-    const client = Buffer.from(JSON.stringify({ type, challenge, origin: site }));
-    const clientDataJSON = encode(client);
-    const data = Buffer.concat([hash(domain), Buffer.from([flags | (userHandle ? 0 : 64), 0, 0, 0, 0])]);
-    if (userHandle) {
-      const signature = encode(sign("sha256", Buffer.concat([data, hash(client)]), privateKey));
-      return { ...credential, response: { clientDataJSON, userHandle, authenticatorData: encode(data), signature } };
-    }
-    const authData = Buffer.concat([data, Buffer.alloc(16), Buffer.from([0, id.length]), id, cose]);
-    const attestationObject = encode(
-      isoCBOR.encode(
-        new Map<string, string | Uint8Array<ArrayBuffer> | Map<string, string>>([
-          ["fmt", "none"],
-          ["attStmt", new Map()],
-          ["authData", authData],
-        ]),
-      ),
-    );
-    return { ...credential, response: { clientDataJSON, attestationObject } };
-  }
-  return respond;
-}
 
 test("registers a discoverable passkey and signs in again", async () => {
   const t = backend();
@@ -93,17 +43,6 @@ test("registers a discoverable passkey and signs in again", async () => {
   expect(again.token).not.toBe(first.token);
   expect(await ok(post(t, "inventory", { accountId }, again.token))).toMatchObject({ accountId, devices: 0 });
 });
-
-async function signup(t: Backend, respond = passkey()) {
-  const start = await ok(post(t, "begin", { purpose: "register" }));
-  const session = await ok(post(t, "finish", respond(start.challenge)));
-  return {
-    respond,
-    expiresAt: session.expiresAt as number,
-    accountId: session.accountId as string,
-    token: session.token as string,
-  };
-}
 
 test("Apple and web use the same relying party without a browser Origin header on native calls", async () => {
   const t = backend();
@@ -220,6 +159,7 @@ test("a session is scoped to one account and logout cuts off further use", async
     devices: 0,
     deviceLimit: 8,
     remainingBytes: 10485760,
+    email: false,
   });
   await ok(post(t, "logout", { accountId }, token));
   expect((await post(t, "inventory", { accountId }, token)).status).toBe(401);
@@ -264,7 +204,7 @@ test("request markers and bearer tokens stay out of mutation inputs, state, jobs
   const t = backend();
   const marker = "synthetic-private-marker";
   const logs = (["log", "warn", "error", "info", "debug"] as const).map((name) => vi.spyOn(console, name));
-  const calls = Object.values(mutations).map((fn) => vi.spyOn(mutationHandler(fn), "_handler"));
+  const calls = handlers(mutations);
   const { accountId, token } = await signup(t);
   const headers = { "User-Agent": marker, "X-Forwarded-For": "192.0.2.99" };
   await ok(post(t, "inventory", { accountId }, token, headers));

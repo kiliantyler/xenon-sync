@@ -36,6 +36,21 @@ of the web build, tests and repository.
 | `XENON_REQUESTS_PER_MINUTE` | 120 account POSTs per shared window, maximum 1,000. |
 | `XENON_ACCOUNT_BYTES`, `XENON_GLOBAL_BYTES` | 10 MiB per account and 1 GiB total for charged resources. These include the 256-byte cleanup reservation per live replicated object and exclude provider overhead. |
 | `XENON_ACCOUNT_RECEIPTS`, `XENON_GLOBAL_RECEIPTS` | 100,000 receipt slots per account and 10,000,000 across the deployment, including one cleanup slot per live object. |
+| `XENON_EMAIL_KEYS` | Unset disables optional email. Comma-separated `version:secret` pairs, newest first, each secret at least 32 random bytes in unpadded base64url. Treat as a credential. |
+| `XENON_RESEND_API_KEY`, `XENON_EMAIL_FROM` | Unset disables optional email. A sending-only Resend key and the verified sender, for example `Xenon Account <account@xenonbrowser.com>`. |
+
+#### Optional email
+
+Codes are sent through Resend in the request that asks for them. Before
+enabling email, verify the sending domain and its live privacy settings:
+open and click tracking off, no marketing audience or contact sync, and the
+provider's log and retention periods recorded in the published inventory.
+Messages are plain text with no links. Never reuse the sender for feedback,
+payments or newsletters. Disabling email (unsetting the transport) keeps
+stored fingerprints. Rotate lookup keys as in
+[encryption §10.1](encryption.md#hosted-account-implementation): add the
+new version first, then remove the oldest once its remaining users have
+signed in or can attach their address again.
 
 Each accepted operation consumes a receipt for the namespace lifetime.
 Monitor receipt headroom independently of payload bytes. A full budget

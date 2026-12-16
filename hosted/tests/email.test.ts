@@ -1,0 +1,339 @@
+import { randomBytes } from "node:crypto";
+import { beforeEach, expect, test, vi } from "vitest";
+import { internal } from "../convex/_generated/api";
+import * as accounts from "../convex/accounts";
+import { backend, handlers, ok, post, rp, signup, stored, type Backend } from "./backend";
+
+type Session = { accountId: string; token: string };
+const key = () => randomBytes(32).toString("base64url");
+const alice = "alice@example.test";
+const bob = "bob@example.test";
+
+beforeEach(() => {
+  vi.stubEnv("XENON_RP_ID", rp);
+  vi.stubEnv("XENON_REGISTRATION", "true");
+  vi.stubEnv("XENON_EMAIL_KEYS", "1:" + key());
+  vi.stubEnv("XENON_RESEND_API_KEY", "re_synthetic");
+  vi.stubEnv("XENON_EMAIL_FROM", "Xenon Account <account@example.test>");
+});
+
+// Fake Resend transport. It records the message before an optional failure,
+// which models delivery with an unknown outcome. No real mail is sent.
+function mailbox() {
+  const sent: Array<{ to: string; code: string }> = [];
+  const box = { sent, failure: undefined as undefined | "throw" | "status" };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    expect(String(url)).toBe("https://api.resend.com/emails");
+    const message = JSON.parse(String(init!.body));
+    expect(message).toEqual({
+      from: expect.any(String),
+      to: [expect.any(String)],
+      subject: expect.any(String),
+      text: expect.any(String),
+    });
+    expect(message.text).not.toMatch(/https?:/);
+    sent.push({ to: message.to[0], code: /\b(\d{6})\b/.exec(message.text)![1] });
+    if (box.failure === "throw") throw Error("synthetic timeout for " + message.to[0]);
+    return new Response(JSON.stringify({ error: message.to[0] }), { status: box.failure ? 500 : 200 });
+  });
+  return box;
+}
+type Box = ReturnType<typeof mailbox>;
+const last = (box: Box) => box.sent.at(-1)!.code;
+
+function begin(t: Backend, address: string, session?: Session) {
+  return post(
+    t,
+    "email/begin",
+    session ? { accountId: session.accountId, email: address } : { email: address },
+    session?.token,
+  );
+}
+
+function finish(t: Backend, challenge: string, code: string, session?: Session) {
+  const body = { challenge, code, ...(session && { accountId: session.accountId }) };
+  return post(t, "email/finish", body, session?.token);
+}
+
+async function attach(t: Backend, box: Box, session: Session, address = alice) {
+  const { challenge } = await ok(begin(t, address, session));
+  return finish(t, challenge, last(box), session);
+}
+
+async function emailLogin(t: Backend, box: Box, address = alice) {
+  const { challenge } = await ok(begin(t, address));
+  return finish(t, challenge, last(box));
+}
+
+async function passkeyLogin(t: Backend, account: Awaited<ReturnType<typeof signup>>) {
+  const options = await ok(post(t, "begin", { purpose: "login" }));
+  return ok(post(t, "finish", account.respond(options.challenge, account.accountId))) as Promise<Session>;
+}
+
+const rows = (t: Backend) => t.run(({ db }) => db.query("emails").collect());
+
+test("an address verified at signup signs in to the same account on another device", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  expect(await ok(attach(t, box, owner))).toEqual({});
+  expect(box.sent).toEqual([{ to: alice, code: expect.any(String) }]);
+  const other = await ok(emailLogin(t, box, "  Alice@Example.TEST "));
+  expect(other).toEqual({
+    accountId: owner.accountId,
+    token: expect.any(String),
+    expiresAt: expect.any(Number),
+    scope: "manage",
+  });
+  expect(await ok(post(t, "inventory", { accountId: owner.accountId }, other.token))).toMatchObject({ email: true });
+});
+
+test("email-free and email signups keep the same account capabilities", async () => {
+  const t = backend();
+  const box = mailbox();
+  const [plain, verified] = [await signup(t), await signup(t)];
+  await ok(attach(t, box, verified));
+  const inventory = async (account: Session) => {
+    const session = await passkeyLogin(t, account as Awaited<ReturnType<typeof signup>>);
+    const { accountId, email, ...rest } = await ok(
+      post(t, "inventory", { accountId: account.accountId }, session.token),
+    );
+    expect(accountId).toBe(account.accountId);
+    return { email, rest };
+  };
+  const [a, b] = [await inventory(plain), await inventory(verified)];
+  expect([a.email, b.email]).toEqual([false, true]);
+  expect(a.rest).toEqual(b.rest);
+  expect(await ok(attach(t, box, plain, bob))).toEqual({});
+});
+
+test("known and unknown addresses get the same responses and only the owner receives a code", async () => {
+  const t = backend();
+  const box = mailbox();
+  await ok(attach(t, box, await signup(t)));
+  box.sent.length = 0;
+  const replies = [];
+  for (const address of [alice, "alice+tag@example.test", "a.lice@example.test", "nobody@example.test"]) {
+    const response = await begin(t, address);
+    replies.push({ status: response.status, keys: Object.keys(await response.clone().json()).sort() });
+    const { challenge } = await response.json();
+    const refusal = await finish(t, challenge, "000000");
+    replies.push({ status: refusal.status, body: await refusal.json() });
+  }
+  expect(new Set(replies.map((r) => JSON.stringify(r))).size).toBe(2);
+  expect(replies[0]).toEqual({ status: 200, keys: ["challenge", "expiresAt"] });
+  expect(box.sent.map((m) => m.to)).toEqual([alice]);
+});
+
+test("five wrong codes consume the challenge", async () => {
+  const t = backend();
+  const box = mailbox();
+  await ok(attach(t, box, await signup(t)));
+  const { challenge } = await ok(begin(t, alice));
+  const code = last(box);
+  const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+  for (let i = 0; i < 5; i++) expect((await finish(t, challenge, wrong)).status).toBe(401);
+  expect((await finish(t, challenge, code)).status).toBe(401);
+});
+
+test("an address has at most three live codes whether or not it is known", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const t = backend();
+  const box = mailbox();
+  await ok(attach(t, box, await signup(t)));
+  let expiresAt = 0;
+  for (const address of [alice, "nobody@example.test"]) {
+    for (let i = 0; i < 3; i++) expiresAt = (await ok(begin(t, address))).expiresAt;
+    expect((await begin(t, address)).status).toBe(429);
+  }
+  vi.setSystemTime(expiresAt);
+  await ok(begin(t, alice));
+});
+
+test("an account attaching addresses has at most three live codes", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  for (const name of ["one", "two", "three"]) await ok(begin(t, name + "@example.test", owner));
+  expect((await begin(t, "four@example.test", owner)).status).toBe(429);
+  expect(box.sent).toHaveLength(3);
+});
+
+test("a code works once and expires after ten minutes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const t = backend();
+  const box = mailbox();
+  await ok(attach(t, box, await signup(t)));
+  const used = await ok(begin(t, alice));
+  const code = last(box);
+  await ok(finish(t, used.challenge, code));
+  expect((await finish(t, used.challenge, code)).status).toBe(401);
+  const late = await ok(begin(t, alice));
+  vi.setSystemTime(late.expiresAt);
+  expect((await finish(t, late.challenge, last(box))).status).toBe(401);
+});
+
+test.each(["throw", "status"] as const)(
+  "ambiguous delivery (%s) keeps the response and both delivered codes usable",
+  async (failure) => {
+    const t = backend();
+    const box = mailbox();
+    const owner = await signup(t);
+    await ok(attach(t, box, owner));
+    box.failure = failure;
+    const first = await ok(begin(t, alice));
+    const firstCode = last(box);
+    const retry = await ok(begin(t, alice));
+    expect(Object.keys(retry).sort()).toEqual(["challenge", "expiresAt"]);
+    expect((await ok(finish(t, retry.challenge, last(box)))).accountId).toBe(owner.accountId);
+    expect((await ok(finish(t, first.challenge, firstCode))).accountId).toBe(owner.accountId);
+  },
+);
+
+test("an email session can neither change nor remove the address", async () => {
+  const t = backend();
+  const box = mailbox();
+  await ok(attach(t, box, await signup(t)));
+  const session = (await ok(emailLogin(t, box))) as Session;
+  expect((await begin(t, bob, session)).status).toBe(401);
+  expect((await post(t, "email/remove", { accountId: session.accountId }, session.token)).status).toBe(401);
+  expect(box.sent.map((m) => m.to)).toEqual([alice, alice]);
+  expect(await rows(t)).toHaveLength(1);
+});
+
+test("a passkey session older than five minutes cannot change the address", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  const { challenge } = await ok(begin(t, alice, owner));
+  vi.setSystemTime(owner.expiresAt - 900_000 + 300_000);
+  expect((await finish(t, challenge, last(box), owner)).status).toBe(401);
+  expect((await begin(t, alice, owner)).status).toBe(401);
+  expect(await ok(attach(t, box, await passkeyLogin(t, owner)))).toEqual({});
+});
+
+test("changing the address replaces the previous lookup", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  await ok(attach(t, box, owner, bob));
+  expect(await rows(t)).toHaveLength(1);
+  const sent = box.sent.length;
+  const { challenge } = await ok(begin(t, alice));
+  expect(box.sent).toHaveLength(sent);
+  expect((await finish(t, challenge, "000000")).status).toBe(401);
+  expect((await ok(emailLogin(t, box, bob))).accountId).toBe(owner.accountId);
+});
+
+test("an address linked to one account cannot be verified for another", async () => {
+  const t = backend();
+  const box = mailbox();
+  const first = await signup(t);
+  await ok(attach(t, box, first));
+  const second = await signup(t);
+  const conflict = await attach(t, box, second);
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toEqual({ error: "conflict" });
+  expect((await ok(emailLogin(t, box))).accountId).toBe(first.accountId);
+});
+
+test("removing the address keeps passkey sign-in and ends email lookup", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  expect(await ok(post(t, "email/remove", { accountId: owner.accountId }, owner.token))).toEqual({});
+  expect(await rows(t)).toEqual([]);
+  const session = await passkeyLogin(t, owner);
+  expect(await ok(post(t, "inventory", { accountId: owner.accountId }, session.token))).toMatchObject({ email: false });
+  const sent = box.sent.length;
+  await ok(begin(t, alice));
+  expect(box.sent).toHaveLength(sent);
+});
+
+test("deleting an account removes its lookup and invalidates its pending codes", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  const pending = await ok(begin(t, bob, owner));
+  const login = await ok(begin(t, alice));
+  const codes = box.sent.slice(-2).map((m) => m.code);
+  // The erasure transaction deletes the account and calls the email cleanup.
+  const { forgetEmail } = await import("../convex/email");
+  await t.run(async ({ db }) => {
+    const account = await db.query("accounts").unique();
+    await db.delete(account!._id);
+    await forgetEmail(db, owner.accountId);
+  });
+  expect(await rows(t)).toEqual([]);
+  expect((await finish(t, pending.challenge, codes[0], owner)).status).toBe(401);
+  expect((await finish(t, login.challenge, codes[1])).status).toBe(401);
+  expect(await t.run(({ db }) => db.query("sessions").collect())).toHaveLength(1);
+});
+
+test("rotation re-keys at email sign-in and retiring the old key purges what remains", async () => {
+  const t = backend();
+  const box = mailbox();
+  const old = process.env.XENON_EMAIL_KEYS!;
+  const [first, second] = [await signup(t), await signup(t)];
+  await ok(attach(t, box, first));
+  await ok(attach(t, box, second, bob));
+  const next = "2:" + key();
+  vi.stubEnv("XENON_EMAIL_KEYS", next + "," + old);
+  await ok(emailLogin(t, box));
+  expect((await rows(t)).map((r) => r.keyVersion).sort()).toEqual([1, 2]);
+  vi.stubEnv("XENON_EMAIL_KEYS", next);
+  await t.mutation(internal.accounts.sweep, {});
+  expect(await rows(t)).toEqual([expect.objectContaining({ accountId: first.accountId, keyVersion: 2 })]);
+  expect((await ok(emailLogin(t, box))).accountId).toBe(first.accountId);
+  const sent = box.sent.length;
+  await ok(begin(t, bob));
+  expect(box.sent).toHaveLength(sent);
+});
+
+test.each([
+  ["XENON_EMAIL_KEYS", undefined],
+  ["XENON_EMAIL_KEYS", "1:short"],
+  ["XENON_EMAIL_KEYS", "1:" + key() + ",2:" + key()],
+  ["XENON_RESEND_API_KEY", undefined],
+  ["XENON_EMAIL_FROM", undefined],
+])("email is unavailable when %s is %s and keeps lookups and passkeys", async (name, value) => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  vi.stubEnv(name, value);
+  const refusal = await begin(t, alice);
+  expect(refusal.status).toBe(503);
+  expect(await refusal.json()).toEqual({ error: "unavailable" });
+  await t.mutation(internal.accounts.sweep, {});
+  expect(await rows(t)).toHaveLength(1);
+  expect((await passkeyLogin(t, owner)).accountId).toBe(owner.accountId);
+  expect(box.sent).toHaveLength(1);
+});
+
+test("addresses and codes stay out of mutation inputs, state, jobs, errors and logs", async () => {
+  const t = backend();
+  const box = mailbox();
+  const logs = (["log", "warn", "error", "info", "debug"] as const).map((name) => vi.spyOn(console, name));
+  const calls = [...handlers(accounts), ...handlers(await import("../convex/email"))];
+  const owner = await signup(t);
+  const carol = "carolprivatemarker@mailhost-marker.invalid";
+  const replies = [await attach(t, box, owner, " CarolPrivateMarker@Mailhost-Marker.INVALID ")];
+  box.failure = "throw";
+  const { challenge } = await ok(begin(t, carol));
+  replies.push(await finish(t, challenge, "000000"), await begin(t, "daveprivatemarker@mailhost-marker.invalid"));
+  replies.push(await post(t, "email/begin", { email: "not an address", extra: "carolprivatemarker" }));
+  replies.push(await finish(t, challenge, last(box)));
+  const args = calls.flatMap((spy) => spy.mock.calls.map(([, input]) => input));
+  expect(args.length).toBeGreaterThan(0);
+  const texts = await Promise.all(replies.map((r) => r.text()));
+  const retained = JSON.stringify([args, await stored(t), texts, logs.map((spy) => spy.mock.calls)]).toLowerCase();
+  for (const marker of ["carolprivatemarker", "daveprivatemarker", "mailhost-marker"])
+    expect(retained).not.toContain(marker);
+  // A code would appear as a standalone six-digit token, never inside a longer number or base64url value.
+  for (const { code } of box.sent) expect(retained).not.toMatch(new RegExp(`(?<![\\w-])${code}(?![\\w-])`));
+});

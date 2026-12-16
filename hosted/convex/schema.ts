@@ -9,6 +9,7 @@ export const credential = {
 };
 const expiry = { expiresAt: v.number() };
 const account = { accountId: v.string() };
+export const lookup = { keyVersion: v.number(), fingerprint: v.string() };
 
 export const grant = { ...account, deviceId: v.string(), verifier: v.string(), generation: v.number() };
 
@@ -111,10 +112,36 @@ export default defineSchema({
   })
     .index("by_digest", ["digest"])
     .index("by_expiry", ["expiresAt"]),
-  sessions: defineTable({ ...account, digest: v.string(), scope: v.literal("manage"), ...expiry })
+  // A session opened by an email code carries method "email" and never counts as fresh proof.
+  sessions: defineTable({
+    ...account,
+    digest: v.string(),
+    scope: v.literal("manage"),
+    method: v.optional(v.literal("email")),
+    ...expiry,
+  })
     .index("by_digest", ["digest"])
     .index("by_expiry", ["expiresAt"])
     .index("by_account_expiry", ["accountId", "expiresAt"]),
+  // Only keyed fingerprints of verified addresses. A row exists only after proof of the address.
+  emails: defineTable({ ...account, ...lookup })
+    .index("by_fingerprint", ["fingerprint"])
+    .index("by_account", ["accountId"])
+    .index("by_version", ["keyVersion"]),
+  emailChallenges: defineTable({
+    digest: v.string(),
+    verifier: v.string(),
+    purpose: v.union(v.literal("login"), v.literal("add")),
+    accountId: v.optional(v.string()),
+    ...lookup,
+    older: v.array(v.object(lookup)),
+    attempts: v.number(),
+    ...expiry,
+  })
+    .index("by_digest", ["digest"])
+    .index("by_fingerprint", ["fingerprint", "expiresAt"])
+    .index("by_account", ["accountId", "expiresAt"])
+    .index("by_expiry", ["expiresAt"]),
   windows: defineTable({ count: v.number(), ...expiry }),
   capacity: defineTable({ accounts: v.number(), publicSignups: v.optional(v.number()), ...usage }),
   charges: defineTable({ ...account, resourceId: v.string(), bytes: v.number(), deviceId: v.string() }).index(

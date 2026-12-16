@@ -16,14 +16,11 @@ import {
 } from "@simplewebauthn/server/helpers";
 import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { challengeMs, relyingParty } from "./policy";
+import { challengeMs, digest, random, relyingParty, sessionDigest } from "./policy";
+import { emailRoute } from "./email";
 
 const http = httpRouter();
 const algorithms = [-7]; // ES256
-const random = () => isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(32)));
-const digest = async (text: string) =>
-  isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
-const sessionDigest = (accountId: string, token: string) => digest(accountId + ":" + token);
 const base = "/api/xenon/v1/accounts/";
 const id = /^[a-zA-Z0-9_-]{43}$/;
 const denied = () => Response.json({ error: "denied" }, { status: 401 });
@@ -183,10 +180,11 @@ async function handle(ctx: ActionCtx, request: Request, path: string, rp: Relyin
   if (!body) return denied();
   if (path === "finish")
     return finish(ctx, body as unknown as RegistrationResponseJSON | AuthenticationResponseJSON, rp);
+  const token = request.headers.get("Authorization")?.match(/^Bearer +([a-zA-Z0-9_-]{43})$/i)?.[1];
+  if (path.startsWith("email/")) return (await emailRoute(ctx, path, body, token)) ?? denied();
   if (Object.keys(body).length !== 1) return denied();
   if (path === "begin")
     return body.purpose === "register" || body.purpose === "login" ? begin(ctx, body.purpose, rp.id) : denied();
-  const token = request.headers.get("Authorization")?.match(/^Bearer +([a-zA-Z0-9_-]{43})$/i)?.[1];
   if (!token || typeof body.accountId !== "string" || !id.test(body.accountId)) return denied();
   const result = await ctx.runMutation(internal.accounts.manage, {
     digest: await sessionDigest(body.accountId, token),
@@ -195,7 +193,7 @@ async function handle(ctx: ActionCtx, request: Request, path: string, rp: Relyin
   return result ? Response.json(result) : denied();
 }
 
-for (const path of ["begin", "finish", "inventory", "logout"]) {
+for (const path of ["begin", "finish", "inventory", "logout", "email/begin", "email/finish", "email/remove"]) {
   for (const method of ["POST", "OPTIONS"] as const) {
     http.route({
       path: base + path,

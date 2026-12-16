@@ -83,6 +83,14 @@ envelopes, replacing the model's illustrative snapshot byte count.
 suite drives the same offline trace through the HTTP API. The custom quota
 is provider-specific. The separate file traces belong to the storage adapter.
 
+[Email tests](../hosted/tests/email.test.ts) replace Resend with a fake
+transport that records each message, optionally before failing, so no mail
+is sent. They cover both signup paths, uniform replies, attempt and live-code
+limits, expiry, single use, ambiguous delivery, fresh proof, conflicts,
+removal, account erasure and key rotation, and search function arguments,
+rows, scheduled jobs, responses and console output for the address and code.
+The hosted backend exports no metrics yet.
+
 For an additional bundle check in a fresh local checkout with no deployment
 configured, run `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`
 from `hosted/`. This downloads the local backend and regenerates the
