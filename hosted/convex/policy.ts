@@ -1,10 +1,16 @@
 import type { Infer } from "convex/values";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { envelope } from "./schema";
 import type { DatabaseReader } from "./_generated/server";
 
 export const challengeMs = 120_000;
 export const sessionMs = 900_000;
 export const sessionLimit = 8;
+
+export const random = () => isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(32)));
+export const digest = async (text: string) =>
+  isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+export const sessionDigest = (accountId: string, token: string) => digest(accountId + ":" + token);
 
 // Keep a cumulative public allowance separate from live account capacity.
 // Neither a fresh rate window nor toggling signup renews this allowance.

@@ -1615,7 +1615,7 @@ approval, recovery and its dashboard's read-only snapshot.
 
 The hosted workspace implements accounts and replication. The public
 Convex query `version:version` returns the §18.1 descriptor with `rulesets`
-and `sendTab`. Enrollment, file publication, pairing, email and lifecycle
+and `sendTab`. Enrollment, file publication, pairing and lifecycle
 flows are separate work. Keep installed clients disabled until enrollment
 and key custody are available.
 
@@ -1629,13 +1629,29 @@ client data. Values use unpadded base64url and expiry uses Unix milliseconds.
 | --- | --- | --- |
 | `begin` | Only `purpose`, either `register` or `login` | WebAuthn creation or request options. Registration uses a random user handle. Login has no account hint. |
 | `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. |
-| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `deviceLimit`, `remainingBytes` under the account limit. No grant, key or credential data. |
+| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `deviceLimit`, `remainingBytes` under the account limit, and `email` (whether a verified address is attached). No grant, key or credential data. |
 | `logout` | Same as inventory | Empty object. This session is invalid immediately. |
+| `email/begin` | `email` alone to sign in, or `accountId` and `email` with a fresh passkey session to attach or change the address | `challenge` and `expiresAt`. The same reply for known and unknown addresses. Only a known address, or the one being attached, receives a six-digit code. |
+| `email/finish` | `challenge` and `code`, plus `accountId` with the same session when attaching | Sign-in returns the `finish` session fields. Attaching returns an empty object and replaces any previous address. |
+| `email/remove` | Only `accountId` with a fresh passkey session | Empty object. Passkey sign-in is unaffected. |
 
 An invalid proof, origin, session or request returns 401. Closed signup
 returns 403 at `begin`. The descriptor reports registration disabled when
 the account cap or public allowance is full. Both `begin` and `finish`
 check capacity and return 409 if full. Issued options reserve no slot.
+
+Email is optional and never replaces the passkey. A code expires after 10
+minutes, works once and is consumed after five wrong entries. An address has
+at most three live codes; a fourth request returns 429 whether or not the
+address is known. An account attaching addresses also has at most three
+live codes. A wrong, expired, used or unknown code returns the same 401.
+Attaching an address that already belongs to another account returns 409
+after the code is proven. A session opened by an email code can read the
+inventory and sign out but cannot attach, change or remove an address.
+Those need a passkey session issued within the last five minutes. If no code
+arrives, request another; a delivered code stays valid until it expires.
+Email paths return 503 `unavailable` when the deployment has no lookup keys
+or mail transport. Passkey sign-in is unaffected.
 
 An explicit 429 from `finish` means the request window was exhausted
 **before** challenge consumption. Wait for the next window and retry the

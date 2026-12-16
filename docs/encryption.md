@@ -884,6 +884,28 @@ supply that authorization. Resource transactions check the device
 verifier, account binding, generation and expiry before reading receipts
 or charging account and global capacity.
 
+Optional email uses the same session store. The HTTP action normalizes an
+address conservatively: Unicode NFC, surrounding whitespace removed and the
+whole address lowercased. Dots, plus tags and provider aliases stay
+significant. It computes `HMAC-SHA-256(key, "xenon-sync/email-lookup/v1" ||
+0x00 || address)` under each configured lookup key, newest first, and
+passes only those fingerprints to the database. The keys live in deployment
+configuration, never in the database. The service stores a verified
+address as one fingerprint per configured key version. A pending code is stored as
+SHA-256 of `challenge:code`, where the 32-byte challenge is known only to
+the requester, beside SHA-256 of the challenge, the purpose, the attempt count
+and expiry. The address and code exist only in the HTTP action that sends the
+message and in the provider's delivery. They never enter function
+arguments, rows, scheduled jobs, errors or logs.
+
+To rotate, add a new version ahead of the current key. Lookup tries every
+listed key and an email sign-in adds the fingerprint under each newer one.
+Retire keys from the oldest, at least 10 minutes after adding the newest.
+The expiry sweep purges fingerprints older than every listed version, so
+their owners keep passkey sign-in and can attach the address again. A code
+issued under a retired key is refused. Without valid keys or a mail
+transport, email is unavailable and nothing is retired.
+
 A hosted grant uses a separate 32-byte random secret, encoded as unpadded
 base64url. Store only the lowercase hexadecimal SHA-256 of the encoded
 secret as its verifier. Each replication transaction checks the supplied
@@ -984,8 +1006,10 @@ device IDs, grants, opaque object references, operation classes, order,
 sizes, frequency, retention and connection timing. UUIDv7 embeds creation
 time. Even without an activity log, correlated writes and subscriptions
 can reveal usage patterns. A network or hosting provider sees connection
-metadata. A mail provider processes the supplied address, verification
-message and delivery timing. An aggregate reporting provider receives only
+metadata. A mail provider (Resend for the planned service) processes the supplied
+address, verification message and delivery timing. Email replies are
+uniform in status and body, but only a known address waits for delivery,
+so response time can hint whether an address is registered. An aggregate reporting provider receives only
 suppressed totals. Infrastructure logs and backup retention need independent
 verification. Encryption does not provide anonymity.
 
