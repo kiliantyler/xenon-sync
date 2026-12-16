@@ -1,5 +1,6 @@
 // The status page's only script: the theme switch, the refresh button, and
-// the out-of-date notice once the built feed is older than the page allows.
+// the out-of-date notice once the built feed is older than the page allows,
+// including while the page stays open.
 // It reads nothing from the network.
 (() => {
   const root = document.documentElement;
@@ -36,12 +37,20 @@
     });
     document.getElementById("status-refresh").addEventListener("click", () => location.reload());
 
+    // The page never fetches newer results, so an open tab must turn itself
+    // out of date when the feed expires, and recheck after the tab or the
+    // computer wakes, when timers may not have run.
     const body = document.body;
-    if (Date.now() - Date.parse(body.dataset.generatedAt) > Number(body.dataset.staleAfter)) {
+    const expires = Date.parse(body.dataset.generatedAt) + Number(body.dataset.staleAfter);
+    const check = () => {
+      if (body.hasAttribute("data-stale") || Date.now() <= expires) return;
       body.setAttribute("data-stale", "");
       document.getElementById("status-stale").hidden = false;
       const headline = document.getElementById("status-headline");
       headline.textContent = headline.dataset.staleText;
-    }
+    };
+    check();
+    setTimeout(check, Math.max(0, expires - Date.now()) + 1000);
+    document.addEventListener("visibilitychange", check);
   });
 })();
