@@ -123,7 +123,8 @@ export default defineSchema({
     .index("by_digest", ["digest"])
     .index("by_expiry", ["expiresAt"])
     .index("by_account_expiry", ["accountId", "expiresAt"]),
-  // Only keyed fingerprints of verified addresses. A row exists only after proof of the address.
+  // Only keyed fingerprints of verified addresses, one per configured key version.
+  // A row exists only after proof of the address.
   emails: defineTable({ ...account, ...lookup })
     .index("by_fingerprint", ["fingerprint"])
     .index("by_account", ["accountId"])

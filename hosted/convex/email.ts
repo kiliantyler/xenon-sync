@@ -139,11 +139,24 @@ export async function forgetEmail(db: DatabaseWriter, accountId: string) {
   }
 }
 
+// Keep one fingerprint per configured key version, so a code issued before a
+// rotation still finds the address and its owner.
+async function link(db: DatabaseWriter, accountId: string, candidates: Lookup[]) {
+  for (const entry of candidates) {
+    const row = await db
+      .query("emails")
+      .withIndex("by_fingerprint", (q) => q.eq("fingerprint", entry.fingerprint))
+      .unique();
+    if (!row) await db.insert("emails", { accountId, ...entry });
+  }
+}
+
 // Retire keys oldest first. Fingerprints under a version older than every
-// configured key can no longer be matched and are purged.
+// configured key can no longer be matched and are purged. With email
+// unavailable, nothing is retired.
 export async function retireFingerprints(db: DatabaseWriter) {
   const keys = lookupKeys();
-  if (!keys) return;
+  if (!keys || !sender()) return;
   const oldest = keys.at(-1)!.keyVersion;
   const rows = await db
     .query("emails")
@@ -220,18 +233,22 @@ export const verify = internalMutation({
     }
     await db.delete(row._id);
     const { keyVersion, fingerprint } = row;
-    const found = await owner(db, [{ keyVersion, fingerprint }, ...row.older]);
+    // A code issued under a retired key can no longer see every owner.
+    const oldest = lookupKeys()?.at(-1)?.keyVersion;
+    if (oldest === undefined || keyVersion < oldest) return "denied" as const;
+    const candidates = [{ keyVersion, fingerprint }, ...row.older];
+    const found = await owner(db, candidates);
     if (row.purpose === "login") {
       if (!found) return "denied" as const;
-      // Re-key a fingerprint made under an older key.
-      if (found.fingerprint !== fingerprint) await db.patch(found._id, { keyVersion, fingerprint });
+      // Add fingerprints under newer keys for an address verified earlier.
+      await link(db, found.accountId, candidates);
       return { accountId: found.accountId };
     }
     const fresh = await freshSession(db, session!);
     if (!fresh || fresh.accountId !== row.accountId) return "denied" as const;
     if (found && found.accountId !== row.accountId) return "conflict" as const;
     await forgetEmail(db, row.accountId);
-    await db.insert("emails", { accountId: row.accountId, keyVersion, fingerprint });
+    await link(db, row.accountId, candidates);
     return { accountId: row.accountId };
   },
 });

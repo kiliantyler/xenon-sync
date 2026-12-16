@@ -891,7 +891,7 @@ significant. It computes `HMAC-SHA-256(key, "xenon-sync/email-lookup/v1" ||
 0x00 || address)` under each configured lookup key, newest first, and
 passes only those fingerprints to the database. The keys live in deployment
 configuration, never in the database. The service stores a verified
-address as one fingerprint and its key version. A pending code is stored as
+address as one fingerprint per configured key version. A pending code is stored as
 SHA-256 of `challenge:code`, where the 32-byte challenge is known only to
 the requester, beside SHA-256 of the challenge, the purpose, the attempt count
 and expiry. The address and code exist only in the HTTP action that sends the
@@ -899,11 +899,12 @@ message and in the provider's delivery. They never enter function
 arguments, rows, scheduled jobs, errors or logs.
 
 To rotate, add a new version ahead of the current key. Lookup tries every
-listed key and an email sign-in rewrites a matching fingerprint under the
-newest one. Retire keys from the oldest. The expiry sweep purges
-fingerprints older than every listed version, so their owners keep passkey
-sign-in and can attach the address again. Without valid keys or a mail
-transport, email is unavailable and stored fingerprints are kept.
+listed key and an email sign-in adds the fingerprint under each newer one.
+Retire keys from the oldest, at least 10 minutes after adding the newest.
+The expiry sweep purges fingerprints older than every listed version, so
+their owners keep passkey sign-in and can attach the address again. A code
+issued under a retired key is refused. Without valid keys or a mail
+transport, email is unavailable and nothing is retired.
 
 A hosted grant uses a separate 32-byte random secret, encoded as unpadded
 base64url. Store only the lowercase hexadecimal SHA-256 of the encoded

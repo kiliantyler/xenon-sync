@@ -284,7 +284,11 @@ test("rotation re-keys at email sign-in and retiring the old key purges what rem
   const next = "2:" + key();
   vi.stubEnv("XENON_EMAIL_KEYS", next + "," + old);
   await ok(emailLogin(t, box));
-  expect((await rows(t)).map((r) => r.keyVersion).sort()).toEqual([1, 2]);
+  expect((await rows(t)).map((r) => [r.accountId === first.accountId, r.keyVersion]).sort()).toEqual([
+    [false, 1],
+    [true, 1],
+    [true, 2],
+  ]);
   vi.stubEnv("XENON_EMAIL_KEYS", next);
   await t.mutation(internal.accounts.sweep, {});
   expect(await rows(t)).toEqual([expect.objectContaining({ accountId: first.accountId, keyVersion: 2 })]);
@@ -292,6 +296,38 @@ test("rotation re-keys at email sign-in and retiring the old key purges what rem
   const sent = box.sent.length;
   await ok(begin(t, bob));
   expect(box.sent).toHaveLength(sent);
+});
+
+test("codes issued before a rotation still find the re-keyed address", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  const rival = await signup(t);
+  const login = await ok(begin(t, alice));
+  const loginCode = last(box);
+  const claim = await ok(begin(t, alice, rival));
+  const claimCode = last(box);
+  vi.stubEnv("XENON_EMAIL_KEYS", "2:" + key() + "," + process.env.XENON_EMAIL_KEYS);
+  await ok(emailLogin(t, box));
+  expect((await ok(finish(t, login.challenge, loginCode))).accountId).toBe(owner.accountId);
+  expect((await finish(t, claim.challenge, claimCode, rival)).status).toBe(409);
+});
+
+test("disabling mail keeps fingerprints while a lookup key is retired", async () => {
+  const t = backend();
+  const box = mailbox();
+  const owner = await signup(t);
+  await ok(attach(t, box, owner));
+  const old = process.env.XENON_EMAIL_KEYS!;
+  const next = "2:" + key();
+  vi.stubEnv("XENON_RESEND_API_KEY", undefined);
+  vi.stubEnv("XENON_EMAIL_KEYS", next);
+  await t.mutation(internal.accounts.sweep, {});
+  expect(await rows(t)).toHaveLength(1);
+  vi.stubEnv("XENON_RESEND_API_KEY", "re_synthetic");
+  vi.stubEnv("XENON_EMAIL_KEYS", next + "," + old);
+  expect((await ok(emailLogin(t, box))).accountId).toBe(owner.accountId);
 });
 
 test.each([
