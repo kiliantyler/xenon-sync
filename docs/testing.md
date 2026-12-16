@@ -55,9 +55,11 @@ bucket), and on SQLite with each of the three. The S3 bucket also holds an
 object outside the server's prefix, which every `stored` step checks is
 still there. A trace with `stores: ["separate"]` needs a
 store whose bytes can fail apart from the database, and the `database`
-provider skips it. The Convex service and each planned file or database
-provider reuse the file with their own adapter. A new provider is done when
-every trace it allows passes.
+provider skips it. The hosted Convex service runs every trace in
+[files.test.ts](../hosted/tests/files.test.ts), since File Storage keeps
+bytes apart from the rows that reference them. Each planned file or
+database provider reuses the file with its own adapter. A new provider is
+done when every trace it allows passes.
 
 Read it as UTF-8 JSON and reject an unknown `schema`, action or result. Each
 trace starts with an empty account whose file budget is `limit` bytes,
@@ -116,6 +118,14 @@ pairing traces. They also cover kit confirmation, recovery and superseded
 kits, removal with rotation, generation fences, sealed labels and reset
 with resumable erasure, and search rows, scheduled jobs and console output
 for every secret, code and root.
+[File tests](../hosted/tests/files.test.ts) add chunked uploads, resumption,
+repeated and conflicting chunks, digests, stage expiry, revocation during an
+upload, eviction, global capacity, retention, scheduled points and a fresh
+synthetic client rolling bookmarks back to a point the service cannot read.
+Storage faults are injected at the File Storage syscalls of `convex-test`.
+[Erasure tests](../hosted/tests/erasure.test.ts) cover the encrypted export,
+deletion, erasure through storage failures and repeated passes, and an
+operator backup restored into a fresh deployment and reconciled.
 The hosted backend exports no metrics yet.
 
 For an additional bundle check in a fresh local checkout with no deployment

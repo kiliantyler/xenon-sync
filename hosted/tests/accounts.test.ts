@@ -162,6 +162,8 @@ test("a session is scoped to one account and logout cuts off further use", async
     kit: "none",
     deviceLimit: 8,
     remainingBytes: 10485760,
+    restorePoints: 0,
+    remainingPointBytes: 10485760,
     email: false,
   });
   await ok(post(t, "logout", { accountId }, token));

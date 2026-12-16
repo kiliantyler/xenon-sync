@@ -8,6 +8,7 @@ import {
   type ActionCtx,
   type DatabaseReader,
   type DatabaseWriter,
+  type MutationCtx,
 } from "./_generated/server";
 import {
   activeGrant,
@@ -16,12 +17,15 @@ import {
   deviceCount,
   digest as hash,
   enroll,
+  fence,
   findAccount,
   findDevice,
   grantMs,
   maxDevices,
   signedIn,
 } from "./access";
+import { forgetEmail } from "./email";
+import { retire } from "./points";
 import { digest, random, sessionDigest } from "./policy";
 import { kit, labelled, proof } from "./schema";
 
@@ -91,11 +95,12 @@ function undecided(row: Doc<"pairings"> | null, { accountId, generation }: { acc
 
 // Removing a device ends its grant, live channel and uncollected approvals at
 // once, and blocks new writes until a remaining client installs a fresh root.
-async function revokeDevice(db: DatabaseWriter, account: Doc<"accounts">, deviceId: string) {
+export async function revokeDevice(db: DatabaseWriter, account: Doc<"accounts">, deviceId: string) {
   const { accountId } = account;
   const row = await findDevice(db, { accountId, deviceId });
   if (!row) return false;
   await db.delete(row._id);
+  await fence(db, "device", deviceId);
   const listener = await db
     .query("listeners")
     .withIndex("by_device", (q) => q.eq("accountId", accountId).eq("deviceId", deviceId))
@@ -147,6 +152,7 @@ export const recover = internalMutation({
     const result = await enroll(db, account, { deviceId: replace.deviceId, ...replace.device });
     if (result !== "accepted") return result;
     await db.patch(account._id, { kit: { ...replace.kit, confirmed: false } });
+    await fence(db, "kit", account.accountId);
     return generation;
   },
 });
@@ -190,52 +196,94 @@ export const dismiss = internalMutation({
   },
 });
 
-// Starting over takes fresh passkey proof twice: once to issue a short-lived
-// confirmation and again to spend it. Old grants end in the same transaction;
-// their encrypted data is erased before the empty vault can be claimed.
+// Retire the namespace: every grant, listener, pairing, kit, keyring and
+// profile ends here, and erasure of its records and files follows. Deletion
+// also ends every session and removes passkeys and email lookup at once.
+export async function startOver({ db, scheduler }: MutationCtx, account: Doc<"accounts">, deleting = false) {
+  const { accountId } = account;
+  const rows = accountRows(db, accountId);
+  for (const table of [rows.devices, rows.listeners, rows.pairings]) await remove(db, table());
+  if (deleting) {
+    await remove(
+      db,
+      db
+        .query("sessions")
+        .withIndex("by_account_expiry", (q) => q.eq("accountId", accountId))
+        .take(100),
+    );
+    await remove(
+      db,
+      db
+        .query("passkeys")
+        .withIndex("by_account", (q) => q.eq("accountId", accountId))
+        .take(100),
+    );
+    await forgetEmail(db, accountId);
+  }
+  await fence(db, deleting ? "account" : "reset", accountId);
+  const generation = account.generation + 1;
+  await db.patch(account._id, {
+    generation,
+    kit: undefined,
+    keyring: undefined,
+    profile: undefined,
+    rotate: undefined,
+    reset: undefined,
+    erasing: true,
+    ...(deleting && { deleting: true }),
+  });
+  await scheduler.runAfter(0, internal.vault.erase, { accountId, generation });
+}
+
+// Starting over or deleting the account takes fresh passkey proof twice: once
+// to issue a short-lived confirmation for that purpose and again to spend it.
+// Old grants end in the same transaction; their encrypted data is erased
+// before the empty vault can be claimed.
 export const reset = internalMutation({
-  args: { session: v.string(), digest: v.string(), confirm: v.boolean() },
+  args: { session: v.string(), digest: v.string(), confirm: v.boolean(), deleting: v.boolean() },
   returns: v.union(v.null(), v.number()),
-  handler: async ({ db, scheduler }, { session, digest: confirmation, confirm }) => {
-    const account = await signedIn(db, session, "fresh");
-    if (!account) return null;
+  handler: async (ctx, { session, digest: confirmation, confirm, deleting }) => {
+    const account = await signedIn(ctx.db, session, "fresh");
+    if (!account || account.deleting) return null;
     const now = Date.now();
     if (!confirm) {
       const expiresAt = now + resetMs;
-      await db.patch(account._id, { reset: { digest: confirmation, expiresAt } });
+      await ctx.db.patch(account._id, {
+        reset: { digest: confirmation, expiresAt, ...(deleting && { purpose: "delete" as const }) },
+      });
       return expiresAt;
     }
-    if (account.reset?.digest !== confirmation || account.reset.expiresAt <= now) return null;
-    const rows = accountRows(db, account.accountId);
-    for (const table of [rows.devices, rows.listeners, rows.pairings]) await remove(db, table());
-    const generation = account.generation + 1;
-    await db.patch(account._id, {
-      generation,
-      kit: undefined,
-      keyring: undefined,
-      profile: undefined,
-      rotate: undefined,
-      reset: undefined,
-      erasing: true,
-    });
-    await scheduler.runAfter(0, internal.vault.erase, { accountId: account.accountId, generation });
-    return generation;
+    const pending = account.reset;
+    if (pending?.digest !== confirmation || pending.expiresAt <= now || (pending.purpose === "delete") !== deleting)
+      return null;
+    await startOver(ctx, account, deleting);
+    return account.generation + 1;
   },
 });
 
 const batch = 64;
 
-// The resumable erasure path: delete the account's encrypted records in
-// bounded passes, then release their usage. Retired bytes count against
-// capacity until they are physically gone. Each pass is bound to the
+// The resumable erasure path: delete the account's encrypted records and
+// files in bounded passes, then release their usage. Retired bytes count
+// against capacity until they are physically gone. Each pass is bound to the
 // generation that started it, so a pass left over from an earlier reset
-// never touches a later one or a vault claimed since.
+// never touches a later one or a vault claimed since. A deleted account's
+// row goes with the last pass; its fence stays.
 export const erase = internalMutation({
   args: { accountId: v.string(), generation: v.number() },
   returns: v.null(),
   handler: async ({ db, scheduler }, { accountId, generation }): Promise<null> => {
     const account = await findAccount(db, accountId);
     if (!account?.erasing || account.generation !== generation) return null;
+    const files = await db
+      .query("files")
+      .withIndex("by_file", (q) => q.eq("accountId", accountId))
+      .take(4);
+    for (const file of files) await retire(db, file, Date.now());
+    if (files.length === 4) {
+      await scheduler.runAfter(0, internal.vault.erase, { accountId, generation });
+      return null;
+    }
     const scans = [
       () =>
         db
@@ -277,7 +325,13 @@ export const erase = internalMutation({
       }
     }
     await adjustUsage(db, accountId, -account.usedBytes, -(account.reservedBytes ?? 0), -(account.receiptSlots ?? 0));
-    await db.patch(account._id, { head: undefined, floor: undefined, erasing: undefined });
+    if (!account.deleting) {
+      await db.patch(account._id, { head: undefined, floor: undefined, fileBytes: undefined, erasing: undefined });
+      return null;
+    }
+    await db.delete(account._id);
+    const capacity = (await db.query("capacity").unique())!;
+    await db.patch(capacity._id, { accounts: capacity.accounts - 1 });
     return null;
   },
 });
@@ -432,6 +486,7 @@ export const replaceKit = mutation({
     const auth = await authenticate(db, args);
     if (!auth || !validKit(next, auth.account.kit)) return false;
     await db.patch(auth.account._id, { kit: { ...next, confirmed: false } });
+    await fence(db, "kit", args.accountId);
     return true;
   },
 });
@@ -485,6 +540,7 @@ export const rotate = mutation({
     await remove(db, rows.pairings());
     await remove(db, rows.listeners());
     await db.patch(auth.account._id, { generation, kit: { ...next, confirmed: false }, keyring, rotate: undefined });
+    await fence(db, "kit", args.accountId);
     return generation;
   },
 });
@@ -536,6 +592,8 @@ export const vaultPaths = [
   "devices/revoke",
   "reset/begin",
   "reset/finish",
+  "delete/begin",
+  "delete/finish",
 ];
 
 // Management-session routes. Returns null for a malformed or refused request;
@@ -583,16 +641,23 @@ export async function vaultRoute(ctx: ActionCtx, path: string, body: Body, token
       return result ? Response.json({}) : null;
     }
     case "reset/begin":
-    case "reset/finish": {
+    case "reset/finish":
+    case "delete/begin":
+    case "delete/finish": {
       const { confirmation, ...extra } = rest;
-      const confirm = path === "reset/finish";
+      const confirm = path.endsWith("/finish");
       if (
         Object.keys(extra).length ||
         (confirm ? typeof confirmation !== "string" || !id.test(confirmation) : confirmation !== undefined)
       )
         return null;
       const issued = confirm ? (confirmation as string) : random();
-      const result = await ctx.runMutation(internal.vault.reset, { session, digest: await digest(issued), confirm });
+      const result = await ctx.runMutation(internal.vault.reset, {
+        session,
+        digest: await digest(issued),
+        confirm,
+        deleting: path.startsWith("delete/"),
+      });
       if (result === null) return null;
       return Response.json(confirm ? {} : { confirmation: issued, expiresAt: result });
     }

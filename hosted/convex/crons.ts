@@ -5,4 +5,5 @@ const crons = cronJobs();
 crons.interval("expire account state", { minutes: 1 }, internal.accounts.sweep, {});
 crons.interval("discard expired listeners and frames", { seconds: 30 }, internal.live.sweep, {});
 crons.interval("reclaim superseded snapshot layers", { minutes: 1 }, internal.sync.sweep, {});
+crons.interval("expire uploads and points, and remove retired bytes", { minutes: 1 }, internal.points.sweep, {});
 export default crons;

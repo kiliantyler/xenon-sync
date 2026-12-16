@@ -202,6 +202,8 @@ test.each(["qr", "manual"])(
       kit: "unconfirmed",
       deviceLimit: 8,
       remainingBytes: expect.any(Number),
+      restorePoints: 0,
+      remainingPointBytes: expect.any(Number),
       email: false,
     });
   },

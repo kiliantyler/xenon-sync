@@ -984,7 +984,16 @@ erasure. Erasure deletes the account's operations, receipts, object
 ledgers, snapshots, earlier layers and charges in bounded, resumable
 passes bound to the reset's generation. Their usage stays charged until the
 last pass releases it and resets the cursor. The vault cannot be claimed again before then.
-Planned account deletion reuses this erasure.
+Erasure also retires restore points and stages and queues their stored bytes
+for removal, retried until gone.
+
+Deletion needs the same fresh proof and its own confirmation, which cannot
+start a reset. In one transaction it also ends every session and removes the
+passkeys and email lookup, then runs the same erasure, whose last pass
+removes the account. A deletion, reset, device removal and kit replacement
+each leave a fence: the account or device ID, kept until the last operator
+backup that predates it expires. Restoring such a backup reapplies them
+([deployment](deployment.md#incidents-and-restore)).
 
 ### 10.2 Changes of trust
 
