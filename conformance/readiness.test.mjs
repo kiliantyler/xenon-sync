@@ -12,17 +12,19 @@ const server = { apiVersion: "v1", protocolVersion: 1, minimumSupportedProtocolV
 // Evidence for one revision on which everything passed.
 function ready() {
   const ids = [...manifest.clientChecks, ...manifest.guideChecks];
+  const configurations = [
+    { id: "hosted", suites: { protocol: { a: "passed", b: "declared" }, migration: { c: "declared" } } },
+    { id: "sqlite-s3", suites: { protocol: { a: "passed", b: "declared" }, migration: { c: "passed" } } },
+  ];
   return {
     manifest,
-    expected: ["hosted", "sqlite-s3"],
+    // What the gate expects, as conformance/readiness.mjs derives it from conformance/gate.mjs.
+    expected: structuredClone(configurations),
     revision,
     conformance: {
       schema: 1,
       revision,
-      configurations: [
-        { id: "hosted", suites: { protocol: { a: "passed", b: "declared" }, migration: { c: "declared" } } },
-        { id: "sqlite-s3", suites: { protocol: { a: "passed", b: "declared" }, migration: { c: "passed" } } },
-      ],
+      configurations,
       errors: [],
     },
     guides: Object.keys(manifest.operatorGuides).map((guide) => ({
@@ -114,12 +116,13 @@ test("CI suites that did not pass on the revision are refused", () => {
   ]);
 });
 
-test("a configuration the conformance report leaves out, or reports with no suites, is refused", () => {
+test("a configuration or a trace the conformance report leaves out is refused", () => {
   const evidence = ready();
-  evidence.conformance.configurations = [{ id: "hosted", suites: {} }];
+  evidence.conformance.configurations.pop();
+  delete evidence.conformance.configurations[0].suites.migration;
   assert.deepEqual(check(evidence).errors, [
+    'conformance: hosted migration "c" is not in the report',
     "conformance: missing configuration sqlite-s3",
-    "conformance: hosted did not pass",
   ]);
 });
 

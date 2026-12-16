@@ -197,7 +197,8 @@ class Device {
       async closed(timeoutMs = 10_000) {
         try {
           return (await this.next("closed", timeoutMs)) === null;
-        } catch {
+        } catch (error) {
+          if (malformed) throw error;
           return false;
         }
       },

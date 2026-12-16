@@ -11,6 +11,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { check as gate, loadFixtures } from "./gate.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -29,9 +30,19 @@ export function check({ manifest, expected, revision, conformance, guides, ci, v
     if (!conformance.configurations?.length) errors.push("conformance: no configuration reported");
   }
   const reported = conformance?.configurations ?? [];
+  // Every configuration, suite and trace the gate expects must be in the report, whatever its result.
   if (conformance)
-    for (const id of expected)
-      if (!reported.some((config) => config.id === id)) errors.push(`conformance: missing configuration ${id}`);
+    for (const want of expected) {
+      const got = reported.find((config) => config.id === want.id);
+      if (!got) {
+        errors.push(`conformance: missing configuration ${want.id}`);
+        continue;
+      }
+      for (const [suite, traces] of Object.entries(want.suites))
+        for (const trace of Object.keys(traces))
+          if (!(trace in (got.suites?.[suite] ?? {})))
+            errors.push(`conformance: ${want.id} ${suite} "${trace}" is not in the report`);
+    }
   const configurations = reported.map((config) => {
     const results = Object.values(config.suites ?? {}).flatMap(Object.values);
     const passed = results.length > 0 && results.every((result) => result === "passed" || result === "declared");
@@ -143,7 +154,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } catch {}
   const report = check({
     manifest: JSON.parse(readFileSync(join(root, "conformance/readiness.json"), "utf8")),
-    expected: JSON.parse(readFileSync(join(root, "conformance/profiles.json"), "utf8")).configurations.map((c) => c.id),
+    expected: (() => {
+      // The gate with no outcomes lists every trace each configuration must report.
+      const profiles = JSON.parse(readFileSync(join(root, "conformance/profiles.json"), "utf8"));
+      return gate({ manifest: profiles, fixtures: loadFixtures(profiles), outcomes: [] }).configurations;
+    })(),
     revision: values.revision,
     conformance: read(values.conformance),
     guides: files.map((f) => read(join(values.operators, f))).filter(Boolean),
