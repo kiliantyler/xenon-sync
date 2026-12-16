@@ -608,6 +608,67 @@ async fn a_transfer_that_hangs_is_dropped_at_its_deadline(pool: PgPool) {
     assert_eq!(adapter.run(&step("stored")).await, 0);
 }
 
+/// A reservation lasts its full lifetime from the moment it is recorded,
+/// however long its transaction waited for the account lock first: the
+/// transfer deadline relies on that margin.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_reservation_counts_its_lifetime_from_when_it_is_recorded(pool: PgPool) {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let mut adapter = Adapter::new(pool.clone(), Some(store.clone()), &fixture, 154).await;
+    // A failed transfer leaves its reservation in place to read back.
+    store.fail_stage.store(true, Ordering::SeqCst);
+    let owner = sqlx::query_scalar!("SELECT id FROM users WHERE email = $1", OWNER)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // The account lock `stage_file` takes before it records the reservation.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))")
+        .bind(owner.to_string())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let release = async {
+        loop {
+            let waiting = sqlx::query_scalar!(
+                r#"SELECT EXISTS(SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                                 WHERE d.datname = current_database()
+                                   AND l.locktype = 'advisory' AND NOT l.granted) AS "waiting!""#
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let released_at = sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "at!""#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        holder.commit().await.unwrap();
+        released_at
+    };
+    let upload = json!({ "action": "upload", "file": "a" });
+    let (outcome, released_at) = tokio::join!(adapter.run(&upload), release);
+    assert_eq!(outcome, "interrupted");
+
+    let expires_at = sqlx::query_scalar!(
+        "SELECT expires_at FROM unreferenced_files WHERE user_id = $1",
+        owner
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        expires_at >= released_at + chrono::Duration::hours(1),
+        "the reservation expires at {expires_at}, less than an hour after the lock was released at {released_at}"
+    );
+}
+
 /// The grant is checked again where the point commits, so a device revoked
 /// while its bytes were in transit publishes nothing.
 #[sqlx::test(migrations = "./migrations")]
