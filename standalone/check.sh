@@ -38,6 +38,7 @@ cleanup() {
     compose down -v --remove-orphans >/dev/null 2>&1 || true
     restore down -v --remove-orphans >/dev/null 2>&1 || true
     docker volume rm "$spare" >/dev/null 2>&1 || true
+    [ ! -d "$work/xenon-sync-backup" ] || owner "$work/xenon-sync-backup" "$(id -u):$(id -g)" || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -46,6 +47,10 @@ pass() { echo "PASS  $*"; }
 die() {
     echo "FAIL  $*" >&2
     exit 1
+}
+# Gives a host directory to an owner, as `sudo chown -R` would on a Linux host.
+owner() {
+    docker run --rm --user 0 -v "$1:/target" --entrypoint chown "$image" -R "$2" /target
 }
 # Runs the image as root on a volume, to set up or inspect it.
 as_root() {
@@ -185,6 +190,8 @@ compose cp xenon-sync:/data/files "$work/xenon-sync-backup/"
 backup=$(cd "$work/xenon-sync-backup/backups" && ls -- *-manual.sqlite.zst.age)
 echo '{"erasedAccounts":[],"revokedDevices":[],"retiredPasswords":[],"retiredRecoveryCodes":[]}' \
     >"$work/xenon-sync-backup/recovery.json"
+# The guide's ownership step: the image's user reads the copy through a read-only mount.
+owner "$work/xenon-sync-backup" 10001:10001
 # A second project, whose volume does not exist yet.
 (
     cd "$work"
