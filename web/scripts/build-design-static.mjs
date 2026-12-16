@@ -8,6 +8,24 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = resolve(__dirname, "..");
 const DEFAULT_OUT_DIR = join(WEB_DIR, "dist-design-static", "vendor", "xenon-design");
 const OWNED_ENTRIES = ["styles", "assets", "NOTICE.md", "manifest.json"];
+const PIN_PATTERN = /^\s*"@xenonbrowser\/design":\s*"([^"]+)"\s*$/m;
+const COMMIT_SPECIFIER = /^github:xenonbrowser\/design#([0-9a-f]{40})$/;
+
+/**
+ * The workspace's one `@xenonbrowser/design` pin, from the catalog in `pnpm-workspace.yaml` that every consumer names
+ * as `catalog:`: the full source commit of a design release. A Git pin's package.json keeps the version committed in
+ * the design repository, which can trail the release tag, so the commit, not that version, names the revision.
+ */
+export function readDesignPin(root = resolve(WEB_DIR, "..")) {
+  const specifier = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").match(PIN_PATTERN)?.[1] ?? "";
+  const commit = specifier.match(COMMIT_SPECIFIER)?.[1];
+  if (!commit) {
+    throw new Error(
+      `pnpm-workspace.yaml must pin @xenonbrowser/design to github:xenonbrowser/design#<40-character release commit>, found "${specifier}".`,
+    );
+  }
+  return { specifier, commit };
+}
 
 function walkFiles(dir, prefix = "") {
   const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -101,7 +119,7 @@ export function buildDesignStatic({ outDir = DEFAULT_OUT_DIR } = {}) {
 
   const manifest = {
     packageName: pkg.name,
-    packageVersion: pkg.version,
+    packageCommit: readDesignPin().commit,
     files,
   };
   writeFileSync(join(targetDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -122,6 +140,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const result = buildDesignStatic({ outDir });
   const relOut = relative(process.cwd(), result.outDir) || result.outDir;
   console.log(
-    `Exported ${result.manifest.packageName}@${result.manifest.packageVersion} static entry to ${relOut} (${Object.keys(result.manifest.files).length} files)`,
+    `Exported ${result.manifest.packageName}#${result.manifest.packageCommit} static entry to ${relOut} (${Object.keys(result.manifest.files).length} files)`,
   );
 }

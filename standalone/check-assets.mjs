@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { readDesignPin } from "../web/scripts/build-design-static.mjs";
 
 const [origin, shots] = process.argv.slice(2);
 const root = resolve(import.meta.dirname, "..");
@@ -58,11 +59,9 @@ try {
 }
 
 const manifest = await (await fetch(`${origin}/vendor/xenon-design/manifest.json`)).json();
-const pin = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").match(
-  /^\s*"@xenonbrowser\/design":\s*"([^"]+)"/m,
-)[1];
-if (manifest.packageVersion !== pin) {
-  failures.push(`design manifest ${manifest.packageVersion}, workspace pin ${pin}`);
+const { commit } = readDesignPin(root);
+if (manifest.packageCommit !== commit) {
+  failures.push(`design manifest ${manifest.packageCommit}, workspace pin ${commit}`);
 }
 for (const [file, digest] of Object.entries(manifest.files)) {
   const bytes = Buffer.from(await (await fetch(`${origin}/vendor/xenon-design/${file}`)).arrayBuffer());

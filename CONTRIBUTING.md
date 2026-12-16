@@ -205,6 +205,37 @@ The dev server does not proxy `/api` for you: either serve the dashboard from
 the Compose stack (`docker compose up --build`) or set `VITE_API_BASE_URL` to
 the server's address and add that origin to the server's `CORS_ALLOWED_ORIGINS`.
 
+### Design updates
+
+The dashboard, the Xenon Account portal and the status page share one
+`@xenonbrowser/design` pin: the `catalog:` entry in
+[`pnpm-workspace.yaml`](pnpm-workspace.yaml), set to the full source commit of a
+published design release. A later workspace package joins it by naming
+`"@xenonbrowser/design": "catalog:"`. Dependabot skips this package; one command
+proposes its updates:
+
+```bash
+pnpm --dir web run design:update          # report the newest stable release (exit 1 when newer)
+pnpm --dir web run design:update --write  # pin it, regenerate pnpm-lock.yaml, print the PR body
+```
+
+`--write` selects the newest stable release with the design package's shared
+update-proposal check, never a draft or prerelease, and stops on duplicate,
+conflicting or moved release mappings or a release manifest that names another
+commit. It pins the release's commit, runs `pnpm install` and checks the pin,
+the lockfile and each consumer's installed files against the release with the
+same check, putting both files back if any of them disagree. `--releases <file>`
+reads a reviewed release list instead of GitHub.
+
+Open the result as a pull request under your own account with the printed
+body. It changes only `pnpm-workspace.yaml` and `pnpm-lock.yaml`, so CI runs the
+web, hosted, extension and js suites and not the server. Before merging, attach
+the `design:check` screenshots and run the single-container image check
+(`docker buildx bake`, then `standalone/check.sh`). Never merge a visual change
+without that review. To hold an update, close its pull request; to roll one
+back, revert its merge commit. Other design consumers update and roll back on
+their own.
+
 ## Checks CI runs
 
 Every pull request, every push to `main` and every manual run runs
@@ -223,10 +254,12 @@ that reruns it reruns both. Only the suites a change reaches run; a path no rule
 and a manual run, run them all. Each pull request uses its full diff from
 the merge base. A documentation-only push to a PR that already changes
 `server/Cargo.toml` still selects the server suite. Dependabot follows the
-same rules. The root package manifest, pnpm lockfile, workspace configuration
-and Node version select all six suites because the server test rules also
-use the pinned Node toolchain. `third-party-licenses.ts` selects the two
-clients and `js`. `server/Cargo.lock` selects only `server`.
+same rules. The root package manifest and Node version select all six suites
+because the server test rules also use the pinned Node toolchain. The pnpm
+lockfile and workspace configuration select `extension`, `web`, `hosted` and
+`js` but not `server` or `conformance`, so a design update does not run the
+Rust tests. `third-party-licenses.ts` selects the two clients and `js`.
+`server/Cargo.lock` selects only `server`.
 
 Merging to `main` requires signed commits, resolved conversations and green
 `CI Gate` and `release-freeze` checks. CI Gate checks every

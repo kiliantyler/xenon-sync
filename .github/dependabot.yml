@@ -21,6 +21,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Pinned to a design release's source commit, which Dependabot would move
+      # to other commits. `pnpm --dir web run design:update` proposes its
+      # releases (CONTRIBUTING.md, "Design updates").
+      - dependency-name: "@xenonbrowser/design"
   - package-ecosystem: cargo
     directory: /server
     schedule:

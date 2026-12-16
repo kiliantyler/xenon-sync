@@ -2,9 +2,11 @@ packages:
   - extension
   - web
   - hosted
+# Every workspace package that uses Xenon Design names `catalog:`, so they all
+# resolve this one pin: the full source commit of a published design release.
+# `pnpm --dir web run design:update` proposes newer releases (CONTRIBUTING.md,
+# "Design updates"); Dependabot leaves this package alone.
 catalog:
-  "@xenonbrowser/design": "0.2.0"
+  "@xenonbrowser/design": "github:xenonbrowser/design#9f1141715734e11415ed23551c77d0624c65530c"
 allowBuilds:
   esbuild: false
-minimumReleaseAgeExclude:
-  - "@xenonbrowser/design@0.2.0"

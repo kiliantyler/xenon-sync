@@ -6,10 +6,8 @@
 
 FROM web-builder AS design
 # The pinned Xenon Design styles, assets and notices, with a manifest of
-# their hashes. The image refuses a manifest that differs from the workspace pin.
-RUN pnpm --dir web run design:static -- --out /build/design \
-    && pin=$(sed -n 's/^ *"@xenonbrowser\/design": *"\(.*\)"$/\1/p' pnpm-workspace.yaml) \
-    && node -e 'const m = require("/build/design/manifest.json"); if (m.packageVersion !== process.argv[1]) { console.error(`design manifest ${m.packageVersion} differs from the workspace pin ${process.argv[1]}`); process.exit(1); }' "$pin"
+# their hashes and the workspace pin's release commit.
+RUN pnpm --dir web run design:static -- --out /build/design
 
 FROM server
 

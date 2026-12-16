@@ -184,8 +184,8 @@ settings:
 catalogs:
   default:
     '@xenonbrowser/design':
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: github:xenonbrowser/design#9f1141715734e11415ed23551c77d0624c65530c
+      version: https://codeload.github.com/xenonbrowser/design/tar.gz/9f1141715734e11415ed23551c77d0624c65530c
 
 importers:
 
@@ -279,7 +279,7 @@ importers:
         version: 3.15.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@xenonbrowser/design':
         specifier: 'catalog:'
-        version: 0.2.0
+        version: https://codeload.github.com/xenonbrowser/design/tar.gz/9f1141715734e11415ed23551c77d0624c65530c
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2370,8 +2370,9 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@xenonbrowser/design@0.2.0':
-    resolution: {integrity: sha512-yY7vfaAhOsBNCgJ1NTtT01Fsd0SY803N7FbT24I2WmuRgWfNFd4PPEw4i61cz57fAYtQkqitlFEfNtjG2d3IIA==}
+  '@xenonbrowser/design@https://codeload.github.com/xenonbrowser/design/tar.gz/9f1141715734e11415ed23551c77d0624c65530c':
+    resolution: {gitHosted: true, integrity: sha512-2N6uaZ2ej5bCIIKFDbXOfeczjCmzFrtvzRB4aSa0cLsAYFsEkW5RpPx7jLh811uwy6x2gGRxOauVLyIxallESw==, tarball: https://codeload.github.com/xenonbrowser/design/tar.gz/9f1141715734e11415ed23551c77d0624c65530c}
+    version: 0.1.0
 
   ajv-formats@2.1.1:
     resolution: {integrity: sha512-Wx0Kx52hxE7C18hkMEggYlEifqWZtYaRgouJor+WMdPnQyEK13vgEWyVNup7SoeeoLMsr4kf5h6dOW11I15MUA==}
@@ -5604,7 +5605,7 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@xenonbrowser/design@0.2.0': {}
+  '@xenonbrowser/design@https://codeload.github.com/xenonbrowser/design/tar.gz/9f1141715734e11415ed23551c77d0624c65530c': {}
 
   ajv-formats@2.1.1:
     dependencies:
