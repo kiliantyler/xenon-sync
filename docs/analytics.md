@@ -25,12 +25,18 @@ lists aggregates among the data the service keeps.
   name, a UTC day and a running total. Nothing else: no account, device,
   request, address, network address or precise time.
 - **Gauges at day close.** Account totals, the connected-device distribution
-  and storage are measured once when a closed day is sealed for export, about
-  an hour after midnight UTC, and stored with that day's counters.
+  and storage describe the moment a closed day is sealed for export. With
+  export on, that is about an hour after midnight UTC. A day sealed more than
+  six hours after it closed (export was off, or an earlier day's send kept
+  failing) carries its counters but no gauges, so current values never pose
+  as an earlier day's. Days left unsealed for 14 days are discarded.
 - **Strict schema before export.** The report is built only from names in
-  the dictionary below. Every value is an integer. Byte totals are reported in
-  whole MiB. A value below 10 is left out, and a day is not reported at all
-  while the deployment has fewer than 10 accounts. A last check refuses the
+  the dictionary below. Every value is rounded down to a multiple of 10, byte
+  totals after conversion to whole MiB, and a value that rounds to zero is
+  left out. Rounding hides small values and the small differences between
+  related ones, such as all accounts and accounts with email. A day is not
+  reported if the deployment had fewer than 10 accounts when it was sealed,
+  and nothing is sent while it has fewer than 10 now. A last check refuses the
   whole report if any field falls outside the schema; nothing is sent.
 - **One event per day.** The hourly export sends each closed day as one
   `xenon_sync_daily_totals` event with the fixed distinct ID
@@ -75,8 +81,8 @@ repository does not change a live project:
 
 Counters are totals for one UTC day. Gauges are measured when the day is
 sealed. The unit says what was counted: an account, a device, a request, an
-operation the service performed or refused, a restore point, a Send Tab
-frame, a receipt slot, a minute or a MiB. None counts people.
+operation the service performed or refused, a restore point, a receipt
+slot, a minute or a MiB. None counts people.
 
 ### Accounts and sign-in
 
@@ -106,7 +112,7 @@ frame, a receipt slot, a minute or a MiB. None counts people.
 | `pairing.approved` | counter | operations | Requests approved by a trusted device. |
 | `pairing.denied` | counter | operations | Requests denied by a trusted device. |
 | `pairing.collected` | counter | operations | Approved requests collected, each enrolling a device. |
-| `pairing.expired` | counter | operations | Requests voided by expiry, a changed generation or a revoked approver. |
+| `pairing.expired` | counter | operations | Requests that ended unused: removed at expiry, voided by a revoked approver, or by a new generation (key rotation, reset or deletion). A denied request counts only as denied. Each counts once. |
 | `recovery.released` | counter | operations | Recovery kit wraps released to a matching proof. |
 | `recovery.completed` | counter | operations | Recoveries that enrolled a device and replaced the kit. |
 | `recovery.refused` | counter | operations | Recovery proofs that did not match the current kit. |
@@ -114,7 +120,7 @@ frame, a receipt slot, a minute or a MiB. None counts people.
 | `kits.replaced` | counter | operations | Kits replaced from an installed client. |
 | `accounts.devices.0`, `accounts.devices.1`, `accounts.devices.2`, `accounts.devices.3_4`, `accounts.devices.5_8`, `accounts.devices.9_plus` | gauge | accounts | Connected-device distribution: accounts by enrolled device count. |
 
-### Replication and Send Tab
+### Replication
 
 Operation categories are the four collections the service already sees in
 clear text. Object content, titles and URLs stay encrypted.
@@ -125,9 +131,6 @@ clear text. Object content, titles and URLs stay encrypted.
 | `operations.duplicate` | counter | operations | Exact retries of accepted operations, answered from their receipt. |
 | `operations.rejected.<reason>` | counter | operations | Refused operations by protocol reason, one name each: `operations.rejected.unsupported_collection`, `operations.rejected.invalid_operation`, `operations.rejected.invalid_revision`, `operations.rejected.invalid_envelope`, `operations.rejected.operation_conflict`, `operations.rejected.sequence_retired`, `operations.rejected.sequence_out_of_order`, `operations.rejected.rotation_required`, `operations.rejected.batch_blocked`, `operations.rejected.invalid_owner`, `operations.rejected.revision_conflict`, `operations.rejected.cursor_exhausted`, `operations.rejected.restore_required`, `operations.rejected.storage_quota_exceeded`. |
 | `operations.upload_mib` | counter | MiB | Encrypted envelope bytes of accepted operations. |
-| `sendtab.delivered` | counter | frames | Send Tab frames handed to a live listener. |
-| `sendtab.unavailable` | counter | frames | Frames refused because the target was not listening or busy. |
-| `sendtab.refused` | counter | frames | Frames refused for access, validation or a pending rotation. |
 
 ### Restore points, storage and transfer
 
@@ -170,8 +173,8 @@ class: `ok` (2xx), `denied` (401), `limited` (429), `unavailable` (503),
 
 Create each insight in the dedicated project as a Trends insight on the
 `xenon_sync_daily_totals` event, aggregated by **property value sum**,
-interval **day**. A missing property means zero or a suppressed value
-below 10.
+interval **day**. Values are multiples of 10 rounded down; a missing
+property means a value below 10.
 
 | Dashboard | Insight | Properties |
 | --- | --- | --- |
@@ -180,7 +183,6 @@ below 10.
 | Adoption | Connected devices | `accounts.devices.0` through `accounts.devices.9_plus`, as a stacked bar |
 | Adoption | Sign-in by method | `sessions.passkey`, `sessions.email` |
 | Feature usage | Operations by collection | `operations.accepted.bookmarks`, `operations.accepted.tabs`, `operations.accepted.settings`, `operations.accepted.rules` |
-| Feature usage | Send Tab | `sendtab.delivered`, `sendtab.unavailable`, `sendtab.refused` |
 | Feature usage | Restore points | `points.published.*`, `points.restored` |
 | Feature usage | Pairing and recovery | `pairing.requested`, `pairing.collected`, `pairing.denied`, `pairing.expired`, `recovery.completed`, `recovery.refused` |
 | Reliability | Request outcomes | `requests.<route>.ok` against `denied`, `refused`, `unavailable` and `failed` for the same route |
@@ -203,6 +205,8 @@ project has no people, sessions or event sequences to build them from.
 - **Anything inside the encryption.** Bookmark, tab, setting and ruleset
   content, which features a ruleset uses, restore point contents and
   bookmark counts, account nicknames and device labels.
+- **Send Tab.** [Encryption §10.4](encryption.md#hosted-account-implementation)
+  rules out analytics for live Send Tab, so frames are not counted at all.
 - **Queries.** Convex queries cannot write, so reads are not counted: change
   feeds, snapshots, user export pages, vault state, pending pairings, usage
   and the version offer. Use the Convex dashboard for their volume.
@@ -213,8 +217,8 @@ project has no people, sessions or event sequences to build them from.
   flood of refused requests cannot add writes.
 - **External availability.** The heartbeat shows the scheduler ran. Whether
   clients could reach the service belongs to the public status page.
-- **Small numbers.** Values below 10, and every value while the deployment
-  has fewer than 10 accounts.
+- **Exact or small numbers.** Values are rounded down to tens, and nothing
+  is sent while the deployment has fewer than 10 accounts.
 
 ## Testing
 

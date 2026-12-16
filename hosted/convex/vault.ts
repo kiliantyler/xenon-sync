@@ -94,6 +94,15 @@ function undecided(row: Doc<"pairings"> | null, { accountId, generation }: { acc
   );
 }
 
+// A new generation voids every request still open. A denied one was
+// already counted as denied; the rest end unused.
+async function voidPairings(db: DatabaseWriter, rows: ReturnType<typeof accountRows>) {
+  for (const row of await rows.pairings()) {
+    if (!row.denied) await count(db, "pairing.expired");
+    await db.delete(row._id);
+  }
+}
+
 // Removing a device ends its grant, live channel and uncollected approvals at
 // once, and blocks new writes until a remaining client installs a fresh root.
 export async function revokeDevice(db: DatabaseWriter, account: Doc<"accounts">, deviceId: string) {
@@ -214,7 +223,8 @@ export const dismiss = internalMutation({
 export async function startOver({ db, scheduler }: MutationCtx, account: Doc<"accounts">, deleting = false) {
   const { accountId } = account;
   const rows = accountRows(db, accountId);
-  for (const table of [rows.devices, rows.listeners, rows.pairings]) await remove(db, table());
+  for (const table of [rows.devices, rows.listeners]) await remove(db, table());
+  await voidPairings(db, rows);
   if (deleting) {
     await remove(
       db,
@@ -557,7 +567,7 @@ export const rotate = mutation({
       if (rekey && remaining.includes(row)) await db.patch(row._id, { generation, rekey, expiresAt });
       else await db.delete(row._id);
     }
-    await remove(db, rows.pairings());
+    await voidPairings(db, rows);
     await remove(db, rows.listeners());
     await db.patch(auth.account._id, { generation, kit: { ...next, confirmed: false }, keyring, rotate: undefined });
     await fence(db, "kit", args.accountId);

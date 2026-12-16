@@ -1,8 +1,7 @@
 import { v, type ObjectType } from "convex/values";
-import { internalMutation, mutation, query, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
+import { internalMutation, mutation, query, type DatabaseReader } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { activeGrant, authenticate, findDevice } from "./access";
-import { count } from "./metrics";
 import { uuid, validEnvelope } from "./policy";
 import { proof, envelope, frame } from "./schema";
 
@@ -86,38 +85,30 @@ export const watch = query({
   },
 });
 
-const sendArgs = { ...proof, target: v.string(), id: v.string(), envelope };
-
-async function deliver(db: DatabaseWriter, { target, id, envelope, ...args }: ObjectType<typeof sendArgs>) {
-  const auth = await authenticate(db, args);
-  if (!auth || target === args.deviceId || !uuid.test(target) || !uuid.test(id) || !validEnvelope(envelope, 8192))
-    return "denied" as const;
-  const receiver = await findDevice(db, { accountId: args.accountId, deviceId: target });
-  if (!activeGrant(receiver, args.generation)) return "denied" as const;
-  // Encryption §10.2: no new content under a root a removed device still holds.
-  if (auth.account.rotate) return "rotation_required" as const;
-  const row = await channel(db, args.accountId, target);
-  if (!row || !active(row, receiver) || (await pending(db, row))) return "unavailable" as const;
-  await db.patch(row._id, {
-    frame: { id, fromDeviceId: args.deviceId, envelope },
-    sender: auth.device._id,
-    frameExpiry: Math.min(Date.now() + lease, auth.device.expiresAt, receiver.expiresAt),
-  });
-  return "delivered" as const;
-}
-
 export const send = mutation({
-  args: sendArgs,
+  args: { ...proof, target: v.string(), id: v.string(), envelope },
   returns: v.union(
     v.literal("denied"),
     v.literal("unavailable"),
     v.literal("delivered"),
     v.literal("rotation_required"),
   ),
-  handler: async ({ db }, args) => {
-    const result = await deliver(db, args);
-    await count(db, "sendtab." + (result === "delivered" || result === "unavailable" ? result : "refused"));
-    return result;
+  handler: async ({ db }, { target, id, envelope, ...args }) => {
+    const auth = await authenticate(db, args);
+    if (!auth || target === args.deviceId || !uuid.test(target) || !uuid.test(id) || !validEnvelope(envelope, 8192))
+      return "denied" as const;
+    const receiver = await findDevice(db, { accountId: args.accountId, deviceId: target });
+    if (!activeGrant(receiver, args.generation)) return "denied" as const;
+    // Encryption §10.2: no new content under a root a removed device still holds.
+    if (auth.account.rotate) return "rotation_required" as const;
+    const row = await channel(db, args.accountId, target);
+    if (!row || !active(row, receiver) || (await pending(db, row))) return "unavailable" as const;
+    await db.patch(row._id, {
+      frame: { id, fromDeviceId: args.deviceId, envelope },
+      sender: auth.device._id,
+      frameExpiry: Math.min(Date.now() + lease, auth.device.expiresAt, receiver.expiresAt),
+    });
+    return "delivered" as const;
   },
 });
 

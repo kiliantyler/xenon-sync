@@ -5,6 +5,7 @@ import {
   internalMutation,
   internalQuery,
   type ActionCtx,
+  type DatabaseReader,
   type DatabaseWriter,
 } from "./_generated/server";
 import { deviceCount } from "./access";
@@ -18,6 +19,8 @@ import { collection, pointKind } from "./schema";
 // exist; no row holds an account, device, request, address or exact time.
 const dayMs = 86_400_000;
 const graceMs = 3_600_000;
+// Gauges describe a day only when measured this soon after it closes.
+const gaugeMs = 6 * 3_600_000;
 const keepMs = 14 * dayMs;
 // Every exported value, and the day's account total, must reach this.
 export const minimum = 10;
@@ -57,17 +60,7 @@ const bands = [
 ] as const;
 const pointRefusals = ["restore_point_recent", "restore_point_limit", "upload_pending", "storage_quota_exceeded"];
 
-type Unit =
-  | "accounts"
-  | "devices"
-  | "sessions"
-  | "operations"
-  | "requests"
-  | "frames"
-  | "points"
-  | "slots"
-  | "minutes"
-  | "MiB";
+type Unit = "accounts" | "devices" | "sessions" | "operations" | "requests" | "points" | "slots" | "minutes" | "MiB";
 const each = (prefix: string, labels: readonly string[], unit: Unit) =>
   labels.map((label) => [prefix + "." + label, unit] as const);
 const route = (path: string) => path.replace("/", "_");
@@ -96,7 +89,6 @@ export const dictionary = new Map<string, Unit>([
   ["operations.duplicate", "operations"],
   ...each("operations.rejected", rejections, "operations"),
   ["operations.upload_mib", "MiB"],
-  ...each("sendtab", ["delivered", "unavailable", "refused"], "frames"),
   ...each(
     "points.published",
     pointKind.members.map((m) => m.value),
@@ -192,9 +184,23 @@ export const census = internalQuery({
   },
 });
 
-// Fix a day's gauges once, so every retry of its export is identical.
+// Accounts that exist and are not being deleted, at this moment.
+async function living(db: DatabaseReader) {
+  const capacity = await db.query("capacity").unique();
+  const deleting = (
+    await db
+      .query("accounts")
+      .withIndex("by_erasing", (q) => q.eq("erasing", true))
+      .take(10_000)
+  ).filter((row) => row.deleting).length;
+  return (capacity?.accounts ?? 0) - deleting;
+}
+export const population = internalQuery({ args: {}, returns: v.number(), handler: ({ db }) => living(db) });
+
+// Fix a day's population and gauges once, so every retry of its export is
+// identical. Without timely gauges, a day keeps its counters only.
 export const seal = internalMutation({
-  args: { day: v.number(), gauges: v.record(v.string(), v.number()) },
+  args: { day: v.number(), gauges: v.optional(v.record(v.string(), v.number())) },
   returns: v.null(),
   handler: async ({ db }, { day, gauges }) => {
     if (
@@ -205,13 +211,13 @@ export const seal = internalMutation({
     )
       return null;
     const capacity = await db.query("capacity").unique();
-    const values = {
+    const values = gauges && {
       ...gauges,
       "storage.used_mib": capacity?.usedBytes ?? 0,
       "storage.reserved_mib": capacity?.reservedBytes ?? 0,
       "storage.receipt_slots": capacity?.receiptSlots ?? 0,
     };
-    for (const [name, value] of Object.entries(values)) {
+    for (const [name, value] of Object.entries(values ?? {})) {
       if (!dictionary.has(name) || !Number.isSafeInteger(value) || value <= 0) continue;
       const row = await db
         .query("metrics")
@@ -220,7 +226,7 @@ export const seal = internalMutation({
       if (row) await db.patch(row._id, { value });
       else await db.insert("metrics", { day, name, value });
     }
-    await db.insert("reports", { day });
+    await db.insert("reports", { day, accounts: await living(db) });
     return null;
   },
 });
@@ -232,7 +238,8 @@ export const next = internalQuery({
     v.null(),
     v.object({
       day: v.number(),
-      sealed: v.boolean(),
+      // The population recorded at sealing, once sealed.
+      sealed: v.union(v.null(), v.number()),
       totals: v.array(v.object({ name: v.string(), value: v.number() })),
     }),
   ),
@@ -240,10 +247,13 @@ export const next = internalQuery({
     const first = await db.query("metrics").withIndex("by_day").first();
     if (!first || first.day + dayMs + graceMs > Date.now()) return null;
     const { day } = first;
-    const sealed = !!(await db
-      .query("reports")
-      .withIndex("by_day", (q) => q.eq("day", day))
-      .unique());
+    const sealed =
+      (
+        await db
+          .query("reports")
+          .withIndex("by_day", (q) => q.eq("day", day))
+          .unique()
+      )?.accounts ?? null;
     const rows = await db
       .query("metrics")
       .withIndex("by_day", (q) => q.eq("day", day))
@@ -281,13 +291,15 @@ type Report = {
 const fixed = { $process_person_profile: false, $geoip_disable: true, period: "day" };
 
 // One event per day, named by its day so a resent report replaces itself.
-export async function build(day: number, totals: Array<{ name: string; value: number }>): Promise<Report | null> {
+// Every value is rounded down to a multiple of `minimum`, so neither a small
+// value nor the difference between related ones (accounts and accounts with
+// email, requests and their latency bands) can be read exactly.
+export async function build(day: number, totals: Array<{ name: string; value: number }>): Promise<Report> {
   const sum = new Map(totals.map(({ name, value }) => [name, value]));
-  if ((sum.get("accounts.total") ?? 0) < minimum) return null;
   const properties: Report["properties"] = { ...fixed };
   for (const [name, unit] of dictionary) {
-    const value = Math.floor((sum.get(name) ?? 0) / (unit === "MiB" ? 1024 * 1024 : 1));
-    if (value >= minimum) properties[name] = value;
+    const value = Math.floor((sum.get(name) ?? 0) / (unit === "MiB" ? 1024 * 1024 : 1) / minimum) * minimum;
+    if (value > 0) properties[name] = value;
   }
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(reportEvent + day)));
   const hex = Array.from(hash.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -311,7 +323,11 @@ export function validate(report: Report) {
     Object.entries(report.properties).every(
       ([key, value]) =>
         key in fixed ||
-        (dictionary.has(key) && typeof value === "number" && Number.isSafeInteger(value) && value >= minimum),
+        (dictionary.has(key) &&
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          value >= minimum &&
+          value % minimum === 0),
     );
   if (!valid) throw Error("Invalid analytics report");
 }
@@ -343,22 +359,26 @@ export const report = internalAction({
     for (let pass = 0; pass < 3; pass++) {
       let found = await ctx.runQuery(internal.metrics.next, {});
       if (!found) return null;
-      if (!found.sealed) {
-        const gauges: Record<string, number> = {};
-        for (let cursor: string | null = null; ;) {
+      if (found.sealed === null) {
+        const timely = Date.now() < found.day + dayMs + gaugeMs;
+        const gauges: Record<string, number> | undefined = timely ? {} : undefined;
+        for (let cursor: string | null = null; gauges;) {
           const page: { gauges: Record<string, number>; cursor: string; done: boolean } = await ctx.runQuery(
             internal.metrics.census,
             { cursor },
           );
-          for (const [name, value] of Object.entries(page.gauges)) gauges[name] = (gauges[name] ?? 0) + value;
+          for (const [name, value] of Object.entries(page.gauges)) gauges![name] = (gauges![name] ?? 0) + value;
           if (page.done) break;
           cursor = page.cursor;
         }
         await ctx.runMutation(internal.metrics.seal, { day: found.day, gauges });
         found = (await ctx.runQuery(internal.metrics.next, {}))!;
       }
-      const event = await build(found.day, found.totals);
-      if (event) {
+      // Report nothing for a day sealed with fewer accounts than the
+      // threshold, and send nothing while the deployment has fewer now.
+      if (found.sealed! >= minimum) {
+        if ((await ctx.runQuery(internal.metrics.population, {})) < minimum) return null;
+        const event = await build(found.day, found.totals);
         validate(event);
         const sent = await fetch(target.url, {
           method: "POST",

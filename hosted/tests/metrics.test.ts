@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
@@ -118,14 +118,8 @@ test("the daily report carries the expected totals and nothing that identifies a
   const people = await deployment(t, 10);
   // One rare action, and a stored row outside the dictionary.
   const [{ proof }] = people;
-  expect(
-    await t.mutation(api.live.send, {
-      ...proof,
-      target: proof.deviceId,
-      id: randomUUID(),
-      envelope: bookmark(9).payload,
-    }),
-  ).toBe("denied");
+  const unreadable = { ...bookmark(2), payload: { ...bookmark(2).payload, v: 1 } };
+  expect((await t.mutation(api.sync.append, { ...proof, operations: [unreadable] }))?.rejected).toHaveLength(1);
   await t.run(({ db }) => db.insert("metrics", { day, name: "accounts.created." + proof.accountId, value: 50 }));
   const provider = posthog();
   await report(t);
@@ -203,6 +197,109 @@ test("a report resent after a lost reply counts once", async () => {
   expect([...provider.events.values()].map((event) => event.properties["operations.accepted.bookmarks"])).toEqual([10]);
 });
 
+// An open request and a denied one for the account, as pairing leaves them.
+async function pairings(t: Backend, accountId: string, expiresAt: number) {
+  const request = {
+    accountId,
+    generation: 1,
+    publicKey: "B",
+    deviceKey: "B",
+    verifier: "0",
+    expiresAt,
+  };
+  await t.run(async ({ db }) => {
+    await db.insert("pairings", { ...request, requestId: "unused", deviceId: randomUUID() });
+    await db.insert("pairings", { ...request, requestId: "denied", deviceId: randomUUID(), denied: true });
+  });
+}
+
+test("a pairing request that expires unused counts once, a denied one never as expired", async () => {
+  const t = backend();
+  const { accountId } = await signup(t);
+  await pairings(t, accountId, Date.now() + 1);
+  vi.setSystemTime(Date.now() + 60_000);
+  for (let pass = 0; pass < 2; pass++) await t.mutation(internal.accounts.sweep, {});
+  expect(await t.run(({ db }) => db.query("pairings").collect())).toEqual([]);
+  expect((await totals(t))["pairing.expired"]).toBe(1);
+});
+
+test("a reset voids open pairing requests as expired", async () => {
+  const t = backend();
+  const { accountId, token } = await signup(t);
+  await pairings(t, accountId, Date.now() + 300_000);
+  const { confirmation } = await ok(post(t, "reset/begin", { accountId }, token));
+  expect(await ok(post(t, "reset/finish", { accountId, confirmation }, token))).toEqual({});
+  expect(await t.run(({ db }) => db.query("pairings").collect())).toEqual([]);
+  expect((await totals(t))["pairing.expired"]).toBe(1);
+});
+
+test("an upload stage found expired by the next upload counts as expired", async () => {
+  const t = backend();
+  const [{ proof }] = await deployment(t, 1);
+  const bytes = randomBytes(100);
+  const begin = (id: string) =>
+    t.mutation(api.points.begin, {
+      ...proof,
+      id,
+      kind: "manual",
+      bookmarkCount: 1,
+      encryptionVersion: 1,
+      size: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+  const v7 = () => randomUUID().replace(/^(.{14})./, "$17");
+  expect(await begin(v7())).toMatchObject({ published: false });
+  vi.setSystemTime(Date.now() + 3_600_001);
+  expect(await begin(v7())).toMatchObject({ published: false });
+  expect((await totals(t))["points.stage_expired"]).toBe(1);
+});
+
+test("the admission that fills a rate window counts it once", async () => {
+  vi.stubEnv("XENON_REQUESTS_PER_MINUTE", "1");
+  const t = backend();
+  expect((await post(t, "begin", { purpose: "login" })).status).toBe(200);
+  expect((await totals(t))["requests.limited_minutes"]).toBe(1);
+  expect((await post(t, "begin", { purpose: "login" })).status).toBe(429);
+  expect((await totals(t))["requests.limited_minutes"]).toBe(1);
+});
+
+test("a value close to a related total cannot be read from the report", async () => {
+  const t = backend();
+  const [{ proof }] = await deployment(t, 11);
+  await device(t, proof.accountId);
+  const provider = posthog();
+  await report(t);
+  const { properties } = JSON.parse(provider.bodies[0]).batch[0];
+  // 11 accounts, 10 with one device and 1 with two.
+  expect(properties).toMatchObject({ "accounts.total": 10, "accounts.devices.1": 10, "devices.enrolled": 10 });
+  expect(properties).not.toHaveProperty("accounts.devices.2");
+});
+
+test("a sealed day is not sent once the deployment falls below the threshold", async () => {
+  const t = backend();
+  const [{ proof }] = await deployment(t, 10);
+  const provider = posthog("down");
+  await report(t);
+  await t.run(async ({ db }) => {
+    const row = (await db.query("accounts").collect()).find((a) => a.accountId === proof.accountId)!;
+    await db.patch(row._id, { deleting: true, erasing: true });
+  });
+  await report(t, day + dayMs + 3 * 3_600_000);
+  expect(provider.fetch).toHaveBeenCalledTimes(1);
+  expect((await t.run(({ db }) => db.query("reports").collect())).map((row) => row.day)).toEqual([day]);
+});
+
+test("a day sealed long after it closed reports its counters without gauges", async () => {
+  const t = backend();
+  await deployment(t, 10);
+  const provider = posthog();
+  await report(t, day + 3 * dayMs);
+  const { properties } = JSON.parse(provider.bodies[0]).batch[0];
+  expect(properties).toMatchObject({ "accounts.created": 10, "operations.accepted.bookmarks": 10 });
+  for (const gauge of ["accounts.total", "accounts.without_email", "accounts.devices.1", "storage.receipt_slots"])
+    expect(properties).not.toHaveProperty(gauge);
+});
+
 test("a deployment with fewer accounts than the threshold reports nothing", async () => {
   const t = backend();
   await deployment(t, metrics.minimum - 1);
@@ -226,6 +323,7 @@ test("the export refuses a report with any field outside the schema", async () =
     { ...valid, properties: { ...valid.properties, $geoip_disable: false } },
     { ...valid, properties: { ...valid.properties, "accounts.created": metrics.minimum - 1 } },
     { ...valid, properties: { ...valid.properties, "accounts.created": 10.5 } },
+    { ...valid, properties: { ...valid.properties, "accounts.created": 15 } },
     { ...valid, properties: { ...valid.properties, "accounts.created": "12" } },
     { ...valid, properties: { ...valid.properties, $current_url: "https://docs.example/" } },
     { ...valid, properties: { ...valid.properties, "operations.rejected.raw_error": 40 } },
@@ -238,6 +336,7 @@ test("the export refuses a report with any field outside the schema", async () =
 async function seeded() {
   const t = backend();
   await t.run(async ({ db }) => {
+    await db.insert("capacity", { accounts: metrics.minimum, usedBytes: 0 });
     for (let i = 0; i < metrics.minimum; i++)
       await db.insert("accounts", { accountId: randomUUID(), generation: 1, usedBytes: 0 });
     await db.insert("metrics", { day, name: "accounts.created", value: metrics.minimum });

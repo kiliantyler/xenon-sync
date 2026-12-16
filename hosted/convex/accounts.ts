@@ -15,20 +15,14 @@ export const admit = internalMutation({
     const max = limit("REQUESTS_PER_MINUTE", 120, 1000);
     const now = Date.now();
     const window = await db.query("windows").unique();
-    if (!window || window.expiresAt <= now) {
-      const next = { count: 1, expiresAt: now + 60_000 };
-      if (window) await db.replace(window._id, next);
-      else await db.insert("windows", next);
-      return true;
-    }
-    if (window.count > max) return false;
-    // Count each window that fills once; later refusals stay read-only.
-    if (window.count === max) {
-      await db.patch(window._id, { count: max + 1 });
-      await count(db, "requests.limited_minutes");
-      return false;
-    }
-    await db.patch(window._id, { count: window.count + 1 });
+    const fresh = !window || window.expiresAt <= now;
+    const used = fresh ? 0 : window.count;
+    // Refusals stay read-only; the admission that fills a window counts it.
+    if (used >= max) return false;
+    const next = { count: used + 1, expiresAt: fresh ? now + 60_000 : window.expiresAt };
+    if (!window) await db.insert("windows", next);
+    else await db.replace(window._id, next);
+    if (next.count === max) await count(db, "requests.limited_minutes");
     return true;
   },
 });
@@ -199,7 +193,11 @@ export const sweep = internalMutation({
         .query(table)
         .withIndex("by_expiry", (q) => q.lte("expiresAt", now))
         .take(1000);
-      for (const row of rows) await db.delete(row._id);
+      for (const row of rows) {
+        // A denied request was counted when denied; any other expired unused.
+        if (table === "pairings" && !("denied" in row && row.denied)) await count(db, "pairing.expired");
+        await db.delete(row._id);
+      }
     }
     const window = await db.query("windows").unique();
     if (window && window.expiresAt <= now) await db.delete(window._id);

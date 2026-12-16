@@ -136,9 +136,11 @@ async function stageUpload(
   if (auth.account.rotate) return "rotation_required";
   const now = Date.now();
   // An expired stage, or one opened before a rotation, can never publish.
-  for (const stale of await filesOf(db, accountId, false).take(batch))
-    if (stale.expiresAt <= now || stale.generation !== generation)
-      await retire(db, stale, Math.min(stale.expiresAt, now));
+  for (const stale of await filesOf(db, accountId, false).take(batch)) {
+    if (stale.expiresAt > now && stale.generation === generation) continue;
+    await retire(db, stale, Math.min(stale.expiresAt, now));
+    if (stale.expiresAt <= now) await measure(db, "points.stage_expired");
+  }
   const existing = await findFile(db, accountId, id);
   if (existing && (existing.published || existing.expiresAt > now)) {
     const same =

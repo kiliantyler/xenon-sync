@@ -262,7 +262,8 @@ export default defineSchema({
   // Allowlisted per-day totals (metrics.ts) and the days sealed for export.
   // No account, device or request identity, and no time finer than the day.
   metrics: defineTable({ day: v.number(), name: v.string(), value: v.number() }).index("by_day", ["day", "name"]),
-  reports: defineTable({ day: v.number() }).index("by_day", ["day"]),
+  // `accounts` is the population when the day was sealed, the export gate.
+  reports: defineTable({ day: v.number(), accounts: v.number() }).index("by_day", ["day"]),
   // Progress of the sweep's bounded passes over stored bytes and old points.
   scans: defineTable({ name: v.union(v.literal("orphans"), v.literal("retention")), after: v.number() }).index(
     "by_name",
