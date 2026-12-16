@@ -194,6 +194,7 @@ cd web
 pnpm run typecheck
 pnpm test
 pnpm run build
+VITE_XENON_ACCOUNTS_URL=https://accounts.example.test pnpm run build:hosted  # the Xenon Account portal
 pnpm run design:static  # export pinned @xenonbrowser/design static assets
 pnpm exec playwright-core install --with-deps chromium  # one-time browser install before offline audit
 pnpm run design:check   # offline browser audit (CSP, light/dark, RTL, 200% text, subpath, phone/Duo viewports)

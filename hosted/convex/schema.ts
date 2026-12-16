@@ -1,7 +1,8 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-export const purpose = v.union(v.literal("register"), v.literal("login"));
+// "add" enrolls another passkey on an existing account from a fresh passkey session.
+export const purpose = v.union(v.literal("register"), v.literal("login"), v.literal("add"));
 export const credential = {
   credentialHash: v.string(),
   publicKey: v.bytes(),
@@ -164,6 +165,8 @@ export default defineSchema({
     purpose,
     rpId: v.string(),
     accountId: v.optional(v.string()),
+    // The digest of the fresh session that asked to add a passkey.
+    session: v.optional(v.string()),
     ...expiry,
   })
     .index("by_digest", ["digest"])

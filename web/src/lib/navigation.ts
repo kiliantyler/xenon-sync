@@ -20,8 +20,8 @@ export type AppRoutePath =
   | "/backups"
   | "/security";
 
-export interface NavItemDef {
-  to: AppRoutePath;
+export interface NavItemDef<Path extends string = AppRoutePath> {
+  to: Path;
   key: string;
   exact?: boolean;
   icon: ComponentType<{ className?: string }>;
@@ -42,3 +42,9 @@ export const recoveryNavItems: NavItemDef[] = [
 ];
 
 export const allNavItems: NavItemDef[] = [...syncNavItems, ...recoveryNavItems];
+
+/** One labelled sidebar group; `label` is a translation key. */
+export interface NavGroup {
+  label: string;
+  items: NavItemDef<string>[];
+}

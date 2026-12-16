@@ -88,7 +88,7 @@ slot, a minute or a MiB. None counts people.
 
 | Name | Kind | Unit | Meaning |
 | --- | --- | --- | --- |
-| `accounts.created` | counter | accounts | Passkey registrations that created an account. Each enrolls the account's only passkey, so this is also passkey enrollment. |
+| `accounts.created` | counter | accounts | Passkey registrations that created an account. Each enrolls the account's first passkey; passkeys added later are not counted. |
 | `accounts.deleted` | counter | accounts | Account deletions whose erasure finished. |
 | `accounts.reset` | counter | accounts | Vaults started over (erased, account kept). |
 | `sessions.passkey` | counter | sessions | Management sessions opened with a passkey, registration included. |
@@ -163,7 +163,7 @@ clear text. Object content, titles and URLs stay encrypted.
 | `service.heartbeat_minutes` | counter | minutes | Minutes in which the scheduled account sweep ran. |
 
 `<route>` is one of `begin`, `finish`, `inventory`, `logout`, `email_begin`,
-`email_finish`, `email_remove`, `vault_initialize`, `recovery_begin`,
+`email_finish`, `email_remove`, `passkeys_begin`, `passkeys_remove`, `vault_initialize`, `recovery_begin`,
 `recovery_finish`, `pairing_begin`, `devices_revoke`, `reset_begin`,
 `reset_finish`, `delete_begin` and `delete_finish`. `<outcome>` is the status
 class: `ok` (2xx), `denied` (401), `limited` (429), `unavailable` (503),

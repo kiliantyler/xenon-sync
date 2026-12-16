@@ -95,10 +95,11 @@ test("email-free and email signups keep the same account capabilities", async ()
   await ok(attach(t, box, verified));
   const inventory = async (account: Session) => {
     const session = await passkeyLogin(t, account as Awaited<ReturnType<typeof signup>>);
-    const { accountId, email, ...rest } = await ok(
+    const { accountId, email, passkeys, ...rest } = await ok(
       post(t, "inventory", { accountId: account.accountId }, session.token),
     );
     expect(accountId).toBe(account.accountId);
+    expect(passkeys).toHaveLength(1);
     return { email, rest };
   };
   const [a, b] = [await inventory(plain), await inventory(verified)];

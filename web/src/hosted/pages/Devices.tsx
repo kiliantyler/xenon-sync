@@ -1,0 +1,110 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Ban, Laptop } from "lucide-react";
+import { toast } from "sonner";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { PageHeader } from "@/components/PageHeader";
+import { Alert } from "@/components/ui/alert";
+import { IconActionButton } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyMedia } from "@/components/ui/empty";
+import { errorText } from "@/i18n/errors";
+import { formatNumber } from "@/i18n/format";
+import { useHostedSession } from "../session";
+import { HandoffButton, InventoryView, Row, Rows, Section } from "../ui";
+
+/** Enrolled devices under generic aliases: their names are encrypted and only
+ * installed apps can read them. */
+export default function Devices() {
+  const { t } = useTranslation();
+  const { sensitive } = useHostedSession();
+  const [target, setTarget] = useState<{ deviceId: string; alias: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function revoke() {
+    if (!target) return;
+    setBusy(true);
+    try {
+      await sensitive("devices/revoke", { deviceId: target.deviceId });
+      toast.success(t("hosted.devices.revoked", { alias: target.alias }));
+      setTarget(null);
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <section data-xn-section="">
+        <PageHeader title={t("hosted.nav.devices")} />
+      </section>
+      <InventoryView>
+        {(inventory) => (
+          <Section
+            title={t("hosted.devices.heading", {
+              n: formatNumber(inventory.devices),
+              limit: formatNumber(inventory.deviceLimit),
+            })}
+            actions={
+              inventory.vault !== "erasing" && (
+                <HandoffButton
+                  action={inventory.vault === "empty" ? "setup" : "pair"}
+                  label={t(inventory.vault === "empty" ? "hosted.handoff.setup" : "hosted.handoff.pair")}
+                />
+              )
+            }
+          >
+            {inventory.vault === "rotate" && (
+              <Alert as="output" tone="warning" className="max-w-3xl">
+                {t("hosted.vault.rotateMeta")}
+              </Alert>
+            )}
+            {inventory.enrolled.length === 0 ? (
+              <Empty className="max-w-3xl">
+                <EmptyMedia>
+                  <Laptop aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyDescription>{t("hosted.devices.empty")}</EmptyDescription>
+              </Empty>
+            ) : (
+              <Rows label={t("hosted.nav.devices")}>
+                {inventory.enrolled.map((deviceId, index) => {
+                  const alias = t("hosted.devices.alias", { number: formatNumber(index + 1) });
+                  return (
+                    <Row
+                      key={deviceId}
+                      icon={Laptop}
+                      title={alias}
+                      meta={t("hosted.devices.aliasMeta")}
+                      actions={
+                        <IconActionButton
+                          label={t("hosted.devices.revoke", { alias })}
+                          tone="danger"
+                          size="icon-sm"
+                          tooltipAlign="end"
+                          onClick={() => setTarget({ deviceId, alias })}
+                        >
+                          <Ban aria-hidden="true" />
+                        </IconActionButton>
+                      }
+                    />
+                  );
+                })}
+              </Rows>
+            )}
+          </Section>
+        )}
+      </InventoryView>
+      <ConfirmDialog
+        open={!!target}
+        title={t("hosted.devices.revokeTitle", { alias: target?.alias ?? "" })}
+        message={t("hosted.devices.revokeMessage")}
+        confirmLabel={t("hosted.devices.revokeConfirm")}
+        busy={busy}
+        onConfirm={() => void revoke()}
+        onCancel={() => setTarget(null)}
+      />
+    </div>
+  );
+}
