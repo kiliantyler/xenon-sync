@@ -1,6 +1,7 @@
 import { type Infer, type ObjectType, v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { count } from "./metrics";
 import { freshMs, limit, sessionMs } from "./policy";
 import { fence as fenceKind, grant, proof } from "./schema";
 
@@ -38,8 +39,12 @@ type Enrollment = Pick<Grant, "deviceId" | "verifier"> & { publicKey?: string; e
 export async function enroll(db: DatabaseWriter, account: Doc<"accounts">, device: Enrollment) {
   const { accountId, generation } = account;
   if (await findDevice(db, { accountId, deviceId: device.deviceId })) return "denied" as const;
-  if ((await deviceCount(db, accountId)) >= deviceLimit()) return "quota" as const;
+  if ((await deviceCount(db, accountId)) >= deviceLimit()) {
+    await count(db, "devices.refused_quota");
+    return "quota" as const;
+  }
   await db.insert("devices", { expiresAt: Date.now() + grantMs, ...device, accountId, generation });
+  await count(db, "devices.enrolled");
   return "accepted" as const;
 }
 

@@ -12,6 +12,7 @@ import {
   type DatabaseWriter,
 } from "./_generated/server";
 import { authenticate, available, findAccount, globalBytes } from "./access";
+import { count as measure, tallyFrom } from "./metrics";
 import { limit, positive, uuid } from "./policy";
 import { point, pointKind, proof } from "./schema";
 
@@ -101,17 +102,88 @@ const started = v.object({ published: v.boolean(), chunkBytes: v.number(), missi
 
 // Reserve the declared size and open a stage, or report what an earlier
 // attempt with the same ID already holds. Never evicts a stored point.
+const beginArgs = {
+  ...proof,
+  id: v.string(),
+  kind: pointKind,
+  bookmarkCount: v.number(),
+  encryptionVersion: v.number(),
+  codec: v.optional(v.literal("deflate-raw")),
+  size: v.number(),
+  sha256: v.string(),
+};
+
+async function stageUpload(
+  db: DatabaseWriter,
+  { id, kind, bookmarkCount, encryptionVersion, codec, size, sha256, ...args }: ObjectType<typeof beginArgs>,
+) {
+  const auth = await authenticate(db, args);
+  if (!auth) return null;
+  const { accountId, deviceId, generation } = args;
+  const budget = pointBytes(),
+    bytes = chunkBytes();
+  if (
+    !pointId(id) ||
+    !hex.test(sha256) ||
+    encryptionVersion !== 1 ||
+    !Number.isSafeInteger(bookmarkCount) ||
+    bookmarkCount < 0 ||
+    bookmarkCount > 1_000_000 ||
+    !positive(size) ||
+    size > Math.min(budget, bytes * maxChunks)
+  )
+    return "invalid";
+  if (auth.account.rotate) return "rotation_required";
+  const now = Date.now();
+  // An expired stage, or one opened before a rotation, can never publish.
+  for (const stale of await filesOf(db, accountId, false).take(batch)) {
+    if (stale.expiresAt > now && stale.generation === generation) continue;
+    await retire(db, stale, Math.min(stale.expiresAt, now));
+    if (stale.expiresAt <= now) await measure(db, "points.stage_expired");
+  }
+  const existing = await findFile(db, accountId, id);
+  if (existing && (existing.published || existing.expiresAt > now)) {
+    const same =
+      existing.size === size &&
+      existing.sha256 === sha256 &&
+      existing.point.kind === kind &&
+      (existing.published || existing.deviceId === deviceId);
+    if (!same) return "conflict";
+    return { published: existing.published, chunkBytes: existing.chunkBytes, missing: await missing(db, existing) };
+  }
+  const points = await filesOf(db, accountId, true).take(maxPoints());
+  const pending = await stages(db, accountId);
+  // An open scheduled upload counts, so two devices cannot both start one.
+  if (
+    kind === "scheduled" &&
+    [...points, ...pending].some((p) => p.point.kind === "scheduled" && p.point.createdAt > now - scheduledMs)
+  )
+    return "restore_point_recent";
+  const unpinned = points.filter((p) => !p.point.pinned);
+  const kept = (auth.account.fileBytes ?? 0) - total(unpinned);
+  if (kept + size > budget || points.length - unpinned.length >= maxPoints()) return "restore_point_limit";
+  if (pending.length >= liveStages || kept + total(pending) + size > budget) return "upload_pending";
+  const capacity = await db.query("capacity").unique();
+  if (!capacity || available(capacity, globalBytes()) < size) return "storage_quota_exceeded";
+  await shift(db, 0, size);
+  const file = {
+    accountId,
+    fileId: id,
+    deviceId,
+    generation,
+    size,
+    sha256,
+    chunkBytes: bytes,
+    expiresAt: now + stageMs,
+    published: false,
+    point: { kind, bookmarkCount, encryptionVersion, ...(codec && { codec }), pinned: false, createdAt: now },
+  };
+  await db.insert("files", file);
+  return { published: false, chunkBytes: bytes, missing: Array.from({ length: count(file) }, (_, i) => i) };
+}
+
 export const begin = mutation({
-  args: {
-    ...proof,
-    id: v.string(),
-    kind: pointKind,
-    bookmarkCount: v.number(),
-    encryptionVersion: v.number(),
-    codec: v.optional(v.literal("deflate-raw")),
-    size: v.number(),
-    sha256: v.string(),
-  },
+  args: beginArgs,
   returns: v.union(
     v.null(),
     v.literal("invalid"),
@@ -123,68 +195,11 @@ export const begin = mutation({
     v.literal("storage_quota_exceeded"),
     started,
   ),
-  handler: async ({ db }, { id, kind, bookmarkCount, encryptionVersion, codec, size, sha256, ...args }) => {
-    const auth = await authenticate(db, args);
-    if (!auth) return null;
-    const { accountId, deviceId, generation } = args;
-    const budget = pointBytes(),
-      bytes = chunkBytes();
-    if (
-      !pointId(id) ||
-      !hex.test(sha256) ||
-      encryptionVersion !== 1 ||
-      !Number.isSafeInteger(bookmarkCount) ||
-      bookmarkCount < 0 ||
-      bookmarkCount > 1_000_000 ||
-      !positive(size) ||
-      size > Math.min(budget, bytes * maxChunks)
-    )
-      return "invalid";
-    if (auth.account.rotate) return "rotation_required";
-    const now = Date.now();
-    // An expired stage, or one opened before a rotation, can never publish.
-    for (const stale of await filesOf(db, accountId, false).take(batch))
-      if (stale.expiresAt <= now || stale.generation !== generation)
-        await retire(db, stale, Math.min(stale.expiresAt, now));
-    const existing = await findFile(db, accountId, id);
-    if (existing && (existing.published || existing.expiresAt > now)) {
-      const same =
-        existing.size === size &&
-        existing.sha256 === sha256 &&
-        existing.point.kind === kind &&
-        (existing.published || existing.deviceId === deviceId);
-      if (!same) return "conflict";
-      return { published: existing.published, chunkBytes: existing.chunkBytes, missing: await missing(db, existing) };
-    }
-    const points = await filesOf(db, accountId, true).take(maxPoints());
-    const pending = await stages(db, accountId);
-    // An open scheduled upload counts, so two devices cannot both start one.
-    if (
-      kind === "scheduled" &&
-      [...points, ...pending].some((p) => p.point.kind === "scheduled" && p.point.createdAt > now - scheduledMs)
-    )
-      return "restore_point_recent";
-    const unpinned = points.filter((p) => !p.point.pinned);
-    const kept = (auth.account.fileBytes ?? 0) - total(unpinned);
-    if (kept + size > budget || points.length - unpinned.length >= maxPoints()) return "restore_point_limit";
-    if (pending.length >= liveStages || kept + total(pending) + size > budget) return "upload_pending";
-    const capacity = await db.query("capacity").unique();
-    if (!capacity || available(capacity, globalBytes()) < size) return "storage_quota_exceeded";
-    await shift(db, 0, size);
-    const file = {
-      accountId,
-      fileId: id,
-      deviceId,
-      generation,
-      size,
-      sha256,
-      chunkBytes: bytes,
-      expiresAt: now + stageMs,
-      published: false,
-      point: { kind, bookmarkCount, encryptionVersion, ...(codec && { codec }), pinned: false, createdAt: now },
-    };
-    await db.insert("files", file);
-    return { published: false, chunkBytes: bytes, missing: Array.from({ length: count(file) }, (_, i) => i) };
+  handler: async ({ db }, args) => {
+    const result = await stageUpload(db, args);
+    // Only the quota refusals are dictionary names; the rest are not counted.
+    if (typeof result === "string") await measure(db, "points.refused." + result);
+    return result;
   },
 });
 
@@ -242,6 +257,7 @@ export const record = internalMutation({
     if (present) return present.sha256 === sha256 ? "duplicate" : "conflict";
     const { accountId, fileId } = file;
     await db.insert("chunks", { accountId, fileId, index: args.index, storageId, size: stored.size, sha256 });
+    await measure(db, "transfer.upload_mib", stored.size);
     return "stored";
   },
 });
@@ -272,6 +288,7 @@ export const chunk = action({
     try {
       storageId = await ctx.storage.store(new Blob([bytes]));
     } catch {
+      await tallyFrom(ctx, [{ name: "storage.write_failed" }]);
       return "interrupted";
     }
     const result = await ctx.runMutation(internal.points.record, { ...args, storageId, sha256: await hexOf(bytes) });
@@ -318,6 +335,7 @@ export const drop = internalMutation({
     await db.delete(row._id);
     await db.insert("cleanup", { storageId, bytes: row.size, dueAt: Date.now(), attempts: 0 });
     await shift(db, row.size, 0);
+    await measure(db, "points.failed");
     return null;
   },
 });
@@ -328,7 +346,10 @@ export const abandon = internalMutation({
   returns: v.null(),
   handler: async ({ db }, args) => {
     const file = await stageFor(db, { ...args, index: 0 });
-    if (file !== null && typeof file !== "string") await retire(db, file, Date.now());
+    if (file !== null && typeof file !== "string") {
+      await retire(db, file, Date.now());
+      await measure(db, "points.failed");
+    }
     return null;
   },
 });
@@ -372,9 +393,12 @@ export const commit = internalMutation({
     }
     if (used + file.size > pointBytes() || held >= maxPoints()) {
       await retire(db, file, now);
+      await measure(db, "points.refused.restore_point_limit");
       return "restore_point_limit";
     }
     for (const victim of evicted) await retire(db, victim, now + graceMs);
+    await measure(db, "points.evicted", evicted.length);
+    await measure(db, "points.published." + file.point.kind);
     await shift(db, file.size, -file.size);
     const account = (await findAccount(db, args.accountId))!;
     await db.patch(account._id, { fileBytes: (account.fileBytes ?? 0) + file.size });
@@ -488,7 +512,11 @@ export const read = action({
     const found = await ctx.runQuery(internal.points.locate, args);
     if (found === null || typeof found === "string") return found;
     const bytes = await (await ctx.storage.get(found.storageId))?.arrayBuffer();
-    if (!bytes || bytes.byteLength !== found.bytes || (await hexOf(bytes)) !== found.sha256) return "unavailable";
+    if (!bytes || bytes.byteLength !== found.bytes || (await hexOf(bytes)) !== found.sha256) {
+      await tallyFrom(ctx, [{ name: "storage.read_failed" }]);
+      return "unavailable";
+    }
+    await tallyFrom(ctx, [{ name: "transfer.download_mib", by: bytes.byteLength }]);
     return { bytes, chunks: found.chunks, size: found.size, sha256: found.digest };
   },
 });
@@ -522,7 +550,10 @@ export const remove = mutation({
   handler: async ({ db }, { id, ...args }) => {
     if (!(await authenticate(db, args))) return false;
     const file = await findFile(db, args.accountId, id);
-    if (file) await retire(db, file, Date.now() + graceMs);
+    if (file) {
+      await retire(db, file, Date.now() + graceMs);
+      await measure(db, "points.removed");
+    }
     return true;
   },
 });
@@ -535,6 +566,7 @@ export const applied = mutation({
     const file = await published(db, args);
     if (file === null || typeof file === "string") return false;
     await db.patch(file._id, { point: { ...file.point, lastRestoredAt: Date.now() } });
+    await measure(db, "points.restored");
     return true;
   },
 });
@@ -570,7 +602,9 @@ async function prune(db: DatabaseWriter, now: number) {
     .take(batch);
   for (const file of rows) {
     const newest = await filesOf(db, file.accountId, true).order("desc").first();
-    if (newest?._id !== file._id) await retire(db, file, now + graceMs);
+    if (newest?._id === file._id) continue;
+    await retire(db, file, now + graceMs);
+    await measure(db, "points.expired");
   }
   await advance(db, "retention", rows.length === batch ? rows.at(-1)!.point.createdAt : 0);
   return rows.length === batch;
@@ -610,6 +644,7 @@ export const sweep = internalMutation({
       .withIndex("by_stage", (q) => q.eq("published", false).lte("expiresAt", now))
       .take(batch);
     for (const file of expired) await retire(db, file, file.expiresAt);
+    await measure(db, "points.stage_expired", expired.length);
     let more = expired.length === batch;
     more = (await prune(db, now)) || more;
     // Removal is retried on every pass until the bytes are gone.
@@ -625,6 +660,7 @@ export const sweep = internalMutation({
       } catch {
         failed = true;
         await db.patch(row._id, { attempts: row.attempts + 1 });
+        await measure(db, "storage.cleanup_failed");
         continue;
       }
       await db.delete(row._id);

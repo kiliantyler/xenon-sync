@@ -3,6 +3,29 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { envelope } from "./schema";
 import type { DatabaseReader } from "./_generated/server";
 
+export const vaultPaths = [
+  "vault/initialize",
+  "recovery/begin",
+  "recovery/finish",
+  "pairing/begin",
+  "devices/revoke",
+  "reset/begin",
+  "reset/finish",
+  "delete/begin",
+  "delete/finish",
+];
+// Every account HTTP route, after the shared /api/xenon/v1/accounts/ prefix.
+export const routes = [
+  "begin",
+  "finish",
+  "inventory",
+  "logout",
+  "email/begin",
+  "email/finish",
+  "email/remove",
+  ...vaultPaths,
+];
+
 export const challengeMs = 120_000;
 export const sessionMs = 900_000;
 export const sessionLimit = 8;

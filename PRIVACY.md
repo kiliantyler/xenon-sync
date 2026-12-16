@@ -106,6 +106,15 @@ storage (settings and sync cache) immediately.
 None. The extension contains no analytics, telemetry, crash reporting, or
 advertising code of any kind.
 
+The managed account service counts what it does (for example accounts
+created, operations accepted, requests refused) as daily totals. It can
+send those totals to a PostHog Cloud project with no person profile, no
+location lookup and no identifier: no account, device, email address,
+network address, URL, title or exact time. Totals are rounded down to tens,
+so a total below 10 is never sent, and nothing is sent while the service has
+fewer than 10 accounts. See
+[`docs/analytics.md`](docs/analytics.md) for every name it sends.
+
 ## Changes to this policy
 
 Changes will be made via pull requests to this file in the

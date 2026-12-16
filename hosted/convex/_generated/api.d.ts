@@ -15,6 +15,7 @@ import type * as crons from "../crons.js";
 import type * as email from "../email.js";
 import type * as http from "../http.js";
 import type * as live from "../live.js";
+import type * as metrics from "../metrics.js";
 import type * as points from "../points.js";
 import type * as policy from "../policy.js";
 import type * as recovery from "../recovery.js";
@@ -36,6 +37,7 @@ declare const fullApi: ApiFromModules<{
   email: typeof email;
   http: typeof http;
   live: typeof live;
+  metrics: typeof metrics;
   points: typeof points;
   policy: typeof policy;
   recovery: typeof recovery;

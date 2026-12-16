@@ -126,7 +126,11 @@ Storage faults are injected at the File Storage syscalls of `convex-test`.
 [Erasure tests](../hosted/tests/erasure.test.ts) cover the encrypted export,
 deletion, erasure through storage failures and repeated passes, and an
 operator backup restored into a fresh deployment and reconciled.
-The hosted backend exports no metrics yet.
+[Metrics tests](../hosted/tests/metrics.test.ts) replace PostHog with a
+fake capture endpoint at `fetch` and compare its payloads with expected
+totals. They cover retries, refusals, an unreachable provider, a lost reply,
+low-volume suppression, the schema check and retention
+([aggregate reporting](analytics.md)).
 
 For an additional bundle check in a fresh local checkout with no deployment
 configured, run `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`

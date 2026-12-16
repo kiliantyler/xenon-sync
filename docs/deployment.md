@@ -42,6 +42,7 @@ of the web build, tests and repository.
 | `XENON_BACKUP_RETENTION_DAYS` | 35. Set it to at least the provider's backup retention. Deletion fences are kept this long after the change, and an erased account's until its erasure has finished. |
 | `XENON_EMAIL_KEYS` | Unset disables optional email. Comma-separated `version:secret` pairs, newest first, each secret at least 32 random bytes in unpadded base64url. Treat as a credential. |
 | `XENON_RESEND_API_KEY`, `XENON_EMAIL_FROM` | Unset disables optional email. A sending-only Resend key and the verified sender, for example `Xenon Account <account@xenonbrowser.com>`. |
+| `XENON_POSTHOG_KEY`, `XENON_POSTHOG_HOST` | Unset disables aggregate reporting. The project API key and HTTPS ingestion origin of a PostHog Cloud project used only for this deployment. Daily totals are still counted and expire after 14 days. See [aggregate reporting](analytics.md). |
 
 #### Optional email
 

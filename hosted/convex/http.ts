@@ -16,9 +16,10 @@ import {
 } from "@simplewebauthn/server/helpers";
 import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { challengeMs, digest, random, relyingParty, sessionDigest } from "./policy";
+import { challengeMs, digest, random, relyingParty, routes, sessionDigest, vaultPaths } from "./policy";
 import { emailRoute } from "./email";
-import { vaultPaths, vaultRoute } from "./vault";
+import { requestNames, tallyFrom } from "./metrics";
+import { vaultRoute } from "./vault";
 
 const http = httpRouter();
 const algorithms = [-7]; // ES256
@@ -174,9 +175,18 @@ async function finish(
   return Response.json({ accountId, token, scope: "manage", expiresAt: expiry });
 }
 
+// Admission counts each window it fills itself. Every admitted request
+// counts once, by route, status class and handling time, never by caller.
 async function handle(ctx: ActionCtx, request: Request, path: string, rp: RelyingParty) {
   if (!(await ctx.runMutation(internal.accounts.admit, {})))
     return Response.json({ error: "limited" }, { status: 429 });
+  const started = Date.now();
+  const response = await route(ctx, request, path, rp).catch(denied);
+  await tallyFrom(ctx, requestNames(path, response.status, Date.now() - started));
+  return response;
+}
+
+async function route(ctx: ActionCtx, request: Request, path: string, rp: RelyingParty) {
   const body = await readBody(request);
   if (!body) return denied();
   if (path === "finish")
@@ -195,8 +205,7 @@ async function handle(ctx: ActionCtx, request: Request, path: string, rp: Relyin
   return result ? Response.json(result) : denied();
 }
 
-const paths = ["begin", "finish", "inventory", "logout", "email/begin", "email/finish", "email/remove", ...vaultPaths];
-for (const path of paths) {
+for (const path of routes) {
   for (const method of ["POST", "OPTIONS"] as const) {
     http.route({
       path: base + path,
