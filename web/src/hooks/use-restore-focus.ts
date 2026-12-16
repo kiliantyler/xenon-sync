@@ -1,17 +1,25 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 
+const MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+
 /**
- * Restores keyboard focus to the last focused opener element outside any modal
- * when a triggerless controlled Radix modal (CommandDialog, ConfirmDialog, mobile Sheet) closes.
+ * Restores keyboard focus to the last focused opener element when a triggerless controlled Radix modal
+ * (CommandDialog, ConfirmDialog, mobile Sheet) closes. Focus inside this modal's own content is never
+ * recorded as its opener; focus inside another open modal (such as the mobile Sheet) is.
  */
 export function useRestoreFocus(open: boolean) {
   const openerRef = useRef<HTMLElement | null>(null);
+  const ownModalRef = useRef<Element | null>(null);
 
   useLayoutEffect(() => {
-    if (open) return;
     const record = () => {
       const active = document.activeElement;
-      if (active instanceof HTMLElement && !active.closest('[role="dialog"], [role="alertdialog"]')) {
+      if (!(active instanceof HTMLElement)) return;
+      const modal = active.closest(MODAL_SELECTOR);
+      if (open) {
+        // While open, the modal that holds focus is this one (or one stacked above it, which returns focus here).
+        if (modal) ownModalRef.current = modal;
+      } else if (!modal || modal !== ownModalRef.current) {
         openerRef.current = active;
       }
     };
