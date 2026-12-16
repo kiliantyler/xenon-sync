@@ -1,11 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchPinnedBrowser, runDesignChecks, VIEWPORT_MATRIX } from "@xenonbrowser/design/check";
 import designCheckConfig from "../design-check.config.mjs";
+import { installHandoffReceiver } from "../design-check/handoff-receiver.ts";
+import { vercelResponse } from "../design-check/vercel.ts";
 import { buildDesignStatic } from "./build-design-static.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -170,12 +182,43 @@ function loadProductionSecurityHeaders() {
 
 const PRODUCTION_SECURITY_HEADERS = loadProductionSecurityHeaders();
 
-function startDashboardServer(distDir, basePath = "/") {
+function mimeType(filePath) {
+  if (filePath.endsWith(`${sep}LICENSE`) || filePath.endsWith(`${sep}NOTICE.md`)) return "text/plain; charset=utf-8";
+  return MIME_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+}
+
+/** Serves a build as Vercel would under web/vercel.json, for the hosted portal. */
+function vercelHandler(rootAbs) {
+  const fileFor = (path) => {
+    const candidate = resolve(rootAbs, `.${path}`);
+    return candidate.startsWith(`${rootAbs}${sep}`) && existsSync(candidate) && statSync(candidate).isFile()
+      ? candidate
+      : null;
+  };
+  return (rawPath, res) => {
+    const { file, headers } = vercelResponse(rawPath, (path) => fileFor(path) !== null);
+    const filePath = file && fileFor(file);
+    if (!filePath) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", ...headers });
+      res.end("Not found");
+      return;
+    }
+    res.writeHead(200, { "content-type": mimeType(filePath), ...headers });
+    res.end(readFileSync(filePath));
+  };
+}
+
+function startDashboardServer(distDir, basePath = "/", { vercel = false } = {}) {
   const rootAbs = resolve(distDir);
   const normalizedBase = basePath === "/" ? "/" : `${basePath.replace(/\/+$/, "")}/`;
+  const vercelServe = vercel && vercelHandler(rootAbs);
 
   const server = createServer((req, res) => {
     const rawPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    if (vercelServe) {
+      vercelServe(rawPath, res);
+      return;
+    }
     if (normalizedBase !== "/" && !rawPath.startsWith(normalizedBase)) {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8", ...PRODUCTION_SECURITY_HEADERS });
       res.end("Not found");
@@ -194,13 +237,11 @@ function startDashboardServer(distDir, basePath = "/") {
     }
 
     const filePath = existsAsFile ? candidate : join(rootAbs, "index.html");
-
-    const ext = extname(filePath).toLowerCase();
-    const mime =
-      filePath.endsWith(`${sep}LICENSE`) || filePath.endsWith(`${sep}NOTICE.md`)
-        ? "text/plain; charset=utf-8"
-        : (MIME_TYPES[ext] ?? "application/octet-stream");
-    res.writeHead(200, { "content-type": mime, "cache-control": "no-store", ...PRODUCTION_SECURITY_HEADERS });
+    res.writeHead(200, {
+      "content-type": mimeType(filePath),
+      "cache-control": "no-store",
+      ...PRODUCTION_SECURITY_HEADERS,
+    });
     res.end(readFileSync(filePath));
   });
 
@@ -348,6 +389,106 @@ async function attachOfflineAndSyntheticApi(context, serverPort, mode, blockedRe
 
     await route.continue();
   });
+}
+
+// The hosted portal's managed account service, answered at a fake HTTPS
+// origin. The build pins this origin in its connect-src policy.
+const HOSTED_ORIGIN = "https://accounts.design-check.test";
+const HOSTED_ACCOUNT = "A".repeat(43);
+
+const HOSTED_STATES = {
+  setup: { vault: "empty", kit: "none", enrolled: [], restorePoints: 0, email: true, passkeys: 1 },
+  ready: { vault: "ready", kit: "confirmed", enrolled: ["d1", "d2"], restorePoints: 4, email: true, passkeys: 2 },
+  lost: { vault: "ready", kit: "unconfirmed", enrolled: [], restorePoints: 4, email: false, passkeys: 1 },
+};
+
+function hostedInventory(state) {
+  const { passkeys, ...rest } = HOSTED_STATES[state];
+  return {
+    accountId: HOSTED_ACCOUNT,
+    devices: rest.enrolled.length,
+    deviceLimit: 10,
+    remainingBytes: 58 * 1024 * 1024,
+    remainingPointBytes: 44 * 1024 * 1024,
+    passkeys: Array.from({ length: passkeys }, (_, i) => ({ id: `pk-${i}`, createdAt: Date.UTC(2026, 0, 3 + i) })),
+    ...rest,
+  };
+}
+
+/** Fulfills the accounts service for `state` ("unavailable" fails the
+ * inventory) and blocks every other request off the local build server. */
+async function attachHostedApi(context, serverPort, state, blockedRequests) {
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === HOSTED_ORIGIN && url.pathname.startsWith("/api/xenon/v1/accounts/")) {
+      const cors = {
+        "access-control-allow-origin": request.headers().origin ?? "*",
+        "access-control-allow-headers": "authorization, content-type",
+        "access-control-allow-methods": "POST",
+      };
+      if (request.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      const reply = (status, body) =>
+        route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
+      const path = url.pathname.slice("/api/xenon/v1/accounts/".length);
+      const session = {
+        accountId: HOSTED_ACCOUNT,
+        token: "T".repeat(43),
+        expiresAt: Date.now() + 900_000,
+        scope: "manage",
+      };
+      if (path === "email/begin") await reply(200, { challenge: "synthetic", expiresAt: Date.now() + 600_000 });
+      else if (path === "email/finish") await reply(200, session);
+      else if (path === "inventory")
+        await (state === "unavailable" ? reply(503, { error: "unavailable" }) : reply(200, hostedInventory(state)));
+      else if (path === "logout") await reply(200, {});
+      else await reply(404, {});
+      return;
+    }
+    const loopback = url.hostname === "127.0.0.1" && Number(url.port) === serverPort;
+    if (loopback || url.protocol === "data:" || url.protocol === "blob:") {
+      await route.continue();
+      return;
+    }
+    blockedRequests.push(request.url());
+    await route.abort("blockedbyclient");
+  });
+}
+
+const LOCALES = {};
+/** A translation from the shipped catalog, so locale scenarios use the labels users see. */
+function translate(lang, key) {
+  LOCALES[lang] ??= JSON.parse(readFileSync(join(WEB_DIR, "src", "i18n", "locales", `${lang}.json`), "utf8"));
+  return key.split(".").reduce((node, part) => node?.[part], LOCALES[lang]) ?? key;
+}
+
+/** Signs in with an email code, then moves to `path` inside the app: a reload
+ * would end the in-memory session. */
+async function hostedSignIn(page, lang, path) {
+  const t = (key) => translate(lang, key);
+  await page.getByRole("button", { name: t("hosted.signIn.signInWithEmail") }).click();
+  await page.fill("#sign-in-email", "alex.synthetic@example.test");
+  await page.getByRole("button", { name: t("hosted.email.send") }).click();
+  await page.fill("#sign-in-code", "123456");
+  await page.getByRole("button", { name: t("hosted.email.verify") }).click();
+  await page.getByRole("heading", { level: 1, name: t("hosted.nav.overview") }).waitFor({ timeout: 10_000 });
+  if (path !== "/") {
+    await page.evaluate((to) => {
+      history.pushState(history.state, "", to);
+      dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    }, path);
+    const title = path === "/privacy" ? "hosted.privacy.title" : `hosted.nav.${path.slice(1)}`;
+    await page.getByRole("heading", { level: 1, name: t(title) }).waitFor({ timeout: 10_000 });
+  }
+  await page.waitForLoadState("networkidle");
+  // Let the sidebar's active-item transition finish before the screenshot.
+  await page.evaluate(() =>
+    // A cancelled transition rejects `finished`; it has stopped either way.
+    Promise.allSettled(document.getAnimations().flatMap((a) => (a instanceof CSSTransition ? [a.finished] : []))),
+  );
 }
 
 async function verifyPageRuntime(page, { expectedPathPrefix = "/", expectNotice = true, checkTouch = false } = {}) {
@@ -535,6 +676,9 @@ async function run() {
           largeText = false,
           afterLoad,
           screenshot = true,
+          server = rootServer,
+          api = (ctx, blocked) => attachOfflineAndSyntheticApi(ctx, server.port, { signedIn, apiError }, blocked),
+          initScript,
         }) => {
           const vp = VIEWPORT_MATRIX.find((v) => v.id === viewportId);
           const blocked = [];
@@ -568,7 +712,8 @@ async function run() {
             },
             { selectedLang: lang, selectedTheme: colorScheme, isLarge: largeText },
           );
-          await attachOfflineAndSyntheticApi(ctx, rootServer.port, { signedIn, apiError }, blocked);
+          if (initScript) await ctx.addInitScript(...initScript);
+          await api(ctx, blocked);
           const page = await ctx.newPage();
           const pageErrors = [];
           page.on("pageerror", (e) => {
@@ -579,7 +724,7 @@ async function run() {
             if (msg.type() === "error") console.error(`[${name}] console.error:`, msg.text());
           });
 
-          await page.goto(`${rootServer.origin}${path}`, { waitUntil: "networkidle" });
+          await page.goto(`${server.origin}${path}`, { waitUntil: "networkidle" });
           await page.waitForSelector("footer[data-xn-footer]", { timeout: 10_000 });
           if (lang !== "en") {
             await page.waitForFunction((l) => document.documentElement.lang === l, lang, { timeout: 10_000 });
@@ -593,7 +738,7 @@ async function run() {
             expectNotice: true,
             checkTouch: vp.hasTouch,
           });
-          const legalIssues = await verifyLicenseAndNoticeFetch(page, rootServer.origin, "/");
+          const legalIssues = await verifyLicenseAndNoticeFetch(page, server.origin, "/");
 
           if (blocked.length > 0) {
             failures.push(`[${name}] Blocked external requests: ${blocked.join(", ")}`);
@@ -858,6 +1003,93 @@ async function run() {
           }
           await page.screenshot({ path: join(SCREENSHOT_DIR, "recovery-kit-print-isolation.png"), fullPage: true });
           await ctx.close();
+        }
+
+        // 3b. Hosted account portal (`vite build --mode hosted`), served under web/vercel.json
+        // against a synthetic accounts service and a synthetic installed client.
+        const hostedTmp = mkdtempSync(join(tmpdir(), "xenon-sync-hosted-"));
+        try {
+          execFileSync("pnpm", ["exec", "vite", "build", "--mode", "hosted", "--outDir", hostedTmp], {
+            cwd: WEB_DIR,
+            env: { ...process.env, VITE_XENON_ACCOUNTS_URL: HOSTED_ORIGIN },
+            stdio: "pipe",
+          });
+          const html = readFileSync(join(hostedTmp, "index.html"), "utf8");
+          if (
+            !html.includes(
+              `<meta http-equiv="Content-Security-Policy" content="connect-src 'self' ${HOSTED_ORIGIN}" />`,
+            )
+          )
+            failures.push("[hosted-build] index.html lacks the connect-src policy for the accounts origin");
+          if (!html.includes("<title>Xenon Account</title>") || html.includes('rel="manifest"'))
+            failures.push("[hosted-build] index.html is not the Xenon Account page");
+          const chunks = readdirSync(join(hostedTmp, "assets"));
+          if (chunks.some((name) => name.startsWith("vendor-crypto")))
+            failures.push(`[hosted-build] the portal bundles key code: ${chunks.join(", ")}`);
+
+          const hostedServer = await startDashboardServer(hostedTmp, "/", { vercel: true });
+          try {
+            const portal = (name, { state = "ready", page = "/", lang = "en", afterSignIn, ...rest } = {}) =>
+              checkScenario({
+                name: `hosted-${name}`,
+                path: "/sign-in",
+                lang,
+                server: hostedServer,
+                api: (ctx, blocked) => attachHostedApi(ctx, hostedServer.port, state, blocked),
+                afterLoad: async (p) => {
+                  if (page === null) return;
+                  await hostedSignIn(p, lang, page);
+                  if (afterSignIn) await afterSignIn(p);
+                },
+                ...rest,
+              });
+            const t = (key) => translate("en", key);
+
+            await portal("sign-in-desktop-light", { page: null });
+            await portal("sign-in-desktop-dark", { page: null, colorScheme: "dark" });
+            await portal("sign-in-rtl-ar-desktop-light", { page: null, lang: "ar" });
+            await portal("setup-desktop-dark", { state: "setup", colorScheme: "dark" });
+            await portal("overview-desktop-light", { state: "ready" });
+            await portal("recovery-desktop-light", { state: "lost" });
+            await portal("unavailable-desktop-light", { state: "unavailable" });
+            await portal("devices-desktop-dark", {
+              page: "/devices",
+              colorScheme: "dark",
+              initScript: [
+                installHandoffReceiver,
+                { actions: ["setup", "pair", "recover", "restore"], answer: "opened" },
+              ],
+              afterSignIn: async (p) => {
+                await p.getByRole("button", { name: t("hosted.handoff.pair") }).click();
+                await p.getByText(t("hosted.handoff.opened")).waitFor({ timeout: 10_000 });
+              },
+            });
+            await portal("devices-no-client-desktop-light", {
+              page: "/devices",
+              afterSignIn: async (p) => {
+                await p.getByRole("button", { name: t("hosted.handoff.pair") }).click();
+                await p.getByText(t("hosted.handoff.unavailable")).waitFor({ timeout: 10_000 });
+              },
+            });
+            await portal("security-desktop-light", { page: "/security" });
+            await portal("security-desktop-dark", { page: "/security", colorScheme: "dark" });
+            await portal("backups-desktop-light", { page: "/backups" });
+            await portal("privacy-desktop-light", { page: "/privacy" });
+            await portal("privacy-desktop-dark", { page: "/privacy", colorScheme: "dark" });
+            await portal("privacy-rtl-ar-desktop-dark", { page: "/privacy", lang: "ar", colorScheme: "dark" });
+            await portal("privacy-long-de-desktop-light", { page: "/privacy", lang: "de" });
+            await portal("overview-reduced-motion-large-text", { reducedMotion: "reduce", largeText: true });
+            for (const vp of VIEWPORT_MATRIX) {
+              if (vp.id === "desktop") continue;
+              await portal(`sign-in-${vp.id}-light`, { page: null, viewportId: vp.id });
+              await portal(`overview-${vp.id}-dark`, { state: "lost", colorScheme: "dark", viewportId: vp.id });
+              await portal(`privacy-${vp.id}-light`, { page: "/privacy", viewportId: vp.id });
+            }
+          } finally {
+            await hostedServer.close();
+          }
+        } finally {
+          rmSync(hostedTmp, { recursive: true, force: true });
         }
       } finally {
         await rootServer.close();

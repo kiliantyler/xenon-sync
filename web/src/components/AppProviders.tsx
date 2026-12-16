@@ -3,6 +3,8 @@ import { RouterProvider, type AnyRouter } from "@tanstack/react-router";
 import { Direction } from "radix-ui";
 import { useTranslation } from "react-i18next";
 import { AuthProvider, useAuth } from "@/auth/context";
+import { ShellProvider } from "@/components/shell";
+import { syncShell } from "@/components/SyncShell";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 function AuthBoundRouter({ router, queryClient }: { router: AnyRouter; queryClient: QueryClient }) {
@@ -27,9 +29,11 @@ export function AppProviders({
     <Direction.Provider dir={dir}>
       <QueryClientProvider client={client}>
         <AuthProvider>
-          <TooltipProvider delayDuration={delayDuration}>
-            <AuthBoundRouter router={router} queryClient={client} />
-          </TooltipProvider>
+          <ShellProvider value={syncShell}>
+            <TooltipProvider delayDuration={delayDuration}>
+              <AuthBoundRouter router={router} queryClient={client} />
+            </TooltipProvider>
+          </ShellProvider>
         </AuthProvider>
       </QueryClientProvider>
     </Direction.Provider>

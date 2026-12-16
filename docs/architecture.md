@@ -116,6 +116,12 @@ extension, using cookie-based web sessions instead of device credentials. Key
 derivation happens in the browser (`web/src/crypto/`), so the password never
 reaches the server.
 
+`vite build --mode hosted` (`pnpm run build:hosted`) builds the hosted account
+portal from its own entry, `web/src/hosted/`, for Vercel. It shares the layout,
+design system and locales, but has no Vault, key or decryption code: it calls
+only the managed account API (protocol §18.2) with an in-memory session and
+hands key creation, pairing, recovery and restore to an installed client.
+
 ## Data model
 
 The server uses one database selected by `DATABASE_URL`. PostgreSQL is

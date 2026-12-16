@@ -23,6 +23,8 @@ export const routes = [
   "email/begin",
   "email/finish",
   "email/remove",
+  "passkeys/begin",
+  "passkeys/remove",
   ...vaultPaths,
 ];
 
@@ -31,6 +33,8 @@ export const sessionMs = 900_000;
 export const sessionLimit = 8;
 // Sensitive changes need a passkey session issued within the last five minutes.
 export const freshMs = 300_000;
+// Passkeys per account. Deletion removes them in one transaction.
+export const maxPasskeys = 10;
 
 export const random = () => isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(32)));
 export const digest = async (text: string) =>

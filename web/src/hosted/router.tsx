@@ -1,0 +1,64 @@
+import { createRootRoute, createRoute, createRouter, Navigate, Outlet } from "@tanstack/react-router";
+import Layout from "@/components/Layout";
+import { RouteErrorFallback } from "@/components/RouteErrorBoundary";
+import { Toaster } from "@/components/ui/sonner";
+import { routerBasename } from "@/design";
+import Backups from "./pages/Backups";
+import Devices from "./pages/Devices";
+import Overview from "./pages/Overview";
+import Privacy from "./pages/Privacy";
+import Security from "./pages/Security";
+import SignIn from "./pages/SignIn";
+import { useHostedSession } from "./session";
+
+const rootRoute = createRootRoute({
+  component: function HostedRoot() {
+    return (
+      <>
+        <Outlet />
+        <Toaster />
+      </>
+    );
+  },
+  errorComponent: RouteErrorFallback,
+});
+
+const signInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in",
+  component: function SignInRoute() {
+    const { session } = useHostedSession();
+    return session ? <Navigate to="/" replace /> : <SignIn />;
+  },
+});
+
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "_account",
+  component: function AccountLayout() {
+    const { session } = useHostedSession();
+    return session ? <Layout /> : <Navigate to={"/sign-in" as never} replace />;
+  },
+});
+
+const page = (path: string, component: () => React.ReactNode) =>
+  createRoute({ getParentRoute: () => accountRoute, path, component });
+
+const routeTree = rootRoute.addChildren([
+  signInRoute,
+  accountRoute.addChildren([
+    page("/", Overview),
+    page("/devices", Devices),
+    page("/security", Security),
+    page("/backups", Backups),
+    page("/privacy", Privacy),
+  ]),
+]);
+
+export function createHostedRouter() {
+  return createRouter({
+    routeTree,
+    basepath: routerBasename(),
+    defaultErrorComponent: RouteErrorFallback,
+  });
+}

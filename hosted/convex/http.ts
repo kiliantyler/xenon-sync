@@ -47,15 +47,24 @@ async function readBody(request: Request) {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
-async function begin(ctx: ActionCtx, purpose: "register" | "login", rpID: string) {
-  const accountId = purpose === "register" ? random() : undefined;
+// An added passkey reuses the account ID as its user handle, so discoverable
+// sign-in with either passkey reaches the same account.
+async function begin(
+  ctx: ActionCtx,
+  purpose: "register" | "login" | "add",
+  rpID: string,
+  add?: { accountId: string; session: string },
+) {
+  const accountId = purpose === "register" ? random() : add?.accountId;
   const challenge = random();
   const result = await ctx.runMutation(internal.accounts.begin, {
     purpose,
     digest: await digest(challenge),
     accountId,
     rpId: rpID,
+    session: add?.session,
   });
+  if (result === "denied") return denied();
   if (result !== "issued") return Response.json({ error: result }, { status: result === "closed" ? 403 : 409 });
   const options = { rpID, timeout: challengeMs, challenge: isoBase64URL.toBuffer(challenge) };
   return Response.json(
@@ -124,7 +133,7 @@ async function finish(
     rpId: rp.id,
   });
   if (!pending) return denied();
-  const { accountId, purpose, expiresAt, key } = pending;
+  const { accountId, purpose, expiresAt, key, session } = pending;
   const expected = {
     expectedChallenge: challenge,
     expectedOrigin: rp.origin,
@@ -133,7 +142,7 @@ async function finish(
   };
   let publicKey: ArrayBuffer;
   let counter: number;
-  if (purpose === "register") {
+  if (purpose !== "login") {
     const registration = response as RegistrationResponseJSON;
     if (registration.clientExtensionResults?.credProps?.rk === false) return denied();
     const attestation = decodeAttestationObject(isoBase64URL.toBuffer(registration.response.attestationObject));
@@ -169,9 +178,12 @@ async function finish(
     publicKey,
     counter,
     digest: await sessionDigest(accountId, token),
+    session,
   });
-  if (expiry === "capacity") return Response.json({ error: "capacity" }, { status: 409 });
+  if (expiry === "capacity" || expiry === "passkey_limit") return Response.json({ error: expiry }, { status: 409 });
   if (expiry === "denied") return denied();
+  // Adding a passkey opens no session: the one that asked stays in use.
+  if (expiry === "added") return Response.json({});
   return Response.json({ accountId, token, scope: "manage", expiresAt: expiry });
 }
 
@@ -194,6 +206,7 @@ async function route(ctx: ActionCtx, request: Request, path: string, rp: Relying
   const token = request.headers.get("Authorization")?.match(/^Bearer +([a-zA-Z0-9_-]{43})$/i)?.[1];
   if (path.startsWith("email/")) return (await emailRoute(ctx, path, body, token)) ?? denied();
   if (vaultPaths.includes(path)) return (await vaultRoute(ctx, path, body, token)) ?? denied();
+  if (path.startsWith("passkeys/")) return (await passkeyRoute(ctx, path, body, token, rp)) ?? denied();
   if (Object.keys(body).length !== 1) return denied();
   if (path === "begin")
     return body.purpose === "register" || body.purpose === "login" ? begin(ctx, body.purpose, rp.id) : denied();
@@ -203,6 +216,25 @@ async function route(ctx: ActionCtx, request: Request, path: string, rp: Relying
     logout: path === "logout",
   });
   return result ? Response.json(result) : denied();
+}
+
+// Passkey management for a fresh passkey session. Returns null for a refused request.
+async function passkeyRoute(
+  ctx: ActionCtx,
+  path: string,
+  body: Record<string, unknown>,
+  token: string | undefined,
+  rp: RelyingParty,
+) {
+  const { accountId, passkeyId, ...rest } = body;
+  if (!token || typeof accountId !== "string" || !id.test(accountId) || Object.keys(rest).length) return null;
+  const session = await sessionDigest(accountId, token);
+  if (path === "passkeys/begin")
+    return passkeyId === undefined ? begin(ctx, "add", rp.id, { accountId, session }) : null;
+  if (typeof passkeyId !== "string" || passkeyId.length > 64) return null;
+  const result = await ctx.runMutation(internal.accounts.removePasskey, { session, passkeyId });
+  if (result === "last") return Response.json({ error: "last" }, { status: 409 });
+  return result === "removed" ? Response.json({}) : null;
 }
 
 for (const path of routes) {

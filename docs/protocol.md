@@ -1627,8 +1627,10 @@ client data. Values use unpadded base64url and expiry uses Unix milliseconds.
 | Path | Request | Success (200) |
 | --- | --- | --- |
 | `begin` | Only `purpose`, either `register` or `login` | WebAuthn creation or request options. Registration uses a random user handle. Login has no account hint. |
-| `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. |
-| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `enrolled` device IDs in enrollment order, `vault` (`empty`, `ready`, `rotate` after a removal or `erasing` after a reset), `kit` (`none`, `unconfirmed` or `confirmed`), `deviceLimit`, `remainingBytes` under the account limit, `restorePoints` (how many are stored), `remainingPointBytes` under the restore point budget, and `email` (whether a verified address is attached). No grant, key, label or credential data. Show each device under a generic alias. This is the web half of a user export. |
+| `passkeys/begin` | Only `accountId`, with a passkey session from the last five minutes | WebAuthn creation options for another passkey on this account, with the account ID as user handle. 409 `passkey_limit` at 10 passkeys. |
+| `passkeys/remove` | `accountId` and `passkeyId`, with a passkey session from the last five minutes | Empty object. 409 `last` for the account's only passkey. Another account's passkey is refused with 401. |
+| `finish` | The WebAuthn public-key credential JSON, including client data, and the user handle on login | `accountId`, opaque `token`, `expiresAt`, `scope: "manage"`. Store the token securely. Finishing a `passkeys/begin` ceremony opens no session: it stores the passkey only while the session that began it is still fresh, and returns an empty object. |
+| `inventory` | Only `accountId` and an HTTP `Authorization: Bearer <token>` header | `accountId`, enrolled `devices` count, `enrolled` device IDs in enrollment order, `vault` (`empty`, `ready`, `rotate` after a removal or `erasing` after a reset), `kit` (`none`, `unconfirmed` or `confirmed`), `deviceLimit`, `remainingBytes` under the account limit, `restorePoints` (how many are stored), `remainingPointBytes` under the restore point budget, `email` (whether a verified address is attached), and `passkeys`, each `id` and `createdAt` in creation order. No grant, key, label or credential data. Show each device under a generic alias. This is the web half of a user export. |
 | `logout` | Same as inventory | Empty object. This session is invalid immediately. |
 | `email/begin` | `email` alone to sign in, or `accountId` and `email` with a fresh passkey session to attach or change the address | `challenge` and `expiresAt`. The same reply for known and unknown addresses. Only a known address, or the one being attached, receives a six-digit code. |
 | `email/finish` | `challenge` and `code`, plus `accountId` with the same session when attaching | Sign-in returns the `finish` session fields. Attaching returns an empty object and replaces any previous address. |
@@ -1658,6 +1660,32 @@ identical `finish` request if its challenge is still valid. For an expired
 challenge or a rejected proof, restart the ceremony. If a registration
 response was lost, try discoverable sign-in first. Never replay an
 enrollment with an unknown outcome or assume it created a vault.
+
+#### Hosted portal handoff
+
+The account portal (`web/src/hosted/`) manages the account but never
+creates keys, pairs a device, recovers or restores content: an installed
+client does that work. The portal asks a client on the same device to open
+the screen for it through `window.postMessage` messages in the portal's own
+window, version 1. Both sides post with the portal's origin as target and
+accept only messages whose origin is the portal's. Each message is an object
+with `channel: "xenon-account-handoff"`, `v: 1`, `type` and `nonce`; a reply
+repeats the request's `nonce`.
+
+| `type`     | From   | Fields                                                                      | Meaning                                |
+| ---------- | ------ | --------------------------------------------------------------------------- | -------------------------------------- |
+| `hello`    | Portal | None                                                                        | Is a client listening?                 |
+| `ready`    | Client | `actions`, the subset of `setup`, `pair`, `recover` and `restore` it offers | A client listens.                      |
+| `open`     | Portal | `action`                                                                    | Open the client's screen for `action`. |
+| `opened`   | Client | `action`                                                                    | The client shows that screen.          |
+| `declined` | Client | `action`                                                                    | The client will not open it.           |
+
+No message carries an account ID, session, key, kit or device data. A client
+signs in with its own passkey ceremony. The portal waits 800 ms for `ready`
+and five seconds for `opened` or `declined`; without a reply, or without the
+action in `ready`, it tells the user that no compatible app answered.
+`opened` means only that the client's screen is showing: the portal shows a
+result only once `inventory` reports it.
 
 #### Hosted vault API
 

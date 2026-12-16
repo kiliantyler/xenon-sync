@@ -21,7 +21,8 @@ operator decisions.
 Use [the deployment template](../hosted/.env.example) for a dedicated
 Convex environment. An operator with deployment access sets these in
 the Convex dashboard, separately from the CLI's local project selection.
-For the planned public site use `sync.xenonbrowser.com` as `XENON_RP_ID`.
+For the public site use the account portal's host, `account.xenonbrowser.com`,
+as `XENON_RP_ID`.
 The template deliberately uses a test domain. Use separate credentials
 and deployments for staging and production. Keep deploy credentials out
 of the web build, tests and repository.
@@ -110,6 +111,38 @@ of reads and writes. Set application limits below provider capacity. Alert
 on aggregate refusals, contention and cleanup lag. Check infrastructure
 log retention and access separately from application storage. Keep request
 bodies, authorization headers and individual activity out of diagnostics.
+
+### Account portal
+
+The account portal is the dashboard's hosted build (`web/src/hosted/`). It
+manages passkeys, email, devices, restore point metadata, export and
+deletion. It has no vault and never creates, holds or asks for a key or a
+recovery kit; it hands that work to an installed client
+([protocol §18.2](protocol.md#hosted-portal-handoff)). Serve it from Vercel
+at `https://account.xenonbrowser.com`:
+
+1. Create a Vercel project for the repository with `web` as its root
+   directory. [`web/vercel.json`](../web/vercel.json) sets the install and
+   build commands (`pnpm run build:hosted`), the app route fallback, the
+   security headers and the caching: no caching for pages, a year for
+   fingerprinted `/assets/`.
+2. Set `VITE_XENON_ACCOUNTS_URL` to the Convex deployment's HTTP actions
+   origin, for example `https://<deployment>.convex.site`, with no path. The
+   build fails without a valid HTTPS origin and pins it in the page's
+   `connect-src` policy, which narrows the header's `https:`.
+3. Set the deployment's `XENON_RP_ID` to the portal's host. A preview
+   deployment builds against its own isolated Convex deployment and relying
+   party, as above.
+4. Leave Vercel Web Analytics, Speed Insights and toolbar injection off.
+   The portal sends nothing to a third party.
+
+The portal states the default restore point and backup retention (90 and
+35 days). If the deployment changes `XENON_POINT_RETENTION_DAYS` or
+`XENON_BACKUP_RETENTION_DAYS`, change `hosted.backups` and
+`hosted.privacy.provider` in every locale of `web/src/i18n/locales/` in the
+same release. `pnpm --dir web run design:check` builds the portal and serves
+it under `vercel.json` against a synthetic account service and a synthetic
+installed client, so the configuration is checked without a deployment.
 
 ### Incidents and restore
 

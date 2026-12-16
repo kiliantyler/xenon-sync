@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 import { internalMutation, type DatabaseReader, type DatabaseWriter } from "./_generated/server";
-import { challengeMs, limit, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
+import { challengeMs, limit, maxPasskeys, signupCapacity, relyingParty, sessionLimit, sessionMs } from "./policy";
 import { credential, purpose } from "./schema";
-import { available, findAccount, deviceLimit, accountBytes, maxDevices } from "./access";
+import { available, findAccount, deviceLimit, accountBytes, maxDevices, signedIn } from "./access";
 import { maxPoints, pointBytes } from "./points";
 import { findEmail, retireFingerprints } from "./email";
 import { count } from "./metrics";
@@ -28,17 +28,49 @@ export const admit = internalMutation({
 });
 
 export const begin = internalMutation({
-  args: { purpose, digest: v.string(), rpId: v.string(), accountId: v.optional(v.string()) },
-  returns: v.union(v.literal("closed"), v.literal("capacity"), v.literal("issued")),
+  args: {
+    purpose,
+    digest: v.string(),
+    rpId: v.string(),
+    accountId: v.optional(v.string()),
+    session: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.literal("closed"),
+    v.literal("capacity"),
+    v.literal("issued"),
+    v.literal("denied"),
+    v.literal("passkey_limit"),
+  ),
   handler: async ({ db }, args) => {
     if (args.purpose === "register") {
       const admission = await signupCapacity(db);
       if (typeof admission === "string") return admission;
     }
+    if (args.purpose === "add") {
+      const added = await canAddPasskey(db, args.session, args.accountId);
+      if (added !== true) return added;
+    }
     await db.insert("challenges", { ...args, expiresAt: Date.now() + challengeMs });
     return "issued" as const;
   },
 });
+
+function accountPasskeys(db: DatabaseReader, accountId: string) {
+  return db
+    .query("passkeys")
+    .withIndex("by_account", (q) => q.eq("accountId", accountId))
+    .take(maxPasskeys);
+}
+
+// Adding a passkey needs a fresh passkey session of the same account, checked
+// when the challenge is issued and again when the new credential is stored.
+async function canAddPasskey(db: DatabaseReader, session: string | undefined, accountId: string | undefined) {
+  const account = session ? await signedIn(db, session, "fresh") : null;
+  if (!account || account.accountId !== accountId) return "denied" as const;
+  if ((await accountPasskeys(db, accountId)).length >= maxPasskeys) return "passkey_limit" as const;
+  return true;
+}
 
 function findPasskey(db: DatabaseReader, credentialHash: string) {
   return db
@@ -57,6 +89,7 @@ export const consume = internalMutation({
       accountId: v.string(),
       expiresAt: v.number(),
       key: v.optional(v.object(credential)),
+      session: v.optional(v.string()),
     }),
   ),
   handler: async ({ db }, { digest, credentialHash, rpId }) => {
@@ -69,6 +102,10 @@ export const consume = internalMutation({
     if (row.expiresAt <= Date.now() || row.rpId !== rpId || rpId !== relyingParty()?.id) return null;
     const { purpose, expiresAt } = row;
     if (purpose === "register") return row.accountId ? { purpose, expiresAt, accountId: row.accountId } : null;
+    if (purpose === "add")
+      return row.accountId && row.session
+        ? { purpose, expiresAt, accountId: row.accountId, session: row.session }
+        : null;
     const key = await findPasskey(db, credentialHash);
     return key
       ? {
@@ -82,13 +119,37 @@ export const consume = internalMutation({
 });
 
 export const complete = internalMutation({
-  args: { ...credential, accountId: v.string(), digest: v.string(), purpose, expiresAt: v.number(), rpId: v.string() },
-  returns: v.union(v.literal("denied"), v.literal("capacity"), v.number()),
-  handler: async ({ db }, { credentialHash, publicKey, counter, accountId, digest, purpose, expiresAt, rpId }) => {
+  args: {
+    ...credential,
+    accountId: v.string(),
+    digest: v.string(),
+    purpose,
+    expiresAt: v.number(),
+    rpId: v.string(),
+    session: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.literal("denied"),
+    v.literal("capacity"),
+    v.literal("passkey_limit"),
+    v.literal("added"),
+    v.number(),
+  ),
+  handler: async (
+    { db },
+    { credentialHash, publicKey, counter, accountId, digest, purpose, expiresAt, rpId, session },
+  ) => {
     const now = Date.now();
     if (expiresAt <= now || rpId !== relyingParty()?.id) return "denied" as const;
     const key = await findPasskey(db, credentialHash);
     const account = await findAccount(db, accountId);
+    if (purpose === "add") {
+      if (key) return "denied" as const;
+      const added = await canAddPasskey(db, session, accountId);
+      if (added !== true) return added;
+      await db.insert("passkeys", { accountId, credentialHash, publicKey, counter });
+      return "added" as const;
+    }
     if (purpose === "register") {
       if (key || account) return "denied" as const;
       const admission = await signupCapacity(db);
@@ -139,6 +200,8 @@ export const manage = internalMutation({
       restorePoints: v.number(),
       remainingPointBytes: v.number(),
       email: v.boolean(),
+      // Opaque IDs and enrollment times in enrollment order. No credential ID or key.
+      passkeys: v.array(v.object({ id: v.string(), createdAt: v.number() })),
     }),
   ),
   handler: async ({ db }, { digest, logout }) => {
@@ -179,7 +242,26 @@ export const manage = internalMutation({
       ).length,
       remainingPointBytes: Math.max(0, pointBytes() - (account.fileBytes ?? 0)),
       email: !!(await findEmail(db, accountId)),
+      passkeys: (await accountPasskeys(db, accountId))
+        .sort((a, b) => a._creationTime - b._creationTime)
+        .map((row) => ({ id: row._id, createdAt: Math.floor(row._creationTime) })),
     };
+  },
+});
+
+// Remove one passkey with fresh passkey proof. The last one stays: without it
+// the account could be reached only by an email session, which cannot manage it.
+export const removePasskey = internalMutation({
+  args: { session: v.string(), passkeyId: v.string() },
+  returns: v.union(v.literal("denied"), v.literal("last"), v.literal("removed")),
+  handler: async ({ db }, { session, passkeyId }) => {
+    const account = await signedIn(db, session, "fresh");
+    const id = db.normalizeId("passkeys", passkeyId);
+    const row = id && (await db.get(id));
+    if (!account || !row || row.accountId !== account.accountId) return "denied" as const;
+    if ((await accountPasskeys(db, account.accountId)).length <= 1) return "last" as const;
+    await db.delete(row._id);
+    return "removed" as const;
   },
 });
 

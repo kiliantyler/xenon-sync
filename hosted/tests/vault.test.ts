@@ -205,6 +205,7 @@ test.each(["qr", "manual"])(
       restorePoints: 0,
       remainingPointBytes: expect.any(Number),
       email: false,
+      passkeys: [{ id: expect.any(String), createdAt: expect.any(Number) }],
     });
   },
 );

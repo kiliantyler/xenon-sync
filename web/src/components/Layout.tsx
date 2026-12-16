@@ -1,20 +1,16 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { ChevronsUpDown, Globe, Lock, LockOpen, LogOut, Moon, Search, ShieldCheck, Sun, UserRound } from "lucide-react";
-import { useAuth } from "@/auth/context";
-import { CommandPalette } from "@/components/CommandPalette";
+import { ChevronsUpDown, Globe, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { appAssetUrl, DESIGN_PACKAGE, SOURCE_REPOSITORY_URL } from "@/design";
-import { useLockVaultAction, useSafeLogout } from "@/hooks/use-session-actions";
 import { setLanguage } from "@/i18n";
 import { isSupportedLanguage, LANGUAGES } from "@/i18n/languages";
 import { useLogicalSide } from "@/lib/direction";
-import { allNavItems, recoveryNavItems, syncNavItems, type NavItemDef } from "@/lib/navigation";
+import type { NavItemDef } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { toggleTheme, useTheme } from "@/theme";
-import { useUnlocked } from "@/vault/store";
 import LanguageSelect from "./LanguageSelect";
-import { Alert } from "./ui/alert";
+import { useShell } from "./shell";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import {
   Breadcrumb,
@@ -25,7 +21,6 @@ import {
   BreadcrumbSeparator,
 } from "./ui/breadcrumb";
 import { IconActionButton } from "./ui/button";
-import { Kbd } from "./ui/kbd";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,18 +71,19 @@ function BrandSymbol({ size = "md" }: { size?: "sm" | "md" }) {
   );
 }
 
-function BrandMark({ to, collapsed = false }: { to: "/" | "/login"; collapsed?: boolean }) {
+function BrandMark({ to, collapsed = false }: { to: string; collapsed?: boolean }) {
+  const { brand } = useShell();
   return (
     <Link
-      to={to}
+      to={to as never}
       data-xn-brand=""
-      aria-label="Xenon Sync"
+      aria-label={brand}
       className={cn("shrink-0", collapsed && "justify-center px-0")}
     >
       <BrandSymbol />
       {!collapsed && (
         <span data-xn-font="display" className="whitespace-nowrap">
-          Xenon Sync
+          {brand}
         </span>
       )}
     </Link>
@@ -108,12 +104,12 @@ function ThemeToggleButton({ align = "end" }: { align?: "start" | "center" | "en
 
 /** Shadcn NavUser account switcher in SidebarFooter: avatar icon + dropdown menu (never exposes email in sidebar). */
 function NavUser() {
-  const safeLogout = useSafeLogout();
-  const handleLockVault = useLockVaultAction();
+  const { security, useSignOut, AccountMenuItems } = useShell();
+  const signOut = useSignOut();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const theme = useTheme();
-  const unlocked = useUnlocked();
+  const SecurityIcon = security.icon;
   const { open, isMobile, setOpenMobile } = useSidebar();
   const endSide = useLogicalSide("end");
   const collapsed = !open && !isMobile;
@@ -161,11 +157,11 @@ function NavUser() {
               <DropdownMenuItem
                 onSelect={() => {
                   if (isMobile) setOpenMobile(false);
-                  void navigate({ to: "/security" });
+                  void navigate({ to: security.to as never });
                 }}
               >
-                <ShieldCheck aria-hidden="true" className="text-xn-accent" />
-                <span>{t("nav.security")}</span>
+                <SecurityIcon aria-hidden="true" className="text-xn-accent" />
+                <span>{t(security.key)}</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => toggleTheme()}>
                 {theme === "dark" ? (
@@ -196,15 +192,10 @@ function NavUser() {
                   </DropdownMenuRadioGroup>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-              {unlocked && (
-                <DropdownMenuItem onSelect={handleLockVault}>
-                  <Lock aria-hidden="true" className="text-xn-accent" />
-                  <span>{t("layout.lockVault")}</span>
-                </DropdownMenuItem>
-              )}
+              {AccountMenuItems && <AccountMenuItems />}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="danger" onSelect={() => void safeLogout()}>
+            <DropdownMenuItem variant="danger" onSelect={signOut}>
               <LogOut aria-hidden="true" />
               <span>{t("layout.logOut")}</span>
             </DropdownMenuItem>
@@ -215,7 +206,7 @@ function NavUser() {
   );
 }
 
-function NavGroupList({ label, items }: { label: string; items: NavItemDef[] }) {
+function NavGroupList({ label, items }: { label: string; items: NavItemDef<string>[] }) {
   const { t } = useTranslation();
   const { open, isMobile, setOpenMobile } = useSidebar();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -234,7 +225,7 @@ function NavGroupList({ label, items }: { label: string; items: NavItemDef[] }) 
               <SidebarMenuItem key={item.to}>
                 <SidebarMenuButton asChild isActive={active} tooltip={itemLabel}>
                   <Link
-                    to={item.to}
+                    to={item.to as never}
                     preload="intent"
                     onClick={() => {
                       if (isMobile) setOpenMobile(false);
@@ -298,17 +289,15 @@ export function LegalFooter({ container = false }: { container?: boolean }) {
 }
 
 function AppShell({ children }: { children?: ReactNode }) {
-  const { user } = useAuth();
+  const { brand, home, groups, HeaderActions, Notice } = useShell();
   const { t } = useTranslation();
   const { open, isMobile } = useSidebar();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const collapsed = !open && !isMobile;
-  const unlocked = useUnlocked();
-  const handleLockVault = useLockVaultAction();
-  const [commandOpen, setCommandOpen] = useState(false);
 
+  const allItems = groups.flatMap((group) => group.items);
   const activeNav =
-    allNavItems.find((item) => (item.exact ? pathname === item.to : pathname.startsWith(item.to))) ?? allNavItems[0];
+    allItems.find((item) => (item.exact ? pathname === item.to : pathname.startsWith(item.to))) ?? allItems[0];
 
   return (
     <>
@@ -321,12 +310,13 @@ function AppShell({ children }: { children?: ReactNode }) {
         closeLabel={t("common.close")}
       >
         <SidebarHeader>
-          <BrandMark to="/" collapsed={collapsed} />
+          <BrandMark to={home} collapsed={collapsed} />
         </SidebarHeader>
         <SidebarContent>
           <nav aria-label={t("layout.navigation")} className="flex flex-col gap-4">
-            <NavGroupList label={t("layout.groupSync")} items={syncNavItems} />
-            <NavGroupList label={t("layout.groupRecovery")} items={recoveryNavItems} />
+            {groups.map((group) => (
+              <NavGroupList key={group.label} label={t(group.label)} items={group.items} />
+            ))}
           </nav>
         </SidebarContent>
         <SidebarFooter>
@@ -344,7 +334,7 @@ function AppShell({ children }: { children?: ReactNode }) {
               <BreadcrumbList>
                 <BreadcrumbItem>
                   <BreadcrumbLink asChild>
-                    <Link to="/">Xenon Sync</Link>
+                    <Link to={home as never}>{brand}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />
@@ -353,49 +343,22 @@ function AppShell({ children }: { children?: ReactNode }) {
                 </BreadcrumbItem>
               </BreadcrumbList>
             </Breadcrumb>
-            <Link to="/" className="inline-flex items-center gap-2 no-underline md:hidden">
+            <Link to={home as never} className="inline-flex items-center gap-2 no-underline md:hidden">
               <BrandSymbol size="sm" />
               <span data-xn-font="display" className="text-sm font-medium text-xn-text">
-                Xenon Sync
+                {brand}
               </span>
             </Link>
           </div>
           <div className="flex items-center gap-1">
-            {unlocked && (
-              <IconActionButton
-                label={t("layout.lockVault")}
-                tone="subtle"
-                tooltipAlign="end"
-                className="border-xn-accent/40 text-xn-accent"
-                onClick={handleLockVault}
-              >
-                <LockOpen aria-hidden="true" />
-              </IconActionButton>
-            )}
-            <IconActionButton
-              label={t("layout.commandMenu")}
-              tone="ghost"
-              tooltipAlign="end"
-              tooltipExtra={<Kbd>⌘K</Kbd>}
-              onClick={() => setCommandOpen(true)}
-            >
-              <Search aria-hidden="true" />
-            </IconActionButton>
+            {HeaderActions && <HeaderActions />}
             <ThemeToggleButton align="end" />
           </div>
         </header>
-        <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
 
         <div className="xn-content-pane flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
           <main id="main-content" className="flex-1 px-4 py-5 md:px-8 md:py-7">
-            {user?.recoveryCodeConfirmed === false && (
-              <Alert tone="warning" className="mb-6">
-                {t("layout.recoveryBanner")}{" "}
-                <Link to="/security" data-xn-link="">
-                  {t("layout.recoveryBannerLink")}
-                </Link>
-              </Alert>
-            )}
+            {Notice && <Notice />}
             <div>{children ?? <Outlet />}</div>
           </main>
           <LegalFooter />
@@ -407,6 +370,7 @@ function AppShell({ children }: { children?: ReactNode }) {
 
 export default function Layout({ variant = "app", title, children }: LayoutProps) {
   const { t } = useTranslation();
+  const { signIn } = useShell();
 
   if (variant === "auth") {
     return (
@@ -415,7 +379,7 @@ export default function Layout({ variant = "app", title, children }: LayoutProps
           {t("layout.skipToContent")}
         </a>
         <header data-xn-header="" data-xn-container="" className="flex-wrap gap-x-3 gap-y-2">
-          <BrandMark to="/login" />
+          <BrandMark to={signIn} />
           <div data-xn-actions="" className="ms-auto">
             <LanguageSelect placement="bottom" className="w-auto sm:w-40" />
             <ThemeToggleButton align="end" />

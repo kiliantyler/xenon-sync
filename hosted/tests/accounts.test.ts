@@ -44,6 +44,50 @@ test("registers a discoverable passkey and signs in again", async () => {
   expect(await ok(post(t, "inventory", { accountId }, again.token))).toMatchObject({ accountId, devices: 0 });
 });
 
+test("a fresh passkey session adds and removes passkeys that sign in to the same account", async () => {
+  const t = backend();
+  const { accountId, token } = await signup(t);
+  const second = passkey();
+  const start = await ok(post(t, "passkeys/begin", { accountId }, token));
+  expect(start.user.id).toBe(accountId);
+  expect(start.authenticatorSelection).toMatchObject({ residentKey: "required", userVerification: "required" });
+  // Adding opens no session of its own.
+  expect(await ok(post(t, "finish", second(start.challenge)))).toEqual({});
+  const login = await ok(post(t, "begin", { purpose: "login" }));
+  const viaSecond = await ok(post(t, "finish", second(login.challenge, accountId)));
+  expect(viaSecond.accountId).toBe(accountId);
+
+  const { passkeys } = await ok(post(t, "inventory", { accountId }, token));
+  expect(passkeys).toEqual([
+    { id: expect.any(String), createdAt: expect.any(Number) },
+    { id: expect.any(String), createdAt: expect.any(Number) },
+  ]);
+  // Another account's session cannot remove this account's passkey.
+  const other = await signup(t);
+  expect(
+    (await post(t, "passkeys/remove", { accountId: other.accountId, passkeyId: passkeys[0].id }, other.token)).status,
+  ).toBe(401);
+  expect(await ok(post(t, "passkeys/remove", { accountId, passkeyId: passkeys[0].id }, token))).toEqual({});
+  const last = await post(t, "passkeys/remove", { accountId, passkeyId: passkeys[1].id }, token);
+  expect(last.status).toBe(409);
+  expect(await last.json()).toEqual({ error: "last" });
+  expect((await ok(post(t, "inventory", { accountId }, token))).passkeys).toHaveLength(1);
+});
+
+test("adding or removing a passkey needs a fresh passkey session", async () => {
+  const t = backend();
+  const { accountId, token } = await signup(t);
+  const { passkeys } = await ok(post(t, "inventory", { accountId }, token));
+  const start = await ok(post(t, "passkeys/begin", { accountId }, token));
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 300_001);
+  // A challenge issued while fresh cannot be finished once the session is stale.
+  expect((await post(t, "finish", passkey()(start.challenge))).status).toBe(401);
+  expect((await post(t, "passkeys/begin", { accountId }, token)).status).toBe(401);
+  expect((await post(t, "passkeys/remove", { accountId, passkeyId: passkeys[0].id }, token)).status).toBe(401);
+  expect((await ok(post(t, "inventory", { accountId }, token))).passkeys).toEqual(passkeys);
+});
+
 test("Apple and web use the same relying party without a browser Origin header on native calls", async () => {
   const t = backend();
   const { apple } = fixture;
@@ -165,6 +209,7 @@ test("a session is scoped to one account and logout cuts off further use", async
     restorePoints: 0,
     remainingPointBytes: 10485760,
     email: false,
+    passkeys: [{ id: expect.any(String), createdAt: expect.any(Number) }],
   });
   await ok(post(t, "logout", { accountId }, token));
   expect((await post(t, "inventory", { accountId }, token)).status).toBe(401);
