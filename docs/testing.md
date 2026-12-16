@@ -23,8 +23,9 @@ From `server/`, run `SQLX_OFFLINE=true cargo test --locked --test sqlite_flow`
 without a PostgreSQL service. This builds the same binary and exercises
 the operator commands, migrations and router on temporary files. The
 interruption case exits a child process with a write transaction open.
-The normal server suite also runs `files_flow::sqlite_inline_lifecycle`
-with the portable traces below. The PostgreSQL cases in that test binary
+The normal server suite also runs the portable traces below on SQLite with
+each provider (`files_flow::sqlite_*_lifecycle`), and its SQLite backup,
+restore and upgrade cases with a separate store. The PostgreSQL cases in that test binary
 use live SQLx query validation at compile time.
 
 ### File lifecycle fixture
@@ -37,7 +38,7 @@ retries, damaged and missing bytes, account erasure and a restart.
 `server/tests/files_flow.rs` runs every trace through the HTTP API: on
 PostgreSQL with inline storage, a temporary directory and an S3-compatible
 service started in the test process (`s3s-fs`, signing checked, no real
-bucket), and on SQLite with inline storage. The S3 bucket also holds an
+bucket), and on SQLite with each of the three. The S3 bucket also holds an
 object outside the server's prefix, which every `stored` step checks is
 still there. A trace with `stores: ["separate"]` needs a
 store whose bytes can fail apart from the database, and the `database`

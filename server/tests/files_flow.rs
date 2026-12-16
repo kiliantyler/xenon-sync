@@ -245,6 +245,15 @@ async fn expire_records(pool: &PgPool) {
         .unwrap();
 }
 
+async fn expire_sqlite_records(pool: &sqlx::SqlitePool) {
+    sqlx::query(
+        "UPDATE unreferenced_files SET expires_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-1 second')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 impl FileStore for TestStore {
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
@@ -293,11 +302,23 @@ impl FileStore for TestStore {
 /// The app over `pool`, storing files in `store` or, without one, in the
 /// database.
 fn state_for(pool: PgPool, config: Config, store: Option<Arc<TestStore>>) -> AppState {
-    let files = match store {
+    AppState::new(
+        Database::from(pool).with_files(files(store)).unwrap(),
+        config,
+    )
+}
+
+fn files(store: Option<Arc<TestStore>>) -> Files {
+    match store {
         Some(store) => Files::Store(store),
         None => Files::Database,
-    };
-    AppState::new(Database::from(pool).with_files(files).unwrap(), config)
+    }
+}
+
+/// A SQLite installation's app, after `connect` as the server starts.
+async fn sqlite_state(config: &Config, store: Option<Arc<TestStore>>) -> AppState {
+    let db = xenon_sync_server::database::connect(config).await.unwrap();
+    AppState::new(db.with_files(files(store)).unwrap(), config.clone())
 }
 
 // --- portable lifecycle traces ---
@@ -330,15 +351,6 @@ struct Adapter {
 enum Probe {
     Postgres(PgPool),
     Sqlite(sqlx::SqlitePool),
-}
-
-impl Probe {
-    fn pg(&self) -> &PgPool {
-        match self {
-            Self::Postgres(pool) => pool,
-            Self::Sqlite(..) => panic!("separate store needs PostgreSQL"),
-        }
-    }
 }
 
 impl Adapter {
@@ -406,12 +418,7 @@ impl Adapter {
         };
         self.state = match &self.probe {
             Probe::Postgres(pool) => state_for(pool.clone(), self.config.clone(), store.clone()),
-            Probe::Sqlite(_) => AppState::new(
-                xenon_sync_server::database::connect(&self.config)
-                    .await
-                    .unwrap(),
-                self.config.clone(),
-            ),
+            Probe::Sqlite(_) => sqlite_state(&self.config, store.clone()).await,
         };
         self.store = store;
         self.devices = server_for(self.state.clone(), false);
@@ -452,15 +459,26 @@ impl Adapter {
     /// The store's id for the owner's copy of `step`'s file.
     async fn file_id(&self, step: &Value) -> Uuid {
         let (id, _) = self.files[step["file"].as_str().unwrap()];
-        sqlx::query_scalar!(
-            r#"SELECT p.file_id AS "file_id!" FROM bookmark_restore_points p
-               JOIN users u ON u.id = p.user_id WHERE u.email = $1 AND p.id = $2"#,
-            OWNER,
-            id
-        )
-        .fetch_one(self.probe.pg())
-        .await
-        .unwrap()
+        match &self.probe {
+            Probe::Postgres(pool) => sqlx::query_scalar!(
+                r#"SELECT p.file_id AS "file_id!" FROM bookmark_restore_points p
+                   JOIN users u ON u.id = p.user_id WHERE u.email = $1 AND p.id = $2"#,
+                OWNER,
+                id
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+            Probe::Sqlite(pool) => sqlx::query_scalar(
+                "SELECT p.file_id FROM bookmark_restore_points p
+                 JOIN users u ON u.id = p.user_id WHERE u.email = $1 AND p.id = $2",
+            )
+            .bind(OWNER)
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap(),
+        }
     }
 
     fn keep(&mut self, res: &axum_test::TestResponse) {
@@ -531,9 +549,17 @@ impl Adapter {
             }
             "usage" => match &self.probe {
                 Probe::Sqlite(pool) => {
-                    let bytes=sqlx::query_scalar::<_,i64>("SELECT COALESCE(s.restore_point_bytes,0) FROM users u LEFT JOIN sync_stats s ON s.user_id=u.id WHERE email=$1")
-                  .bind(Self::email(step)).fetch_one(pool).await.unwrap();
-                    json!([bytes, 0])
+                    let row = sqlx::query_as::<_, (i64, i64)>(
+                        "SELECT COALESCE((SELECT restore_point_bytes FROM sync_stats WHERE user_id = u.id), 0),
+                                COALESCE((SELECT SUM(reserved_bytes) FROM unreferenced_files WHERE user_id = u.id
+                                          AND expires_at > strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')), 0)
+                         FROM users u WHERE u.email = $1",
+                    )
+                    .bind(Self::email(step))
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+                    json!([row.0, row.1])
                 }
                 Probe::Postgres(pool) => {
                     let row = sqlx::query!(
@@ -600,9 +626,9 @@ impl Adapter {
                 json!("healed")
             }
             "expire" => {
-                // Only separate stores have outstanding reservations.
-                if let Probe::Postgres(pool) = &self.probe {
-                    expire_records(pool).await;
+                match &self.probe {
+                    Probe::Postgres(pool) => expire_records(pool).await,
+                    Probe::Sqlite(pool) => expire_sqlite_records(pool).await,
                 }
                 json!("expired")
             }
@@ -658,21 +684,21 @@ impl Adapter {
             }
             "inspect" => {
                 // Nothing a client received names where the bytes are kept.
-                let ids = if let Probe::Sqlite(pool) = &self.probe {
-                    sqlx::query_scalar::<_, Uuid>(
-                        "SELECT file_id FROM bookmark_restore_points WHERE file_id IS NOT NULL",
+                let ids = match &self.probe {
+                    Probe::Sqlite(pool) => sqlx::query_scalar::<_, Uuid>(
+                        "SELECT file_id FROM bookmark_restore_points WHERE file_id IS NOT NULL
+                         UNION SELECT file_id FROM unreferenced_files",
                     )
                     .fetch_all(pool)
                     .await
-                    .unwrap()
-                } else {
-                    sqlx::query_scalar!(
-                    r#"SELECT file_id AS "file_id!" FROM bookmark_restore_points WHERE file_id IS NOT NULL
-                       UNION SELECT file_id FROM unreferenced_files"#
-                )
-                .fetch_all(self.probe.pg())
-                .await
-                .unwrap()
+                    .unwrap(),
+                    Probe::Postgres(pool) => sqlx::query_scalar!(
+                        r#"SELECT file_id AS "file_id!" FROM bookmark_restore_points WHERE file_id IS NOT NULL
+                           UNION SELECT file_id FROM unreferenced_files"#
+                    )
+                    .fetch_all(pool)
+                    .await
+                    .unwrap(),
                 };
                 assert_eq!(ids.is_empty(), self.store.is_none());
                 // Nor where the store is or how the server signs in to it.
@@ -695,6 +721,16 @@ enum Provider {
     S3,
 }
 
+impl Provider {
+    async fn store(self) -> Option<Arc<TestStore>> {
+        match self {
+            Self::Database => None,
+            Self::Filesystem => Some(TestStore::filesystem().await),
+            Self::S3 => Some(TestStore::on(Backend::s3().await).await),
+        }
+    }
+}
+
 async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
     assert_eq!(fixture["schema"], 1);
@@ -704,11 +740,7 @@ async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
         .iter()
         .find(|trace| trace["name"] == name)
         .unwrap_or_else(|| panic!("no trace named {name:?}"));
-    let store = match provider {
-        Provider::Database => None,
-        Provider::Filesystem => Some(TestStore::filesystem().await),
-        Provider::S3 => Some(TestStore::on(Backend::s3().await).await),
-    };
+    let store = provider.store().await;
     let limit = trace["limit"].as_i64().unwrap();
     let mut adapter = Adapter::new(pool, store, &fixture, limit).await;
     check_trace(&mut adapter, trace).await;
@@ -719,7 +751,8 @@ async fn check_trace(adapter: &mut Adapter, trace: &Value) {
         assert_eq!(
             adapter.run(step).await,
             step["expect"],
-            "step {index}: {step}"
+            "{}, step {index}: {step}",
+            trace["name"]
         );
     }
 }
@@ -973,20 +1006,6 @@ async fn a_store_the_server_cannot_use_stops_startup() {
     assert_eq!(startup(s3.open()).await, Ok(()));
     let wrong_secret = startup(ObjectFiles::s3(&s3.settings("wrong"))).await;
     assert!(wrong_secret.unwrap_err().contains("403"));
-
-    // SQLite keeps its bytes in the database and refuses the store.
-    let installation = Installation::new();
-    installation.init();
-    let mut config = test_config();
-    config.database_url = installation.url();
-    let sqlite = xenon_sync_server::database::connect(&config).await.unwrap();
-    let refused = sqlite.with_files(Files::Store(Arc::new(s3.open().unwrap())));
-    assert_eq!(
-        refused.err().map(|e| e.to_string()).as_deref(),
-        Some(
-            "SQLite keeps snapshots and restore points in the database: set FILE_STORAGE=database"
-        )
-    );
 }
 
 /// An id is written once on every separate store: the same bytes again
@@ -1297,34 +1316,332 @@ async fn erasing_an_account_reclaims_its_snapshot_file(pool: PgPool) {
     assert_eq!(store.count().await, 0);
 }
 
-#[tokio::test]
-async fn sqlite_inline_lifecycle() {
+/// Every trace a provider allows, on a SQLite installation of its own.
+async fn sqlite_lifecycle(provider: Provider) {
     let fixture: Value = serde_json::from_str(TRACES).unwrap();
-    for trace in fixture["traces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|t| t["stores"].is_null())
-    {
+    for trace in fixture["traces"].as_array().unwrap() {
+        if provider == Provider::Database && !trace["stores"].is_null() {
+            continue;
+        }
         let installation = Installation::new();
         installation.init();
         let mut config = test_config();
         config.database_url = installation.url();
         config.restore_points.max_account_bytes = trace["limit"].as_i64().unwrap();
-        let db = xenon_sync_server::database::connect(&config).await.unwrap();
+        let store = provider.store().await;
+        let state = sqlite_state(&config, store.clone()).await;
         let pool = sqlx::SqlitePool::connect(&config.database_url)
             .await
             .unwrap();
-        let mut adapter = Adapter::start(
-            Probe::Sqlite(pool.clone()),
-            AppState::new(db, config.clone()),
-            None,
-            config,
-            &fixture,
-        )
-        .await;
+        let mut adapter =
+            Adapter::start(Probe::Sqlite(pool.clone()), state, store, config, &fixture).await;
         check_trace(&mut adapter, trace).await;
         adapter.state.db.close().await;
         pool.close().await;
     }
+}
+
+#[tokio::test]
+async fn sqlite_inline_lifecycle() {
+    sqlite_lifecycle(Provider::Database).await;
+}
+
+#[tokio::test]
+async fn sqlite_filesystem_lifecycle() {
+    sqlite_lifecycle(Provider::Filesystem).await;
+}
+
+#[tokio::test]
+async fn sqlite_s3_lifecycle() {
+    sqlite_lifecycle(Provider::S3).await;
+}
+
+// --- SQLite with a separate store ---
+
+/// An account whose only device acknowledged six large bookmarks, so the
+/// next compaction writes a snapshot of several parts. Returns its token.
+async fn account_with_large_snapshot(devices: &TestServer, web: &TestServer) -> String {
+    register(web, "parts@example.com").await;
+    let (_, token) = register_device(devices, "parts@example.com", "Laptop").await;
+    let operations: Vec<Value> = (1..=6)
+        .map(|seq| {
+            json!({
+                "operationId": Uuid::now_v7(),
+                "deviceSequence": seq,
+                "lamportTimestamp": seq,
+                "objectType": "bookmark",
+                "objectId": Uuid::now_v7(),
+                "operationType": "create",
+                "encryptionVersion": 1,
+                "payload": { "ciphertext": "a".repeat(200_000) },
+            })
+        })
+        .collect();
+    devices
+        .post("/api/xenon/v1/sync/operations")
+        .add_header("x-protocol-version", "1")
+        .authorization_bearer(&token)
+        .json(&json!({ "operations": operations }))
+        .await
+        .assert_status_ok();
+    devices
+        .get("/api/xenon/v1/sync/changes?cursor=6")
+        .authorization_bearer(&token)
+        .await
+        .assert_status_ok();
+    token
+}
+
+/// Each part of a SQLite snapshot is its own file in the store, and the
+/// snapshot is served from all of them once the log is gone.
+#[tokio::test]
+async fn sqlite_serves_every_snapshot_part_from_the_separate_store() {
+    let installation = Installation::new();
+    installation.init();
+    let mut config = test_config();
+    config.database_url = installation.url();
+    let store = TestStore::filesystem().await;
+    let state = sqlite_state(&config, Some(store.clone())).await;
+    let (devices, web) = (
+        server_for(state.clone(), false),
+        server_for(state.clone(), true),
+    );
+    let token = account_with_large_snapshot(&devices, &web).await;
+
+    compaction::run_once(&state).await.unwrap();
+
+    let pool = sqlx::SqlitePool::connect(&config.database_url)
+        .await
+        .unwrap();
+    let (parts, in_store, inline, operations) = sqlx::query_as::<_, (i64, i64, i64, i64)>(
+        "SELECT count(*), count(file_id), count(data), (SELECT count(*) FROM sync_operations)
+         FROM sync_snapshots",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(parts > 1, "the snapshot has {parts} parts");
+    assert_eq!((in_store, inline, operations), (parts, 0, 0));
+    assert_eq!(store.count().await as i64, parts);
+    let res = snapshot(&devices, &token).await;
+    res.assert_status_ok();
+    assert_eq!(res.json::<Value>()["objects"].as_array().unwrap().len(), 6);
+    pool.close().await;
+    state.db.close().await;
+}
+
+fn copy_files(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+}
+
+/// docs/deployment.md, "Backups when files are kept outside the database",
+/// on SQLite: the database backup first and the files after it; to restore,
+/// the files first, then the database and `reconcile-sqlite`. An erasure
+/// from the record queues the account's files for cleanup, and a reference
+/// whose file is missing is never served.
+#[tokio::test]
+async fn sqlite_backup_restores_with_its_file_copy() {
+    let fixture: Value = serde_json::from_str(TRACES).unwrap();
+    let installation = Installation::new();
+    installation.init();
+    let mut config = test_config();
+    config.database_url = installation.url();
+    config.restore_points.max_account_bytes = 154;
+    config.backup = xenon_sync_server::config::BackupConfig::new(
+        true,
+        Some("temporary-backup-key-at-least-32-bytes".into()),
+        "0 3 * * *",
+        &installation.0,
+        7,
+    );
+    let store = TestStore::filesystem().await;
+    let Backend::Filesystem(root, _) = &store.backend else {
+        unreachable!()
+    };
+    let root = root.clone();
+    let state = sqlite_state(&config, Some(store.clone())).await;
+    let pool = sqlx::SqlitePool::connect(&config.database_url)
+        .await
+        .unwrap();
+    let mut adapter = Adapter::start(
+        Probe::Sqlite(pool.clone()),
+        state,
+        Some(store),
+        config.clone(),
+        &fixture,
+    )
+    .await;
+    let step =
+        |action: &str, principal: &str| json!({ "action": action, "file": "a", "as": principal });
+    for principal in ["a", "foreign"] {
+        assert_eq!(adapter.run(&step("upload", principal)).await, "published");
+    }
+
+    adapter
+        .state
+        .db
+        .run_backup(
+            &config.backup,
+            xenon_sync_server::backup::files::Kind::Manual,
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap();
+    let copy = Installation::new();
+    copy_files(&root, &copy.0);
+
+    // After the cut the owner's file is removed and its bytes cleaned up.
+    assert_eq!(adapter.run(&step("remove", "a")).await, "removed");
+    adapter.run(&step("expire", "a")).await;
+    adapter.run(&step("sweep", "a")).await;
+    assert_eq!(adapter.run(&step("stored", "a")).await, 1);
+
+    adapter.state.db.close().await;
+    copy_files(&copy.0, &root);
+    xenon_sync_server::database::restore_backup(&config, None, |_| Ok(true))
+        .await
+        .unwrap();
+    let foreign: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(FOREIGN)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let record = installation.0.join("recovery.json");
+    let erased = json!({
+        "erasedAccounts": [foreign], "revokedDevices": [],
+        "retiredPasswords": [], "retiredRecoveryCodes": []
+    });
+    std::fs::write(&record, erased.to_string()).unwrap();
+    xenon_sync_server::database::reconcile_sqlite(&config, &record)
+        .await
+        .unwrap();
+    adapter.restart().await;
+    assert_eq!(adapter.run(&step("read", "a")).await, "file");
+
+    // The erased account's file goes with the next due pass; the owner's stays.
+    adapter.run(&step("expire", "a")).await;
+    adapter.run(&step("sweep", "a")).await;
+    assert_eq!(adapter.run(&step("stored", "a")).await, 1);
+    assert_eq!(adapter.run(&step("read", "a")).await, "file");
+
+    assert_eq!(adapter.run(&step("lose", "a")).await, "lost");
+    assert_eq!(adapter.run(&step("read", "a")).await, "unavailable");
+    adapter.state.db.close().await;
+    pool.close().await;
+}
+
+/// A SQLite database at migration 0002 keeps its inline snapshot and
+/// restore point through the upgrade: the bytes and digests are copied
+/// unchanged, nothing moves to the store the server now selects, and both
+/// read back through the API.
+#[tokio::test]
+async fn sqlite_inline_files_read_back_unchanged_after_the_upgrade() {
+    use sha2::{Digest, Sha256};
+    let installation = Installation::new();
+    std::fs::File::create_new(installation.0.join("sync.db")).unwrap();
+    let mut config = test_config();
+    config.database_url = installation.url();
+    let pool = sqlx::SqlitePool::connect(&config.database_url)
+        .await
+        .unwrap();
+    sqlx::migrate!("./sqlite-migrations")
+        .run_to(2, &pool)
+        .await
+        .unwrap();
+
+    let user_id = Uuid::now_v7();
+    let auth_hash =
+        xenon_sync_server::crypto::hash_password(&common::test_auth_key(PASSWORD)).unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash, kdf_salt, kdf_params, wrapped_account_key,
+                            recovery_auth_hash, recovery_wrapped_account_key)
+         VALUES ($1, 'baseline@example.com', $2, $3, $4, 'wrapped', 'recovery-hash', 'recovery-wrapped')",
+    )
+    .bind(user_id)
+    .bind(auth_hash)
+    .bind(common::test_kdf_salt())
+    .bind(common::test_kdf_params())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO user_settings (user_id) VALUES ($1)")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let object_id = Uuid::now_v7();
+    let objects = json!([{
+        "objectType": "bookmark",
+        "objectId": object_id,
+        "operationType": "create",
+        "encryptionVersion": 1,
+        "payload": { "v": 2, "ciphertext": "baseline-ciphertext" },
+        "createdAt": "2026-01-02T03:04:05Z",
+        "lamportTimestamp": 1,
+        "deviceId": Uuid::now_v7(),
+        "operationId": Uuid::now_v7(),
+    }]);
+    let snapshot_bytes = gzip(objects.to_string().as_bytes());
+    sqlx::query(
+        "INSERT INTO sync_snapshots (user_id, snapshot_cursor, data, data_sha256) VALUES ($1, 7, $2, $3)",
+    )
+    .bind(user_id)
+    .bind(&snapshot_bytes)
+    .bind(Sha256::digest(&snapshot_bytes).to_vec())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO sync_cursors (user_id, device_id, cursor_value) VALUES ($1, NULL, 7)")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let point_id = Uuid::now_v7();
+    let envelope = r#"{ "v": 2, "ciphertext": "baseline point, spacing kept" }"#;
+    sqlx::query(
+        "INSERT INTO bookmark_restore_points (id, user_id, kind, bookmark_count, encryption_version,
+                                              envelope, envelope_sha256, size_bytes)
+         VALUES ($1, $2, 'manual', 3, 1, $3, $4, $5)",
+    )
+    .bind(point_id)
+    .bind(user_id)
+    .bind(envelope.as_bytes())
+    .bind(Sha256::digest(envelope).to_vec())
+    .bind(envelope.len() as i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let stored = "SELECT s.data, s.data_sha256, s.file_id IS NULL, p.envelope, p.envelope_sha256, p.file_id IS NULL
+                  FROM sync_snapshots s JOIN bookmark_restore_points p ON p.user_id = s.user_id";
+    type Rows = (Vec<u8>, Vec<u8>, bool, Vec<u8>, Vec<u8>, bool);
+    let before: Rows = sqlx::query_as(stored).fetch_one(&pool).await.unwrap();
+
+    // The upgrade a newer server runs at startup, with a store selected.
+    let store = TestStore::filesystem().await;
+    let state = sqlite_state(&config, Some(store.clone())).await;
+    state.db.migrate().await.unwrap();
+
+    let after: Rows = sqlx::query_as(stored).fetch_one(&pool).await.unwrap();
+    assert_eq!(after, before);
+    assert_eq!(store.count().await, 0);
+
+    let devices = server_for(state.clone(), false);
+    let (_, token) = register_device(&devices, "baseline@example.com", "Laptop").await;
+    let point = devices
+        .get(&format!("/api/xenon/v1/restore-points/{point_id}"))
+        .authorization_bearer(&token)
+        .await;
+    point.assert_status_ok();
+    assert!(point.text().contains(envelope), "{}", point.text());
+    let res = snapshot(&devices, &token).await;
+    res.assert_status_ok();
+    let body: Value = res.json();
+    assert_eq!(body["snapshotCursor"], 7);
+    assert_eq!(body["objects"][0]["objectId"], json!(object_id));
+    assert_eq!(body["objects"][0]["payload"], objects[0]["payload"]);
+    pool.close().await;
+    state.db.close().await;
 }

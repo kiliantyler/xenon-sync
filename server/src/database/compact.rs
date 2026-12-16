@@ -6,6 +6,7 @@ use super::{
 };
 use crate::config::Config;
 use crate::error::AppResult;
+use crate::files::{sha256, Staged};
 use crate::sync::snapshot::{self as codec, filter_tombstoned};
 use chrono::Utc;
 use uuid::Uuid;
@@ -19,6 +20,33 @@ impl Database {
     }
 
     pub(crate) async fn compact_user(&self, config: &Config, user_id: Uuid) -> AppResult<()> {
+        let Some(parts) = self.compact_pass(config, user_id, Vec::new()).await? else {
+            return Ok(());
+        };
+        // On SQLite the pass's transaction holds the only connection, so a
+        // separate store gets the parts between two passes. The second one
+        // writes them only if it builds the same bytes. Otherwise they stay
+        // unpublished, expire, and the next run starts over.
+        // ponytail: builds the snapshot twice, and an acknowledgement that
+        // lands between the passes defers it to the next run. Stage inside
+        // the pass if SQLite ever gets a second connection.
+        let mut staged = Vec::with_capacity(parts.len());
+        for data in &parts {
+            staged.push(self.stage_file(user_id, data, None).await?);
+        }
+        self.compact_pass(config, user_id, staged).await?;
+        Ok(())
+    }
+
+    /// One compaction of `user_id`, writing a new snapshot's parts with the
+    /// files in `staged` when it has them. Returns the parts instead when
+    /// they need a separate store and `staged` does not hold them.
+    async fn compact_pass(
+        &self,
+        config: &Config,
+        user_id: Uuid,
+        staged: Vec<Staged>,
+    ) -> AppResult<Option<Vec<Vec<u8>>>> {
         let mut tx = self.pool.begin_with(super::BEGIN_WRITE).await?;
 
         // The boundary is the lowest cursor acknowledged by the user's active
@@ -68,7 +96,7 @@ impl Database {
         let ack_boundary = ack_boundary.min(max_op_cursor);
 
         if ack_boundary <= 0 {
-            return Ok(()); // nothing universally acknowledged yet
+            return Ok(None); // nothing universally acknowledged yet
         }
 
         // Skip rebuilding the snapshot when too few new ops arrived; rebuilding
@@ -97,7 +125,7 @@ impl Database {
                 ack_boundary.min(latest_snapshot_cursor),
             )
             .await?;
-            return Ok(());
+            return Ok(None);
         }
 
         // A snapshot must cover the boundary before anything is deleted
@@ -126,7 +154,12 @@ impl Database {
 
             let tombstones = load_active_tombstones(&mut *tx, user_id, Some(ack_boundary)).await?;
 
-            let objects = filter_tombstoned(objects_map, &tombstones);
+            let mut objects = filter_tombstoned(objects_map, &tombstones);
+            // The same state always compresses to the same parts, which the
+            // second SQLite pass relies on.
+            objects.sort_unstable_by(|a, b| {
+                (&a.object_type, a.object_id).cmp(&(&b.object_type, b.object_id))
+            });
 
             // Self-heal for bulk history chunks compacted *before*
             // `Database::append`'s permanent-dedup fix was deployed
@@ -183,9 +216,24 @@ impl Database {
                 vec![codec::compress_snapshot_data_async(objects).await?],
                 codec::compress_snapshot_parts(objects).await?
             );
+            let staged_first = dialect!(false, matches!(self.files, crate::files::Files::Store(_)));
+            if staged_first
+                && (staged.len() != parts.len()
+                    || staged
+                        .iter()
+                        .zip(&parts)
+                        .any(|(s, data)| s.sha256 != sha256(data)))
+            {
+                tx.rollback().await?;
+                return Ok(Some(parts));
+            }
             let count = parts.len() as i64;
+            let mut staged = staged.into_iter();
             for (index, data) in parts.into_iter().enumerate() {
-                let staged = self.stage_file(user_id, &data, None).await?;
+                let staged = match staged.next() {
+                    Some(staged) => staged,
+                    None => self.stage_file(user_id, &data, None).await?,
+                };
                 let insert = sqlx::query(dialect!(
                     "INSERT INTO sync_snapshots(user_id,snapshot_cursor,encryption_version,data,file_id,data_sha256)
                      VALUES ($1,$2,0,$3,$4,$5)",
@@ -271,6 +319,6 @@ impl Database {
         self.prune_compacted_operations(config, user_id, ack_boundary)
             .await?;
 
-        Ok(())
+        Ok(None)
     }
 }

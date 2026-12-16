@@ -68,6 +68,7 @@ mod compaction;
 mod devices;
 pub mod dump;
 mod expire;
+#[path = "../files.rs"]
 mod files;
 #[path = "../requests.rs"]
 mod requests;

@@ -144,11 +144,16 @@ async fn verify(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     )
     .fetch_all(&mut *conn)
     .await?;
+    // A database that startup has yet to migrate lacks the tables that later
+    // migrations add.
+    let expected: Vec<&str> = dump::TABLES
+        .iter()
+        .copied()
+        .filter(|name| history.len() >= 3 || *name != "unreferenced_files")
+        .collect();
     ensure!(
-        tables.len() == dump::TABLES.len()
-            && tables
-                .iter()
-                .all(|name| dump::TABLES.contains(&name.as_str())),
+        tables.len() == expected.len()
+            && tables.iter().all(|name| expected.contains(&name.as_str())),
         "incompatible SQLite tables"
     );
     let check: String = sqlx::query_scalar("PRAGMA integrity_check")
@@ -243,6 +248,12 @@ pub async fn reconcile(config: &Config, record: &Path) -> anyhow::Result<()> {
 }
 
 impl Database {
+    /// Selects where new snapshots and restore points keep their bytes.
+    pub(super) fn with_files(mut self, files: Files) -> Self {
+        self.files = files;
+        self
+    }
+
     pub(super) async fn recovery_pending(&self) -> anyhow::Result<bool> {
         Ok(
             sqlx::query_scalar("SELECT recovery_pending FROM installation WHERE singleton=1")
@@ -287,6 +298,7 @@ mod compaction;
 mod devices;
 mod dump;
 mod expire;
+#[path = "../files.rs"]
 mod files;
 #[path = "../requests.rs"]
 mod requests;
