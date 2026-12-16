@@ -205,8 +205,8 @@ keys, ciphertext or account IDs, so CI can publish them as artifacts.
 configuration that reported nothing, a required trace or step that did not
 run, an observed value that differs from the fixture, a declared trace that
 ran anyway, or an outcome no fixture asks for. Its report
-(`--report <file>`) names the revision (`XENON_CONFORMANCE_REVISION`, else
-`GITHUB_SHA`) and each fixture's SHA-256, then gives
+(`--report <file>`) names the revision the suites checked out (`XENON_CONFORMANCE_REVISION`,
+else `GITHUB_SHA`; on a pull request, its merge commit) and each fixture's SHA-256, then gives
 every configuration's result per trace as `passed`, `failed`, `missing` or
 `declared`, for checks that need evidence matched to a revision.
 
@@ -217,7 +217,7 @@ set as for the [server suite](#server-server):
 export XENON_CONFORMANCE_DIR=$(mktemp -d)
 pnpm --dir hosted test
 (cd server && cargo test --locked --test conformance_flow --test files_flow --test migrate_flow)
-node --test conformance/
+node --test "conformance/*.test.mjs"
 node conformance/gate.mjs "$XENON_CONFORMANCE_DIR" --report conformance-report.json
 ```
 

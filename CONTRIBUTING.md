@@ -257,7 +257,7 @@ pnpm run typecheck && pnpm test && pnpm run build
 # repository root
 pnpm lint && pnpm fmt:check
 pnpm audit --prod --audit-level high
-node --test conformance/   # the gate's own tests; the full comparison is in docs/testing.md
+node --test "conformance/*.test.mjs"   # the gate's own tests; the full comparison is in docs/testing.md
 ```
 
 A release reuses each suite that a push or manual run of `ci.yml` already

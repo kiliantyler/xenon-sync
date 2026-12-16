@@ -26,7 +26,7 @@
       ]
     },
     "js": { "prePush": ["pnpm lint", "pnpm fmt:check"] },
-    "conformance": { "prePush": ["node --test conformance/"] }
+    "conformance": { "prePush": ["node --test 'conformance/*.test.mjs'"] }
   },
   "rules": [
     { "paths": [".github/workflows/ci.yml", ".github/ci-suites.json"], "suites": "*" },
