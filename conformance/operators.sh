@@ -29,9 +29,11 @@ revision=${XENON_CONFORMANCE_REVISION:-$(git -C "$root" rev-parse HEAD)}
 # Small enough for the scenario to fill one account's storage quickly.
 quota=65536
 port=${XENON_SYNC_PORT:-18280}
-# The guides' settings come from their own files, never from this shell's environment.
+# The guides' settings come from their own files, never from this shell's environment:
+# every setting .env.example names or either Compose file reads. The image and port are kept above.
 # shellcheck disable=SC2046 # one name per word
-unset $(grep -oE '^[A-Z_][A-Z0-9_]*' "$root/.env.example")
+unset $( (grep -ohE '^[A-Z_][A-Z0-9_]*' "$root/.env.example" &&
+    grep -ohE '\$\{[A-Z_][A-Z0-9_]*' "$root/docker-compose.yml" "$root/docker-compose.standalone.yml" | cut -c3-) | sort -u)
 work=$(mktemp -d)
 quick_project=xenon-readiness-quick-$$
 compose_project=xenon-readiness-compose-$$
