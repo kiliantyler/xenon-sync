@@ -246,6 +246,13 @@ In CI the `server` and `hosted` jobs upload their records, and
 `conformance / gate (seven configurations)` downloads them, runs the gate
 and publishes `xenon-conformance-report`.
 
+## Readiness before hosted provisioning
+
+[readiness.md](readiness.md) combines the suites above for one revision with
+two synthetic protocol clients against the images both operator guides set up
+(`conformance/clients.mjs`, `conformance/operators.sh`). Its report fails on a
+missing, failed or mismatched result. The Readiness workflow runs it on demand.
+
 ## Test checks
 
 The pre-push hook and CI use the same [shared test rules](https://github.com/MaudeCode/.github/blob/main/CI.md#test-checks).

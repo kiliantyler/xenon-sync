@@ -1,0 +1,112 @@
+name: Readiness
+
+# One revision's evidence before hosted provisioning (docs/readiness.md): the CI suites the managed and self-hosted
+# services and the sites need, both operator guides with two protocol clients against the built images, and the
+# report that fails on any missing, failed or mismatched result. Disposable environments only: no provider
+# credentials, deployment, release or registration change.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to check; empty for the branch head.
+        type: string
+        default: ""
+  pull_request:
+    paths:
+      - conformance/clients.mjs
+      - conformance/envelope.mjs
+      - conformance/operators.sh
+      - conformance/readiness.*
+      - standalone/**
+      - docker-compose.yml
+      - docker-compose.standalone.yml
+      - docker-bake.hcl
+      - .env.example
+      - .github/workflows/readiness.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readiness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # The suites behind every other result: server and hosted publish the conformance outcomes, conformance gates the
+  # seven configurations, web builds and audits the dashboard, portal and status page, js lints the scripts.
+  ci:
+    permissions:
+      contents: read
+      actions: write # ci.yml's supersede job, on a pull request
+    uses: ./.github/workflows/ci.yml
+    with:
+      sha: ${{ inputs.sha }}
+      suites: '["server", "hosted", "web", "js", "conformance"]'
+
+  operators:
+    name: readiness / operator guides (two clients)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # standalone/check.sh loads the dashboard in the design package's pinned browser.
+      - run: pnpm --dir web exec playwright-core install --with-deps chromium
+      - run: docker buildx bake
+      - name: Set up both operator guides and run two clients against each
+        run: XENON_CONFORMANCE_REVISION="$(git rev-parse HEAD)" conformance/operators.sh "$RUNNER_TEMP/operators"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readiness-operators
+          path: ${{ runner.temp }}/operators
+          if-no-files-found: ignore # the report names every missing guide
+          retention-days: 14
+
+  report:
+    name: readiness / report
+    needs: [ci, operators]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # A missing artifact is a missing result, which the report names.
+      - continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xenon-conformance-report
+          path: ${{ runner.temp }}/conformance
+      - continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: readiness-operators
+          path: ${{ runner.temp }}/operators
+      # Every job checked out the same commit (a pull request's merge commit), so the report names that one.
+      - env:
+          CI_RESULT: ${{ needs.ci.result }}
+        run: |
+          node conformance/readiness.mjs --revision "$(git rev-parse HEAD)" \
+            --conformance "$RUNNER_TEMP/conformance/conformance-report.json" --operators "$RUNNER_TEMP/operators" \
+            --ci "$CI_RESULT" --report "$RUNNER_TEMP/readiness-report.json"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xenon-readiness-report
+          path: ${{ runner.temp }}/readiness-report.json
+          if-no-files-found: ignore
+          retention-days: 90

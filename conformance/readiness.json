@@ -1,0 +1,43 @@
+{
+  "_comment": "What the readiness report (conformance/readiness.mjs, docs/readiness.md) requires for one revision. Change it only with docs/readiness.md.",
+  "schema": 1,
+  "ciSuites": ["server", "hosted", "web", "js", "conformance"],
+  "operatorGuides": {
+    "quick-start": "docs/installation.md#quick-start-one-container-with-sqlite",
+    "compose-postgres": "docs/installation.md#b-docker-compose-built-from-source"
+  },
+  "clientChecks": [
+    "version",
+    "password-path",
+    "second-device",
+    "encrypted-write",
+    "replay",
+    "reconnect",
+    "concurrent",
+    "pairing",
+    "pairing-rejection",
+    "restore-point",
+    "quota",
+    "revocation",
+    "recovery-path",
+    "erasure"
+  ],
+  "guideChecks": ["guide", "registration-closed", "no-managed-hosts", "image"],
+  "website": [
+    {
+      "repository": "xenonbrowser/browser",
+      "ticket": "XEN-88",
+      "pullRequest": 135,
+      "commit": "440d71be27a5b08ff1fdc7ef90d62d9c4d11bd82",
+      "covers": "xenonbrowser.com /sync, /privacy and /support behind XENON_SYNC_LAUNCH; store listings public only when verified and enabled"
+    },
+    {
+      "repository": "xenonbrowser/browser",
+      "ticket": "XEN-92",
+      "pullRequest": 133,
+      "commit": "96a41ec8ca9c26122f285fcfbdaccb98f60541ca",
+      "covers": "xenonbrowser.com Xenon Design pin, its update proposal and revert-to-roll-back, independent of this repository's pin"
+    }
+  ],
+  "hostedVerification": "XSYNC-19"
+}

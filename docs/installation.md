@@ -155,7 +155,16 @@ Use the release that wrote the backup, and keep the installation offline
 until it is done. Add a recovery record, `xenon-sync-backup/recovery.json`,
 as step 4 of [SQLite backups and recovery](deployment.md#sqlite-backups-and-recovery)
 describes. With no volume of this name yet, the first command creates it
-with your keys and restores the database. The second copies the files back:
+with your keys and restores the database. The second copies the files back.
+The server runs as uid 10001 and reads the copy through a read-only mount.
+On Linux, give the copy to that user first. Docker Desktop on macOS and
+Windows does not need this step:
+
+```bash
+sudo chown -R 10001:10001 xenon-sync-backup
+```
+
+Then restore:
 
 ```bash
 docker compose -f docker-compose.standalone.yml run --rm -v "$PWD/xenon-sync-backup:/restore:ro" \
