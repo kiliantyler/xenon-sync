@@ -289,6 +289,16 @@ test("a sealed day is not sent once the deployment falls below the threshold", a
   expect((await t.run(({ db }) => db.query("reports").collect())).map((row) => row.day)).toEqual([day]);
 });
 
+test("the population check fails closed when erasures outnumber one scan", async () => {
+  const t = backend();
+  await t.run(async ({ db }) => {
+    await db.insert("capacity", { accounts: metrics.erasureScan + metrics.minimum, usedBytes: 0 });
+    for (let i = 0; i < metrics.erasureScan; i++)
+      await db.insert("accounts", { accountId: String(i), generation: 2, usedBytes: 0, erasing: true, deleting: true });
+  });
+  expect(await t.query(internal.metrics.population, {})).toBe(0);
+});
+
 test("a day sealed long after it closed reports its counters without gauges", async () => {
   const t = backend();
   await deployment(t, 10);

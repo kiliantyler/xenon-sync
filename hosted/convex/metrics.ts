@@ -184,16 +184,17 @@ export const census = internalQuery({
   },
 });
 
-// Accounts that exist and are not being deleted, at this moment.
+// Accounts that exist and are not being deleted, at this moment. Fails
+// closed (zero) when more accounts are being erased than one scan reads.
+export const erasureScan = 8192;
 async function living(db: DatabaseReader) {
   const capacity = await db.query("capacity").unique();
-  const deleting = (
-    await db
-      .query("accounts")
-      .withIndex("by_erasing", (q) => q.eq("erasing", true))
-      .take(10_000)
-  ).filter((row) => row.deleting).length;
-  return (capacity?.accounts ?? 0) - deleting;
+  const erasing = await db
+    .query("accounts")
+    .withIndex("by_erasing", (q) => q.eq("erasing", true))
+    .take(erasureScan);
+  if (erasing.length === erasureScan) return 0;
+  return (capacity?.accounts ?? 0) - erasing.filter((row) => row.deleting).length;
 }
 export const population = internalQuery({ args: {}, returns: v.number(), handler: ({ db }) => living(db) });
 
