@@ -598,6 +598,64 @@ async fn a_sqlite_library_with_files_in_a_directory_moves_to_postgres_with_a_buc
     cluster.drop_all().await;
 }
 
+/// A SQLite installation whose account came back from a backup, so its
+/// history carries a cursor generation (docs/protocol.md §10.1).
+async fn restored_sqlite(dir: &Installation) -> (Place, Client, Value) {
+    dir.init();
+    let place = Place {
+        db: Db::Sqlite(dir.0.join("sync.db")),
+        store: None,
+    };
+    let state = place.start().await;
+    let client = library(&state).await;
+    let mut conn = sqlx::SqliteConnection::connect(&dir.url()).await.unwrap();
+    sqlx::query("UPDATE users SET cursor_generation = 'restored-history'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    let expected = observe(&state, &client).await;
+    assert_eq!(
+        expected["/api/xenon/v1/sync/snapshot"]["cursorGeneration"],
+        "restored-history"
+    );
+    state.db.close().await;
+    (place, client, expected)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_restored_sqlite_account_keeps_its_cursor_generation(_pool: PgPool) {
+    let dir = Installation::new();
+    let (source, client, expected) = restored_sqlite(&dir).await;
+    let moved = Place {
+        db: Db::Sqlite(dir.0.join("moved.db")),
+        store: None,
+    };
+    copy(&source, &moved).await;
+    migrate::verify(&source.side(), &moved.side())
+        .await
+        .unwrap();
+    let state = moved.start().await;
+    assert_eq!(observe(&state, &client).await, expected);
+    state.db.close().await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_restored_sqlite_account_is_not_moved_to_postgres(pool: PgPool) {
+    let mut cluster = Cluster::new(&pool);
+    let dir = Installation::new();
+    let (source, _, _) = restored_sqlite(&dir).await;
+    let db = cluster.empty().await;
+    let postgres = Place {
+        db: Db::Postgres(Box::new(db.clone())),
+        store: None,
+    };
+    let error = refused(&source.side(), &postgres.side()).await;
+    assert!(error.contains("cursor generation"), "{error}");
+    assert_eq!(tables(&db).await, 0);
+    cluster.drop_all().await;
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn files_move_between_every_pair_of_stores(pool: PgPool) {
     let mut source = Source::new(&pool, None).await;

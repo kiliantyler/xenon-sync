@@ -1117,6 +1117,10 @@ and copy again, as above.
 - **Versions**: both databases must be at this server's schema. Upgrade the
   source by starting the new server version on it once, and stop it before
   moving. A SQLite restore awaiting `reconcile-sqlite` cannot be moved.
+  Accounts restored from a SQLite backup keep their cursor generation, which
+  makes devices holding pre-restore cursors take a snapshot. PostgreSQL has
+  no cursor generation, so an installation with restored accounts moves
+  only to another SQLite database.
 - **Backups**: each database lists and restores only its own format. Keep
   the source's backups for a rollback, and take a new backup on the
   destination after the cutover. A SQLite destination needs a `BACKUP_DIR`

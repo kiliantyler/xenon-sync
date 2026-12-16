@@ -264,7 +264,7 @@ const TABLES: &[Table] = &[
     table!("users"; "id": Id, "email": Text, "password_hash": Text, "kdf_salt": Text,
         "kdf_params": Json, "wrapped_account_key": Text, "recovery_auth_hash": Text,
         "recovery_wrapped_account_key": Text, "account_key_version": Int, "created_at": Time,
-        "updated_at": Time, "recovery_code_confirmed_at": Time),
+        "updated_at": Time, "recovery_code_confirmed_at": Time, "cursor_generation": Text),
     table!("user_settings"; "user_id": Id, "sync_bookmarks": Bool, "sync_history": Bool,
         "sync_tabs": Bool, "sync_tab_groups": Bool, "sync_extensions": Bool,
         "tab_restore_policy": Text, "history_retention": Text, "require_encryption": Bool,
@@ -324,17 +324,39 @@ impl Table {
     /// mean nothing on the other side.
     fn local_columns(&self, engine: Engine) -> &'static [&'static str] {
         match (engine, self.name) {
-            // SQLite starts every account on a fresh cursor timeline only
-            // after a restore; a move keeps the cursors clients hold.
-            (Engine::Sqlite, "users") => &["cursor_generation"],
             (Engine::Sqlite, "sync_snapshots") => &["part", "parts"],
             _ => &[],
         }
     }
 
+    /// Whether `engine` stores `column`. PostgreSQL has no cursor
+    /// generation: it reads as NULL there, and a move into PostgreSQL
+    /// refuses an account that has one (see [`plan`]).
+    fn stores(&self, column: &str, engine: Engine) -> bool {
+        engine == Engine::Sqlite || (self.name, column) != ("users", "cursor_generation")
+    }
+
+    fn stored_columns(&self, engine: Engine) -> Vec<&'static str> {
+        self.columns
+            .iter()
+            .map(|(c, _)| *c)
+            .filter(|c| self.stores(c, engine))
+            .collect()
+    }
+
     fn select(&self, engine: Engine) -> String {
-        let mut columns: Vec<&str> = self.columns.iter().map(|(c, _)| *c).collect();
-        columns.extend(self.content_columns());
+        let mut columns: Vec<String> = self
+            .columns
+            .iter()
+            .map(|(c, _)| {
+                if self.stores(c, engine) {
+                    (*c).to_owned()
+                } else {
+                    format!("NULL::text AS {c}")
+                }
+            })
+            .collect();
+        columns.extend(self.content_columns().iter().map(|c| (*c).to_owned()));
         let mut sql = format!("SELECT {}", columns.join(", "));
         match (self.content, engine) {
             (Some(Content::Snapshot), Engine::Postgres) => {
@@ -723,7 +745,7 @@ impl Open {
         let engine = self.engine();
         let mut schema = self.schema().await?;
         for table in TABLES {
-            let mut expected: HashSet<&str> = table.columns.iter().map(|(c, _)| *c).collect();
+            let mut expected: HashSet<&str> = table.stored_columns(engine).into_iter().collect();
             expected.extend(table.content_columns());
             expected.extend(table.local_columns(engine));
             let found = schema.remove(table.name).unwrap_or_default();
@@ -795,6 +817,16 @@ impl Open {
         files: &Files,
     ) -> anyhow::Result<Vec<Value>> {
         let Row { mut values, blob } = row;
+        for (i, (column, _)) in table.columns.iter().enumerate().rev() {
+            if !table.stores(column, self.engine()) {
+                let value = values.remove(i);
+                ensure!(
+                    matches!(value, Value::Text(None)),
+                    "{}.{column} cannot be kept in this destination",
+                    table.name
+                );
+            }
+        }
         if self.engine() == Engine::Postgres {
             // PostgreSQL rounds to microseconds; the fingerprint truncates.
             for value in &mut values {
@@ -832,7 +864,7 @@ impl Open {
     }
 
     async fn insert(&mut self, table: &Table, batch: Batch) -> anyhow::Result<()> {
-        let mut columns: Vec<&str> = table.columns.iter().map(|(c, _)| *c).collect();
+        let mut columns = table.stored_columns(self.engine());
         columns.extend(table.content_columns());
         if table.content == Some(Content::Snapshot) && self.engine() == Engine::Sqlite {
             columns.extend(["part", "parts"]);
@@ -1103,6 +1135,19 @@ fn ensure_distinct(source: &Side, destination: &Side) -> anyhow::Result<()> {
 
 async fn plan(from: &mut Open, source: &Side, destination: &Side) -> anyhow::Result<Plan> {
     ensure_distinct(source, destination)?;
+
+    // A SQLite restore gives an account a new cursor generation so devices
+    // holding pre-restore cursors resync (docs/protocol.md §10.1).
+    // PostgreSQL cannot keep it.
+    if from.engine() == Engine::Sqlite && matches!(destination.location, Location::Postgres(_)) {
+        let restored = from
+            .scalar("SELECT count(*) FROM users WHERE cursor_generation IS NOT NULL")
+            .await?;
+        ensure!(
+            restored == 0,
+            "{restored} account(s) were restored from a SQLite backup and carry a cursor generation that PostgreSQL cannot keep; move this installation to another SQLite database instead"
+        );
+    }
 
     let mut rows = Vec::new();
     for table in TABLES {

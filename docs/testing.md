@@ -33,7 +33,8 @@ use live SQLx query validation at compile time.
 `server/tests/migrate_flow.rs` builds a small library through the HTTP API
 and moves it with the `migrate` code: PostgreSQL with inline files to
 SQLite, SQLite with files in a directory to PostgreSQL with a bucket, a
-chain through every pair of file stores, refused moves, a damaged source file, an interrupted transfer that
+chain through every pair of file stores, a restored SQLite account's cursor
+generation, refused moves, a damaged source file, an interrupted transfer that
 is resumed, a destination changed after the copy, and a client that connects
 to the source during the copy. After each move, an old client's snapshot,
 rules and restore points read back unchanged, its replayed uploads are
