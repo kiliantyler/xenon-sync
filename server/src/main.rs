@@ -68,7 +68,10 @@ async fn serve() -> anyhow::Result<Duration> {
         Some(BackupOff::Disabled) => {}
     }
 
-    let db = database::connect(&config).await?.with_files(files);
+    let db = database::connect(&config)
+        .await?
+        .with_files(files.clone())?;
+    files.check().await?;
     db.migrate().await?;
     tracing::info!("database migrations applied");
 

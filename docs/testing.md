@@ -33,9 +33,13 @@ use live SQLx query validation at compile time.
 holds provider-neutral traces for encrypted file storage
 ([protocol §18.4](protocol.md#184-file-publication)): opacity, account
 isolation, revoked access, repeated requests, an interrupted upload, cleanup
-retries, damaged and missing bytes, and account erasure. `server/tests/files_flow.rs` runs
-every trace through the HTTP API, on PostgreSQL with inline storage and a
-separate in-memory store, and on SQLite with inline storage. A trace with `stores: ["separate"]` needs a
+retries, damaged and missing bytes, account erasure and a restart.
+`server/tests/files_flow.rs` runs every trace through the HTTP API: on
+PostgreSQL with inline storage, a temporary directory and an S3-compatible
+service started in the test process (`s3s-fs`, signing checked, no real
+bucket), and on SQLite with inline storage. The S3 bucket also holds an
+object outside the server's prefix, which every `stored` step checks is
+still there. A trace with `stores: ["separate"]` needs a
 store whose bytes can fail apart from the database, and the `database`
 provider skips it. The Convex service and each planned file or database
 provider reuse the file with their own adapter. A new provider is done when
@@ -59,6 +63,7 @@ result to that field.
 | `revoke`, `erase` | Revoke `device`, or delete the owner's account |
 | `fault`, `heal` | Make the store fail every `stage` (after keeping part of the bytes) or every `remove`, and stop doing so |
 | `expire`, `sweep` | Move every pending reservation and cleanup past its deadline, and run one cleanup pass |
+| `restart` | Stop the server and start a new one on the same database and file store, which it opens again. Devices keep their credentials |
 | `damage`, `lose` | Flip one bit in the middle of the owner's stored file, or delete its bytes, behind the server's back |
 | `inspect` | `opaque` when no response so far carried a file ID or location |
 

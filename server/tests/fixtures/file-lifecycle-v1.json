@@ -135,6 +135,24 @@
         { "action": "stored", "expect": 1 },
         { "action": "read", "file": "b", "as": "foreign", "expect": "file" }
       ]
+    },
+    {
+      "name": "published files survive a restart",
+      "limit": 154,
+      "steps": [
+        { "action": "upload", "file": "a", "expect": "published" },
+        { "action": "upload", "file": "b", "as": "foreign", "expect": "published" },
+        { "action": "restart", "expect": "restarted" },
+        { "action": "read", "file": "a", "expect": "file" },
+        { "action": "read", "file": "a", "as": "b", "expect": "file" },
+        { "action": "read", "file": "b", "as": "foreign", "expect": "file" },
+        { "action": "usage", "expect": [94, 0] },
+        { "action": "remove", "file": "a", "expect": "removed" },
+        { "action": "expire", "expect": "expired" },
+        { "action": "sweep", "expect": "swept" },
+        { "action": "stored", "expect": 1 },
+        { "action": "read", "file": "b", "as": "foreign", "expect": "file" }
+      ]
     }
   ]
 }

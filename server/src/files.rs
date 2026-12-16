@@ -3,10 +3,12 @@
 //! internal id. The data store owns every reference, owner, quota and expiry.
 //! No id, path, URL or credential from here reaches a client.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use object_store::{path::Path as Key, ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -18,7 +20,9 @@ use crate::error::AppResult;
 pub trait FileStore: Send + Sync {
     /// Stores all of `bytes` under `id`, or fails. An id is written once:
     /// the same bytes again succeed, other bytes fail. Dropping the future
-    /// stops the transfer: nothing is written under `id` afterwards.
+    /// stops the transfer, except that a local disk write already under way
+    /// still finishes. The reservation outlives the deadline below by long
+    /// enough for that, so cleanup never races it.
     fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>>;
     /// The longest one `stage` call may run before the server drops it. The
     /// server caps this well under a reservation's lifetime, so cleanup
@@ -44,10 +48,29 @@ pub enum Files {
 }
 
 impl Files {
-    /// Reads `FILE_STORAGE`. An unknown provider fails startup: the server
-    /// never falls back to another store.
+    /// Reads `FILE_STORAGE` and the settings of the provider it names. An
+    /// unknown provider, a missing setting, or a setting for a provider that
+    /// is not selected fails startup: the server never falls back to
+    /// another store.
     pub fn from_env() -> anyhow::Result<Self> {
-        parse_file_storage(std::env::var("FILE_STORAGE").ok().as_deref())
+        parse_file_storage(|name| std::env::var(name).ok())
+    }
+
+    /// Writes, reads back and removes one unreferenced file, so a store the
+    /// server cannot use stops startup instead of the first upload.
+    pub async fn check(&self) -> anyhow::Result<()> {
+        let Files::Store(store) = self else {
+            return Ok(());
+        };
+        let (id, probe) = (Uuid::new_v4(), b"xenon-sync file store check");
+        store.stage(id, probe).await?;
+        let read = store.read(id).await;
+        store.remove(id).await?;
+        anyhow::ensure!(
+            read?.as_deref() == Some(&probe[..]),
+            "the file store did not return what it stored"
+        );
+        Ok(())
     }
 
     /// The complete, verified bytes of a stored file. A missing, short or
@@ -73,13 +96,189 @@ impl Files {
     }
 }
 
-fn parse_file_storage(raw: Option<&str>) -> anyhow::Result<Files> {
-    match raw.map(str::trim).filter(|v| !v.is_empty()) {
-        None | Some("database") => Ok(Files::Database),
-        Some(other) => Err(anyhow::anyhow!(
-            "FILE_STORAGE must be database, got {other:?}"
-        )),
+const FILESYSTEM: &[&str] = &["FILE_STORAGE_PATH"];
+const S3: &[&str] = &[
+    "FILE_STORAGE_S3_ENDPOINT",
+    "FILE_STORAGE_S3_REGION",
+    "FILE_STORAGE_S3_BUCKET",
+    "FILE_STORAGE_S3_PREFIX",
+    "FILE_STORAGE_S3_ACCESS_KEY_ID",
+    "FILE_STORAGE_S3_SECRET_ACCESS_KEY",
+];
+
+fn parse_file_storage(var: impl Fn(&str) -> Option<String>) -> anyhow::Result<Files> {
+    let var = |name: &str| {
+        var(name)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let provider = var("FILE_STORAGE");
+    let provider = provider.as_deref().unwrap_or("database");
+    let own: &[&str] = match provider {
+        "database" => &[],
+        "filesystem" => FILESYSTEM,
+        "s3" => S3,
+        other => anyhow::bail!("FILE_STORAGE must be database, filesystem or s3, got {other:?}"),
+    };
+    if let Some(stray) = FILESYSTEM
+        .iter()
+        .chain(S3)
+        .find(|name| !own.contains(name) && var(name).is_some())
+    {
+        anyhow::bail!("{stray} is set, but FILE_STORAGE is {provider}");
     }
+    let required = |name: &str| {
+        var(name).ok_or_else(|| anyhow::anyhow!("FILE_STORAGE={provider} requires {name}"))
+    };
+    let store = match provider {
+        "filesystem" => ObjectFiles::filesystem(Path::new(&required("FILE_STORAGE_PATH")?))?,
+        "s3" => ObjectFiles::s3(&S3Settings {
+            endpoint: var("FILE_STORAGE_S3_ENDPOINT"),
+            region: required("FILE_STORAGE_S3_REGION")?,
+            bucket: required("FILE_STORAGE_S3_BUCKET")?,
+            prefix: var("FILE_STORAGE_S3_PREFIX").unwrap_or_default(),
+            access_key_id: required("FILE_STORAGE_S3_ACCESS_KEY_ID")?,
+            secret_access_key: required("FILE_STORAGE_S3_SECRET_ACCESS_KEY")?,
+        })?,
+        _ => return Ok(Files::Database),
+    };
+    Ok(Files::Store(Arc::new(store)))
+}
+
+/// Where an S3-compatible bucket is and how to sign for it.
+pub struct S3Settings {
+    /// `None` for AWS itself. Plain `http://` only when written explicitly.
+    pub endpoint: Option<String>,
+    pub region: String,
+    pub bucket: String,
+    /// Every key starts with this, so one bucket can hold several
+    /// installations or other data.
+    pub prefix: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+/// A separate store over a local directory or an S3-compatible bucket. Each
+/// file is one object named by its id under `prefix`, written once with a
+/// conditional create.
+pub struct ObjectFiles {
+    store: Arc<dyn ObjectStore>,
+    prefix: Key,
+}
+
+impl ObjectFiles {
+    /// Files under `root`, which only the server's user may enter. A missing
+    /// root is created that way. A root anyone else can read is refused.
+    pub fn filesystem(root: &Path) -> anyhow::Result<Self> {
+        private_dir(root)?;
+        let store = object_store::local::LocalFileSystem::new_with_prefix(root)?.with_fsync(true);
+        Ok(Self {
+            store: Arc::new(store),
+            prefix: Key::default(),
+        })
+    }
+
+    /// Files in a bucket of an S3-compatible service. The server sets no ACL
+    /// and signs no public URL: the bucket's own policy keeps objects private.
+    pub fn s3(settings: &S3Settings) -> anyhow::Result<Self> {
+        // reqwest's TLS uses the process provider. Already installed is fine.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let mut builder = object_store::aws::AmazonS3Builder::new()
+            .with_region(&settings.region)
+            .with_bucket_name(&settings.bucket)
+            .with_access_key_id(&settings.access_key_id)
+            .with_secret_access_key(&settings.secret_access_key);
+        if let Some(endpoint) = &settings.endpoint {
+            builder = builder
+                .with_endpoint(endpoint)
+                .with_allow_http(endpoint.starts_with("http://"));
+        }
+        Ok(Self {
+            store: Arc::new(builder.build()?),
+            prefix: Key::from(settings.prefix.as_str()),
+        })
+    }
+
+    fn key(&self, id: Uuid) -> Key {
+        self.prefix.clone().join(id.to_string())
+    }
+}
+
+impl FileStore for ObjectFiles {
+    fn stage<'a>(&'a self, id: Uuid, bytes: &'a [u8]) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let key = self.key(id);
+            let create = PutOptions::from(PutMode::Create);
+            match self
+                .store
+                .put_opts(&key, bytes.to_vec().into(), create)
+                .await
+            {
+                Ok(_) => Ok(()),
+                Err(object_store::Error::AlreadyExists { .. }) => {
+                    let held = self.store.get(&key).await?.bytes().await?;
+                    anyhow::ensure!(
+                        held == bytes,
+                        "other bytes are already stored under this id"
+                    );
+                    Ok(())
+                }
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+
+    fn read(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>> {
+        Box::pin(async move {
+            match self.store.get(&self.key(id)).await {
+                Ok(found) => Ok(Some(found.bytes().await?.to_vec())),
+                Err(object_store::Error::NotFound { .. }) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+
+    fn remove(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            match self.store.delete(&self.key(id)).await {
+                Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+}
+
+/// Creates `root` for the server's user alone, or checks that an existing
+/// one is a directory nobody else can enter.
+fn private_dir(root: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        root.is_absolute(),
+        "FILE_STORAGE_PATH must be an absolute path"
+    );
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    if !root.exists() {
+        builder.create(root)?;
+    }
+    let meta = std::fs::metadata(root)?;
+    anyhow::ensure!(
+        meta.is_dir(),
+        "FILE_STORAGE_PATH {} is not a directory",
+        root.display()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        anyhow::ensure!(
+            mode & 0o077 == 0,
+            "FILE_STORAGE_PATH {} is open to other users (mode {mode:o}); run chmod 700 on it",
+            root.display()
+        );
+    }
+    Ok(())
 }
 
 /// Where one row keeps its bytes and what it recorded about them.
@@ -120,17 +319,60 @@ pub(crate) fn sha256(bytes: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn parse(vars: &[(&str, &str)]) -> Result<Files, String> {
+        parse_file_storage(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+        .map_err(|e| e.to_string())
+    }
+
     #[test]
-    fn only_a_known_provider_is_selected() {
-        assert!(matches!(parse_file_storage(None), Ok(Files::Database)));
+    fn a_provider_is_selected_only_when_fully_and_only_configured() {
+        assert!(matches!(parse(&[]), Ok(Files::Database)));
         assert!(matches!(
-            parse_file_storage(Some(" database ")),
+            parse(&[("FILE_STORAGE", " database ")]),
             Ok(Files::Database)
         ));
-        let refused = parse_file_storage(Some("s3")).err().map(|e| e.to_string());
-        assert_eq!(
-            refused.as_deref(),
-            Some("FILE_STORAGE must be database, got \"s3\"")
-        );
+        let s3 = [
+            ("FILE_STORAGE", "s3"),
+            ("FILE_STORAGE_S3_ENDPOINT", "http://127.0.0.1:9000"),
+            ("FILE_STORAGE_S3_REGION", "auto"),
+            ("FILE_STORAGE_S3_BUCKET", "xenon"),
+            ("FILE_STORAGE_S3_ACCESS_KEY_ID", "id"),
+            ("FILE_STORAGE_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        assert!(matches!(parse(&s3), Ok(Files::Store(_))));
+
+        let refused = [
+            (
+                parse(&[("FILE_STORAGE", "gcs")]),
+                "FILE_STORAGE must be database, filesystem or s3, got \"gcs\"",
+            ),
+            (
+                parse(&[("FILE_STORAGE", "filesystem")]),
+                "FILE_STORAGE=filesystem requires FILE_STORAGE_PATH",
+            ),
+            (
+                parse(&[
+                    ("FILE_STORAGE", "filesystem"),
+                    ("FILE_STORAGE_PATH", "files"),
+                ]),
+                "FILE_STORAGE_PATH must be an absolute path",
+            ),
+            // Forgetting FILE_STORAGE must not keep the bytes in the database.
+            (
+                parse(&[("FILE_STORAGE_S3_BUCKET", "xenon")]),
+                "FILE_STORAGE_S3_BUCKET is set, but FILE_STORAGE is database",
+            ),
+            (
+                parse(&s3[..5]),
+                "FILE_STORAGE=s3 requires FILE_STORAGE_S3_SECRET_ACCESS_KEY",
+            ),
+        ];
+        for (result, message) in refused {
+            assert_eq!(result.err().as_deref(), Some(message));
+        }
     }
 }

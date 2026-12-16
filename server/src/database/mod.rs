@@ -105,12 +105,14 @@ impl Database {
         }
     }
 
-    pub fn with_files(self, files: Files) -> Self {
-        match self {
-            Self::Postgres(db) => Self::Postgres(db.with_files(files)),
-            Self::Sqlite(mut db) => {
-                db.files = files;
-                Self::Sqlite(db)
+    /// Selects where new snapshots and restore points keep their bytes.
+    /// SQLite keeps them in the database only.
+    pub fn with_files(self, files: Files) -> anyhow::Result<Self> {
+        match (self, files) {
+            (Self::Postgres(db), files) => Ok(Self::Postgres(db.with_files(files))),
+            (Self::Sqlite(db), Files::Database) => Ok(Self::Sqlite(db)),
+            (Self::Sqlite(_), Files::Store(_)) => {
+                anyhow::bail!("SQLite keeps snapshots and restore points in the database: set FILE_STORAGE=database")
             }
         }
     }
