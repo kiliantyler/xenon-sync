@@ -380,6 +380,7 @@ its working directory). The Compose files pass through the ones marked
 | `BIND_ADDR` | `127.0.0.1:8080` | `ip:port` to listen on. The Docker image sets `0.0.0.0:8080`. **C** |
 | `BEHIND_PROXY` | `false` | Trust `X-Real-IP` / `X-Forwarded-For` for rate limiting. **C** (always `true`) |
 | `CORS_ALLOWED_ORIGINS` | empty | Comma-separated origins allowed to call the API cross-origin. **C** |
+| `DASHBOARD_DIR` | empty | A built dashboard (`web/dist`) the server serves beside the API, with the security headers of `web/security-headers.conf`. The [single-container image](installation.md#quick-start-one-container-with-sqlite) sets it; a directory without `index.html` stops startup. Empty: the API alone, as behind the `web` image |
 | `REQUIRE_ENCRYPTION` | `true` | Reject unencrypted sync payloads. **C** |
 | `ALLOW_REGISTRATION` | `true` | Accept new accounts. **C** |
 | `MAX_ACCOUNT_STORAGE_BYTES` | `5368709120` | Stored payload bytes per account. **C** |

@@ -11,6 +11,7 @@ that suits you:
 
 | Option | Best for | Needs |
 |--------|----------|-------|
+| [Quick start: one container](#quick-start-one-container-with-sqlite) | Trying it, or one server for a few people | Docker, a repo checkout |
 | [A. Docker Compose, prebuilt images](#a-docker-compose-with-prebuilt-images-recommended) | Most self-hosters | Docker |
 | [B. Docker Compose, build from source](#b-docker-compose-built-from-source) | Trying local changes, auditing what you run | Docker, a repo checkout |
 | [C. Portainer or another stack UI](#c-portainer-or-another-stack-ui) | Managing containers through a UI, no checkout on the host | Docker, Portainer |
@@ -24,6 +25,123 @@ HTTP, and the extension refuses a Server URL that isn't `https://` (only
 `localhost`, `127.0.0.1` and `[::1]` may use `http://`). Options A to C start
 an HTTP server on port 5173; put a TLS-terminating proxy in front of it
 (option D) before using it from another machine.
+
+### Quick start: one container with SQLite
+
+One container serves the dashboard, the API and its WebSocket from one
+origin. It keeps its SQLite database, encrypted files, keys and backups in one
+volume and needs no other database or service. An existing Compose
+installation keeps PostgreSQL: this image refuses another database, and
+neither installation converts the other's data. For more concurrency, use
+PostgreSQL ([SQLite limits](deployment.md#sqlite)).
+
+Build the image and start it from a checkout:
+
+```bash
+git clone https://github.com/xenonbrowser/sync.git xenon-sync
+cd xenon-sync
+docker buildx bake
+docker compose -f docker-compose.standalone.yml up -d
+```
+
+The first start on the empty `xenon-sync-data` volume creates the database,
+a signing key and a backup key in it. `docker compose -f docker-compose.standalone.yml ps`
+shows the container `healthy` once `/readyz` answers. Open
+`http://localhost:8080`, register, save the recovery code, then connect the
+extension with `http://localhost:8080` as its Server URL.
+
+Close registration once your accounts exist. Put the setting in a `.env` file
+beside the Compose file, so every later `up` keeps it:
+
+```bash
+echo ALLOW_REGISTRATION=false >> .env
+docker compose -f docker-compose.standalone.yml up -d
+curl -s http://localhost:8080/api/xenon/v1/version   # "registrationEnabled":false
+```
+
+Other [server settings](deployment.md#configuration-reference) go in the
+service's `environment:` list. The image fixes the database, file store and
+backup paths inside `/data`.
+
+**HTTPS.** The port is published on `127.0.0.1` only. Put a TLS-terminating
+proxy on the same host in front of it, and use its `https://` origin in the
+dashboard and as the extension's Server URL. [Caddy](https://caddyserver.com/)
+forwards WebSockets, the client address and the scheme by default:
+
+```caddyfile
+sync.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+A proxy in a container on the Compose network uses `xenon-sync:8080` instead.
+For nginx, use the [option D](#d-reverse-proxy-with-https) block with
+`proxy_pass http://127.0.0.1:8080;`. The server sends the dashboard's security
+headers itself, and HSTS when the proxy reports HTTPS.
+
+**Keys.** `/data/secrets` holds the signing and backup keys. Copy them
+somewhere safe, apart from the backups. A restore needs both:
+
+```bash
+docker compose -f docker-compose.standalone.yml cp xenon-sync:/data/secrets ./xenon-sync-keys
+```
+
+The container refuses to start, and says why, rather than create a key or a
+database when:
+
+- no volume is mounted at `/data`, or it is not writable by uid 10001, or
+  other users can read it
+- the volume holds other files but no database (a failed first start leaves
+  one: empty it and start again)
+- a key file of an existing installation is missing (restore it from your
+  copy), or `JWT_SIGNING_KEY` or `BACKUP_ENCRYPTION_KEY` is set to another value
+- `DATABASE_URL` names another database
+
+**Backups.** A complete backup is the database backup and the encrypted files
+in `/data/files`, taken in that order with the server stopped
+([why](deployment.md#backups-when-files-are-kept-outside-the-database)).
+Copy both off the host:
+
+```bash
+docker compose -f docker-compose.standalone.yml stop
+docker compose -f docker-compose.standalone.yml run --rm xenon-sync backup-now
+mkdir -p xenon-sync-backup
+docker compose -f docker-compose.standalone.yml cp xenon-sync:/data/backups xenon-sync-backup/
+docker compose -f docker-compose.standalone.yml cp xenon-sync:/data/files xenon-sync-backup/
+docker compose -f docker-compose.standalone.yml up -d
+```
+
+The server also writes a database backup to `/data/backups` every day at
+03:00 UTC and keeps the newest 7. Those hold the database only.
+
+**Restore into a fresh volume**, on a new host or after losing the volume.
+Use the release that wrote the backup, and keep the installation offline
+until it is done. Add a recovery record, `xenon-sync-backup/recovery.json`,
+as step 4 of [SQLite backups and recovery](deployment.md#sqlite-backups-and-recovery)
+describes. With no volume of this name yet, the first command creates it
+with your keys and restores the database. The second copies the files back:
+
+```bash
+docker compose -f docker-compose.standalone.yml run --rm -v "$PWD/xenon-sync-backup:/restore:ro" \
+  -e JWT_SIGNING_KEY="$(cat xenon-sync-keys/jwt-signing-key)" \
+  -e BACKUP_ENCRYPTION_KEY="$(cat xenon-sync-keys/backup-encryption-key)" \
+  xenon-sync restore-backup /restore/backups/xenonsync-sqlite-v1-<time>-manual.sqlite.zst.age
+docker compose -f docker-compose.standalone.yml run --rm -v "$PWD/xenon-sync-backup:/restore:ro" \
+  --entrypoint cp xenon-sync -R /restore/files/. /data/files/
+docker compose -f docker-compose.standalone.yml run --rm -v "$PWD/xenon-sync-backup:/restore:ro" \
+  xenon-sync reconcile-sqlite /restore/recovery.json
+docker compose -f docker-compose.standalone.yml up -d
+```
+
+To restore over an existing volume instead, stop the server, copy its
+`/data/files` aside, and run the same commands without the `-e` lines.
+Update the extensions before they reconnect.
+
+**Updating.** Back up first, check out the release you want, then rebuild and
+restart: `docker buildx bake && docker compose -f docker-compose.standalone.yml up -d`.
+Startup applies the migrations.
+
+`standalone/check.sh` runs this section against the built image.
 
 ### Configure the secrets (options A to D)
 
