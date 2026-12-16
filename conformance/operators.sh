@@ -80,6 +80,12 @@ closes_registration() {
             recoveryAuthKey: $key, recoveryWrappedAk: "recovery-wrapped"}')")
     [ "$status" = 403 ]
 }
+# Records a guide's own failure, keeps its log next to the evidence and shows its end.
+guide_failed() {
+    cp "$work/$guide.log" "$out/$guide.log"
+    tail -40 "$work/$guide.log" >&2
+    record guide failed "$( (grep -E '^FAIL' "$work/$guide.log" || grep -v '^[[:space:]]*$' "$work/$guide.log") | tail -1)"
+}
 finish() {
     jq -n --arg guide "$guide" --arg revision "$revision" --arg image "$1" \
         --slurpfile checks "$work/$guide.checks" --slurpfile server "$work/$guide.server" \
@@ -94,7 +100,7 @@ guide=quick-start
 if XENON_SYNC_IMAGE=$image XENON_SYNC_PORT=$port "$root/standalone/check.sh" "$work/screenshots" >"$work/$guide.log" 2>&1; then
     record guide passed
 else
-    record guide failed "$(tail -1 "$work/$guide.log")"
+    guide_failed
 fi
 cat >"$work/quota.yml" <<EOF
 services:
@@ -159,7 +165,7 @@ if stack up -d --build >"$work/$guide.log" 2>&1 && ready "$origin"; then
     fi
     finish "$(tr '\n' ' ' <<<"$images" | sed 's/ $//')"
 else
-    record guide failed "$(tail -1 "$work/$guide.log")"
+    guide_failed
     finish ""
 fi
 
