@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "design:static": "node scripts/build-design-static.mjs",
-    "design:check": "node scripts/run-design-checks.mjs"
+    "design:check": "node scripts/run-design-checks.mjs",
+    "design:update": "node scripts/design-update.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",

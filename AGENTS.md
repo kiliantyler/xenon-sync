@@ -44,6 +44,8 @@ from the single workspace `catalog:` pin in [`pnpm-workspace.yaml`](pnpm-workspa
   `pnpm --dir web run design:static -- --out <dir>` instead of adding a second design dependency or requiring the
   dashboard API/auth runtime.
 - Keep authentication, recovery, encryption, and application state local to Sync.
+- Change the workspace `catalog:` design pin only with `pnpm --dir web run design:update` (CONTRIBUTING.md, "Design
+  updates"): it pins a published release's full source commit, which Dependabot does not update.
 - Run `pnpm --dir web test` (which runs `@xenonbrowser/design/check` source drift checks alongside Vitest) and
   `pnpm --dir web run design:check` (offline browser audit across light/dark, RTL, reduced motion, 200% text, subpath
   builds, print isolation, and the full phone and iPhone Duo viewport matrix) whenever changing dashboard styling,

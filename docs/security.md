@@ -444,6 +444,10 @@ tokens is `401`.
   workspace, the server's Cargo lockfile, both Dockerfiles' base-image
   digests, the Compose images and the pinned GitHub Actions; each update
   arrives as a pull request and passes the same CI before it merges.
+  `@xenonbrowser/design` is pinned to a release's source commit instead, and
+  `pnpm --dir web run design:update` proposes its updates after checking the
+  release, the pin and the lockfile against each other (CONTRIBUTING.md,
+  "Design updates").
 - The release workflow runs the same checks first, and nothing is tagged,
   pushed or published until they pass. Every third-party GitHub Action is
   pinned to a full commit SHA, none runs in a job that can write to the

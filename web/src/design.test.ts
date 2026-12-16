@@ -66,7 +66,12 @@ describe("design package integration", () => {
       const outDir = join(tmp, "vendor", "xenon-design");
       const { manifest } = buildDesignStatic({ outDir });
       expect(manifest.packageName).toBe("@xenonbrowser/design");
-      expect(manifest.packageVersion).toBe("0.2.0");
+      // The same revision the lockfile installs for the dashboard and the account portal.
+      const lockfile = readFileSync(join(WEB_DIR, "..", "pnpm-lock.yaml"), "utf8");
+      const webImporter = lockfile.match(/^ {2}web:\n(?: {4}.*\n)+/mu)![0];
+      expect(webImporter).toContain(
+        `'@xenonbrowser/design':\n        specifier: 'catalog:'\n        version: https://codeload.github.com/xenonbrowser/design/tar.gz/${manifest.packageCommit}\n`,
+      );
 
       const requiredFiles = [
         "styles/index.css",

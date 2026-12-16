@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import type { Plugin } from "vite";
+import { readDesignPin } from "./web/scripts/build-design-static.mjs";
 
 /// Writes the license files into the build output: Xenon Sync's own LICENSE
 /// and NOTICE.md from the repository root, and THIRD_PARTY_LICENSES.txt with
@@ -40,7 +41,9 @@ export function thirdPartyLicenses(product: string): Plugin {
           // Only packages shipping the bundled Unbounded font include this file.
         }
         const texts = licenseFiles.map((file) => readFileSync(file, "utf8").trim());
-        const heading = `${pkg.name} ${pkg.version} (${pkg.license ?? "license not stated"})`;
+        // The design package's Git pin keeps the version committed in its repository, so name the pinned release commit.
+        const version = pkg.name === "@xenonbrowser/design" ? readDesignPin().specifier : pkg.version;
+        const heading = `${pkg.name} ${version} (${pkg.license ?? "license not stated"})`;
         const body = texts.length > 0 ? texts.join("\n\n") : "The package ships no license file.";
         return { name: pkg.name as string, text: `${"-".repeat(72)}\n${heading}\n${"-".repeat(72)}\n\n${body}\n` };
       });
