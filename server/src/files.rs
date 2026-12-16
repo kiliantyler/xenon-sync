@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use futures::TryStreamExt;
 use object_store::{path::Path as Key, ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -34,6 +35,9 @@ pub trait FileStore: Send + Sync {
     fn read(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Vec<u8>>>>;
     /// Removes the bytes under `id`. Removing an absent id succeeds.
     fn remove(&self, id: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
+    /// The name and size of everything the store holds, unfinished writes
+    /// included. Only an offline migration lists a store.
+    fn list(&self) -> BoxFuture<'_, anyhow::Result<Vec<(String, u64)>>>;
 }
 
 /// Where new snapshots and restore points keep their bytes. Chosen by the
@@ -53,7 +57,13 @@ impl Files {
     /// is not selected fails startup: the server never falls back to
     /// another store.
     pub fn from_env() -> anyhow::Result<Self> {
-        parse_file_storage(|name| std::env::var(name).ok())
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    /// [`Files::from_env`] over settings read from elsewhere, such as the
+    /// destination of a migration.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        parse_file_storage(var)
     }
 
     /// Writes, reads back and removes one unreferenced file, so a store the
@@ -244,6 +254,28 @@ impl FileStore for ObjectFiles {
                 Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
                 Err(error) => Err(error.into()),
             }
+        })
+    }
+
+    fn list(&self) -> BoxFuture<'_, anyhow::Result<Vec<(String, u64)>>> {
+        Box::pin(async move {
+            let found: Vec<_> = self.store.list(Some(&self.prefix)).try_collect().await?;
+            Ok(found
+                .into_iter()
+                .map(|meta| {
+                    let name = meta
+                        .location
+                        .prefix_match(&self.prefix)
+                        .map(|parts| {
+                            parts
+                                .map(|p| p.as_ref().to_owned())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_else(|| meta.location.to_string());
+                    (name, meta.size)
+                })
+                .collect())
         })
     }
 }

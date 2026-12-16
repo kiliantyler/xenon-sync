@@ -521,7 +521,8 @@ persistent local disk. The directory must support file locks and shared
 memory. Mount the entire directory, including the WAL, shared memory
 and lock files. Network shares, multiple replicas and ephemeral container
 filesystems are unsupported. Existing Compose stacks keep PostgreSQL.
-Changing the URL does not convert data.
+Changing the URL does not convert data. To copy an existing installation to
+SQLite or back, see [Moving an installation](#moving-an-installation).
 
 For a **new** installation, first [build the server](installation.md#e-without-docker).
 Create the database directory with mode 0700, owned by the server account.
@@ -654,8 +655,8 @@ and on SQLite.
 Changing the provider applies to new files. Bytes already kept in the
 database stay readable under every provider. Files in a directory or bucket
 are read only from the store configured now, so switching away from one,
-or between two, makes its files answer `500`. Moving files between stores is
-not supported in this release: stay on the file store you started with.
+or between two, makes its files answer `500`. To move the files you have,
+see [Moving an installation](#moving-an-installation).
 
 At startup the server writes, reads back and deletes one small file in the
 store. If that fails, for example because of a missing directory permission,
@@ -1014,6 +1015,128 @@ and their bytes go with the first housekeeping pass an hour or more later. Neith
 taken before; scheduled ones age out with `BACKUP_KEEP_LAST`,
 manual and pre-restore files stay until you delete them, and your own
 retention applies to the copies you keep elsewhere.
+
+## Moving an installation
+
+`migrate` copies a whole self-hosted installation to another database, file
+store, or both, while the server is stopped:
+
+- PostgreSQL to SQLite, and SQLite to PostgreSQL
+- files between the database, a local directory and an S3-compatible bucket,
+  in any direction
+- both at once, for example SQLite to PostgreSQL with files in a bucket
+
+Only these commands start a move. Editing `DATABASE_URL` or `FILE_STORAGE`
+never copies anything. A move stays between your own databases and stores:
+it never sends a library to the managed account service, and it is not an
+export of one account or a way to recover an account. Every account,
+device, credential, cursor, delete, ruleset, restore point and quota total
+moves together, as ciphertext; the command never needs a key that opens it.
+
+### Steps
+
+1. Take a [manual backup](#commands) and, with a separate file store,
+   [copy the files](#backups-when-files-are-kept-outside-the-database).
+   The move does not need them; a rollback past a cutover does.
+2. Write the destination's settings into a private file, for example
+   `destination.env`, in the same form as `.env`. Only `DATABASE_URL` and the
+   `FILE_STORAGE` settings are read from it:
+
+   ```dotenv
+   DATABASE_URL=postgres://xenon:...@db.example.com/xenonsync
+   FILE_STORAGE=s3
+   FILE_STORAGE_S3_ENDPOINT=https://s3.example.com
+   FILE_STORAGE_S3_REGION=us-east-1
+   FILE_STORAGE_S3_BUCKET=xenon-sync
+   FILE_STORAGE_S3_PREFIX=files
+   FILE_STORAGE_S3_ACCESS_KEY_ID=...
+   FILE_STORAGE_S3_SECRET_ACCESS_KEY=...
+   ```
+
+   A PostgreSQL destination is an empty database the server role owns. A
+   SQLite destination is a file that does not exist yet, in a directory set
+   up as in [SQLite](#sqlite). A directory or bucket prefix must be empty.
+   Paths are the ones the server container sees, so a new SQLite file or
+   file directory goes on a mounted volume.
+3. Stop the server: `docker compose stop server`.
+4. Check the move. Nothing is copied:
+
+   ```sh
+   docker compose run --rm -v ./destination.env:/run/destination.env:ro \
+     server migrate check /run/destination.env
+   ```
+
+   The command uses the server's own settings as the source. It shows what
+   it would copy and stops with the reason when the move is unsafe: the
+   source is still in use, either database has a schema version other than
+   this server's or tables it does not copy, the source and destination are
+   the same, the destination database holds data, the destination store
+   holds files that are not this installation's or is the source's own
+   store, a source file is missing, or a local destination has too little
+   free space. Free space is
+   measured for a SQLite file and a local directory, with a tenth to spare.
+   It is not measured for a PostgreSQL server or a bucket, where running out
+   fails the copy instead.
+5. Copy: the same command with `copy`. The source is read in one consistent
+   snapshot; in PostgreSQL every table is locked against writes while it
+   runs. The destination gets its schema if it has none, then every row in
+   one transaction. Files go into a separate store first, each under its
+   existing ID or one derived from its row. The transaction commits only
+   after every row and file read back from the destination matches the
+   source, every file checked against its recorded length and digest. If
+   something connected to the source during the copy, nothing is committed.
+6. Verify, also again later if the servers were touched: the same command
+   with `verify`. It compares the destination with the source without
+   writing.
+7. Cut over: replace `DATABASE_URL` and the `FILE_STORAGE` settings in the
+   server's `.env` with the destination's, keep every other setting,
+   `JWT_SIGNING_KEY` above all, and start the server. Devices and dashboard
+   sessions stay signed in and continue from their cursors: nothing is
+   downloaded twice, deletes stay deleted and revoked devices stay revoked.
+
+To roll back, stop the server and start it with the old settings. The source
+was never written. Changes made on the destination after the cutover are not
+in it.
+
+### When a copy stops
+
+A failed or interrupted copy commits no rows, and the source is unchanged.
+Fix what it reported and run `copy` again. A destination it created keeps
+its empty schema, which the next run accepts. Files it already placed in a
+separate store stay there, and the next run reuses each one whose bytes
+match. A file whose bytes differ stops the copy instead of replacing it. To
+give up, delete the destination database or SQLite file and the directory
+or prefix.
+
+`verify` reports which tables differ. A difference means the destination
+was changed or the source was used after the copy. Delete the destination
+and copy again, as above.
+
+### What carries over
+
+- **Versions**: both databases must be at this server's schema. Upgrade the
+  source by starting the new server version on it once, and stop it before
+  moving. A SQLite restore awaiting `reconcile-sqlite` cannot be moved.
+  Accounts restored from a SQLite backup keep their cursor generation, which
+  makes devices holding pre-restore cursors take a snapshot. PostgreSQL has
+  no cursor generation, so an installation with restored accounts moves
+  only to another SQLite database.
+- **Backups**: each database lists and restores only its own format. Keep
+  the source's backups for a rollback, and take a new backup on the
+  destination after the cutover. A SQLite destination needs a `BACKUP_DIR`
+  holding no other SQLite installation's backups.
+- **Revocations and deletions**: revoked devices and credentials, expired
+  sessions, tombstones and deleted accounts move as they are.
+- **Incomplete uploads**: a file upload that was not published before the
+  server stopped is not moved; the client sends it again. A published file
+  that is missing or altered stops the copy.
+- **Snapshots**: SQLite keeps large snapshots in parts, PostgreSQL in one
+  piece. A move joins or keeps them, up to the 256 MiB snapshot read limit.
+  Timestamps keep microseconds.
+- **Retention**: restore point pins, limits and quotas carry over.
+  Housekeeping, compaction and scheduled backups start on the destination
+  with its server. Files the source's housekeeping had queued for deletion
+  stay with the source.
 
 ## Database migrations
 

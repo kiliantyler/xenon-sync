@@ -51,6 +51,10 @@ object_store = { version = "0.14", default-features = false, features = ["fs", "
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
+# Free space before an offline migration (src/database/migrate.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 axum-test = { version = "21", features = ["ws"] }
 # An S3-compatible service in the test process, so no test reaches a real bucket.

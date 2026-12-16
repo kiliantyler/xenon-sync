@@ -2,7 +2,10 @@
 //   xenon-sync-server backup-now
 //   xenon-sync-server list-backups
 //   xenon-sync-server restore-backup [<file>]
+//   xenon-sync-server migrate check|copy|verify <destination.env>
+use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
 
 use anyhow::Context;
 use chrono::Utc;
@@ -10,6 +13,7 @@ use chrono::Utc;
 use crate::backup::{self, files};
 use crate::config::Config;
 use crate::database;
+use crate::database::migrate::{self, Plan, Side};
 
 /// `xenon-sync-server backup-now`: writes one backup immediately.
 pub async fn backup_now(config: &Config) -> anyhow::Result<()> {
@@ -108,7 +112,70 @@ pub async fn restore_backup(config: &Config, file: Option<&str>) -> anyhow::Resu
     Ok(())
 }
 
-fn human_size(bytes: u64) -> String {
+/// `xenon-sync-server migrate check|copy|verify <destination.env>`: moves the
+/// installation this server is configured for (the source) to the database
+/// and file store that `destination.env` names with the same settings. The
+/// source is never written and the server's own configuration never changes.
+pub async fn migrate(action: &str, destination: &Path) -> anyhow::Result<()> {
+    let source = Side::from_vars(|name| std::env::var(name).ok())?;
+    // Read without touching this process's environment.
+    let vars: HashMap<String, String> = dotenvy::from_path_iter(destination)
+        .with_context(|| format!("could not read {}", destination.display()))?
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("could not read {}", destination.display()))?;
+    let target = Side::from_vars(|name| vars.get(name).cloned())
+        .with_context(|| format!("{} does not describe a destination", destination.display()))?;
+    match action {
+        "check" => {
+            print_plan(&migrate::check(&source, &target).await?);
+            println!("Nothing was copied. Run `migrate copy` with the same file to copy.");
+        }
+        "copy" => {
+            let report = migrate::copy(&source, &target).await?;
+            print_plan(&report.plan);
+            println!(
+                "Copied and verified {} rows. The source is unchanged.",
+                report.fingerprint.rows()
+            );
+            println!("To cut over, keep the source server stopped, replace its DATABASE_URL and FILE_STORAGE settings with the ones in {}, and start the server. To roll back, start it with the old settings instead.", destination.display());
+        }
+        "verify" => {
+            let found = migrate::verify(&source, &target).await?;
+            println!(
+                "The destination matches the source: {} rows, every file complete.",
+                found.rows()
+            );
+        }
+        other => anyhow::bail!("migrate takes check, copy or verify, not {other:?}"),
+    }
+    Ok(())
+}
+
+fn print_plan(plan: &Plan) {
+    println!("Source:       {}", plan.source);
+    println!(
+        "Destination:  {}{}",
+        plan.destination,
+        if plan.creates_destination {
+            " (its schema is created by the copy)"
+        } else {
+            ""
+        }
+    );
+    for (table, rows) in plan.rows.iter().filter(|(_, rows)| *rows > 0) {
+        println!("  {table}: {rows} rows");
+    }
+    println!(
+        "Files:        {} snapshots and restore points, {}",
+        plan.files,
+        human_size(plan.file_bytes)
+    );
+    for line in &plan.capacity {
+        println!("Capacity:     {line}");
+    }
+}
+
+pub(crate) fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
     let mut size = bytes as f64;
     let mut unit = 0;

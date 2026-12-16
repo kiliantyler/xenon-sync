@@ -187,8 +187,11 @@ async fn run_command(config: &Config, args: &[String]) -> anyhow::Result<()> {
         [command, file] if command == "restore-backup" => {
             backup::cli::restore_backup(config, Some(file)).await
         }
+        [command, action, destination] if command == "migrate" => {
+            backup::cli::migrate(action, std::path::Path::new(destination)).await
+        }
         _ => anyhow::bail!(
-            "usage: xenon-sync-server [init-sqlite | reconcile-sqlite <record> | delete-account <email> | backup-now | list-backups | restore-backup [<file>]]"
+            "usage: xenon-sync-server [init-sqlite | reconcile-sqlite <record> | delete-account <email> | backup-now | list-backups | restore-backup [<file>] | migrate check|copy|verify <destination.env>]"
         ),
     }
 }
