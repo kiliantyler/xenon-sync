@@ -228,7 +228,11 @@ Neither is derived from the other. This tree ships the `database`,
 `server/src/files.rs` holds the interface
 and the two separate stores, and the
 [file lifecycle fixture](testing.md#file-lifecycle-fixture) is the
-conformance test each provider must pass.
+conformance test each provider must pass. CI runs one scenario definition
+across all seven rows and compares their outcomes; the differences it allows
+between profiles are declared in
+[`conformance/profiles.json`](../conformance/profiles.json)
+([conformance across configurations](testing.md#conformance-across-configurations)).
 
 ### Three server responsibilities
 

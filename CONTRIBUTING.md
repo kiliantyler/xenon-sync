@@ -210,16 +210,21 @@ the server's address and add that origin to the server's `CORS_ALLOWED_ORIGINS`.
 Every pull request, every push to `main` and every manual run runs
 [`ci.yml`](.github/workflows/ci.yml), following
 [CI.md](https://github.com/MaudeCode/.github/blob/main/CI.md) in MaudeCode/.github.
-[`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to five
+[`.github/ci-suites.json`](.github/ci-suites.json) routes changed paths to six
 suites. The Rust `server` and Convex `hosted` jobs are independent. Changes
 to `hosted/`, `extension/` or `web/` select their own suite and `js` for
 lint, formatting and the npm audit. The shared protocol fixture also
-selects `hosted` and `server`. Only the suites a change reaches run; a path no rule names,
+selects `hosted` and `server`. The `conformance` suite compares the outcomes
+both of those jobs publish across all
+[seven configurations](docs/testing.md#conformance-across-configurations).
+The shared fixtures, `conformance/` and the test harnesses in `server/tests/`
+and `hosted/tests/` select it together with `server` and `hosted`; a release
+that reruns it reruns both. Only the suites a change reaches run; a path no rule names,
 and a manual run, run them all. Each pull request uses its full diff from
 the merge base. A documentation-only push to a PR that already changes
 `server/Cargo.toml` still selects the server suite. Dependabot follows the
 same rules. The root package manifest, pnpm lockfile, workspace configuration
-and Node version select all five suites because the server test rules also
+and Node version select all six suites because the server test rules also
 use the pinned Node toolchain. `third-party-licenses.ts` selects the two
 clients and `js`. `server/Cargo.lock` selects only `server`.
 
@@ -252,6 +257,7 @@ pnpm run typecheck && pnpm test && pnpm run build
 # repository root
 pnpm lint && pnpm fmt:check
 pnpm audit --prod --audit-level high
+node --test "conformance/*.test.mjs"   # the gate's own tests; the full comparison is in docs/testing.md
 ```
 
 A release reuses each suite that a push or manual run of `ci.yml` already

@@ -34,7 +34,8 @@ use live SQLx query validation at compile time.
 and moves it with the `migrate` code: PostgreSQL with inline files to
 SQLite, SQLite with files in a directory to PostgreSQL with a bucket, a
 chain through every pair of file stores, a restored SQLite account's cursor
-generation, refused moves, a damaged source file, an interrupted transfer that
+generation, a cycle through all six self-hosted configurations
+(the `migration` suite [below](#conformance-across-configurations)), refused moves, a damaged source file, an interrupted transfer that
 is resumed, a destination changed after the copy, and a client that connects
 to the source during the copy. After each move, an old client's snapshot,
 rules and restore points read back unchanged, its replayed uploads are
@@ -95,14 +96,13 @@ a signed application or live DNS.
 The account suite consumes the hosted offer and the authorization and
 charge steps of the portable rollback, grant generation and account
 isolation traces. It checks the transaction boundary, including abort
-and retry. [Replication tests](../hosted/tests/sync.test.ts) exercise the
-public Convex functions with the portable ordering, replay, compaction
-and live-delivery traces. They read the subscription query at commit
-boundaries. The deployment's physical charge is measured from its retained
-envelopes, replacing the model's illustrative snapshot byte count.
-`portable_offline_delete_survives_move_and_compaction` in the Rust sync
-suite drives the same offline trace through the HTTP API. The custom quota
-is provider-specific. The separate file traces belong to the storage adapter.
+and retry. [conformance.test.ts](../hosted/tests/conformance.test.ts) runs the
+portable replication, quota, revocation and live-delivery traces against the
+public Convex functions, and the vault tests run the pairing traces
+([conformance across configurations](#conformance-across-configurations)).
+[Replication tests](../hosted/tests/sync.test.ts) add the hosted-only cases:
+shared reservations, ownership, tie ordering across pages, listener fencing
+and long histories. They read the subscription query at commit boundaries.
 
 [Email tests](../hosted/tests/email.test.ts) replace Resend with a fake
 transport that records each message, optionally before failing, so no mail
@@ -168,6 +168,83 @@ after the restore. Set `XENON_SYNC_IMAGE` to check another tag, and `XENON_SYNC_
 start the installation on an earlier build and upgrade it to the checked one. It needs Docker,
 `curl`, `jq` and the installed pnpm workspace, and pulls `caddy:2-alpine`. CI does not run it. `pnpm run test:e2e` in `extension/` also runs against the
 image: set `XENON_SYNC_E2E_URL` to its origin.
+
+## Conformance across configurations
+
+One scenario definition runs on all seven configurations from
+[profile capabilities](architecture.md#profile-capabilities): hosted
+(Convex with File Storage and subscriptions) and PostgreSQL and SQLite with
+`database`, `filesystem` and `s3` files on the Rust WebSocket service. The
+scenarios are three fixtures, each read by every configuration it applies to:
+
+| Suite | Fixture | Covers |
+| --- | --- | --- |
+| `protocol` | [protocol-v1.json](../web/src/vault/fixtures/protocol-v1.json) | ordering, Lamport ties, duplicate retry, offline moves and deletes, cursor catch-up after missed hints and restart, rollback, quota races, authorization, revocation and the end of live delivery, pairing, online-only tab delivery and reconnection |
+| `files` | [file-lifecycle-v1.json](../server/tests/fixtures/file-lifecycle-v1.json) | opacity, file integrity, interrupted uploads, backup and restore points, deletion, erasure and retention ([above](#file-lifecycle-fixture)) |
+| `migration` | [migration-v1.json](../server/tests/fixtures/migration-v1.json) | a stopped installation moving from each self-hosted configuration into the next; an old client then pulls nothing twice, its replay is a duplicate, its revoked device stays revoked and new writes are accepted |
+
+The adapters are `server/tests/conformance_flow.rs`, `files_flow.rs` and
+`migrate_flow.rs` for the six self-hosted configurations, and
+`hosted/tests/conformance.test.ts`, `files.test.ts` and `vault.test.ts` for
+hosted. Each asserts every step itself, so its own suite fails on a
+mismatch. Fixtures hold synthetic data only: disposable keys, fixed
+synthetic nonces, generated accounts, and an S3 service and PostgreSQL that
+exist only for the test. No test reaches a managed service or a paid API.
+
+Outcomes compare meaning, not storage layout. Usage is reported in fixture
+bytes: each fixture byte is 8 wire bytes of envelope JSON, and the hosted
+adapter removes the fixed 256-byte cleanup reserve Convex holds per live
+object. Snapshots name the winning operation, not a row. Signals are the
+committed heads a subscriber saw.
+
+[`conformance/profiles.json`](../conformance/profiles.json) lists the seven
+configurations and every allowed difference: a trace one profile does not
+run (client-only behaviour, the custom account and revocation flow), a
+step whose value is profile-specific (usage after compaction, a WebSocket
+bound to its token), and hosted, which has no stopped installation to move.
+Within a profile, configurations must agree on a declared step. Any other
+difference is a failure.
+
+With `XENON_CONFORMANCE_DIR` set, each adapter writes one JSON record per
+trace run to `<dir>/<configuration>/<suite>/<id>.json`:
+`{schema: 1, configuration, suite, trace, observed: {"<step>": value}}`.
+Records hold step indexes and normalized results only, never tokens,
+keys, ciphertext or account IDs, so CI can publish them as artifacts.
+[`conformance/gate.mjs`](../conformance/gate.mjs) reads them and fails on a
+configuration that reported nothing, a required trace or step that did not
+run, an observed value that differs from the fixture, a declared trace that
+ran anyway, or an outcome no fixture asks for. Its report
+(`--report <file>`) names the revision the suites checked out (`XENON_CONFORMANCE_REVISION`,
+else `GITHUB_SHA`; on a pull request, its merge commit) and each fixture's SHA-256, then gives
+every configuration's result per trace as `passed`, `failed`, `missing` or
+`declared`, for checks that need evidence matched to a revision.
+
+To reproduce CI from the repository root, with PostgreSQL and `DATABASE_URL`
+set as for the [server suite](#server-server):
+
+```bash
+export XENON_CONFORMANCE_DIR=$(mktemp -d)
+pnpm --dir hosted test
+(cd server && cargo test --locked --test conformance_flow --test files_flow --test migrate_flow)
+node --test "conformance/*.test.mjs"
+node conformance/gate.mjs "$XENON_CONFORMANCE_DIR" --report conformance-report.json
+```
+
+The gate's own tests include a deliberately failing fixture expectation,
+which it must report for all seven configurations. To see the gate fail on
+real outcomes, change one `expect` in `protocol-v1.json` and run the last
+command again.
+
+Self-hosted configurations send no unrequested managed traffic. The CI
+`server` job runs the three Rust adapters again under `strace -f -e
+trace=connect` and fails on any connection to an address other than
+loopback, where the test PostgreSQL and the in-process S3 service listen,
+and on any DNS lookup. To check locally on Linux, run that step's command
+from [ci.yml](../.github/workflows/ci.yml) in `server/`.
+
+In CI the `server` and `hosted` jobs upload their records, and
+`conformance / gate (seven configurations)` downloads them, runs the gate
+and publishes `xenon-conformance-report`.
 
 ## Test checks
 

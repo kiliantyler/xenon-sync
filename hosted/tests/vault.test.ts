@@ -12,6 +12,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { backend, ok, post, rp, signup, stored, trace, type Backend } from "./backend";
 import { sessionDigest } from "../convex/policy";
+import { pairingTraces, record } from "./conformance";
 
 // Synthetic installed clients. Every key, phrase, code and wrap below exists
 // only in the test, standing in for client code the service never runs.
@@ -231,11 +232,6 @@ test("a denied request cannot be approved or collected", async () => {
   expect(await collect(pending)).toBe("denied");
 });
 
-const pairingTraces = [
-  "approval response lost at disconnect is reconciled once",
-  "expired pairing cannot be approved or collected",
-  "hosted rotation invalidates an uncollected approval",
-];
 test.each(pairingTraces)("portable pairing: %s", async (name) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const fixture = await vault();
@@ -244,54 +240,59 @@ test.each(pairingTraces)("portable pairing: %s", async (name) => {
   const foreign = await vault(t);
   let pending!: Awaited<ReturnType<typeof request>>;
   let online = true;
-  for (const step of trace(name).steps) {
-    let result: unknown;
-    switch (step.action) {
-      case "pair":
-        pending = await request();
-        result = await collect(pending);
-        break;
-      case "requests":
-        result = online
-          ? (await t.query(api.vault.pending, b.proof))!.map((row) =>
-              row.requestId === pending.requestId ? "pair" : row,
-            )
-          : "ignored";
-        break;
-      case "approve":
-        result = await approve(b, pending.requestId, pending.deviceId, pending.client.pairing.publicKey);
-        if (step.loseReply) {
-          online = false;
-          result = "offline";
-        }
-        break;
-      case "reconnect":
-        online = true;
-        result = (await t.query(api.sync.changes, { ...b.proof, cursor: 0 }))!.operations;
-        break;
-      case "expirePair":
-        vi.setSystemTime(Date.now() + 300_001);
-        result = (await t.query(api.vault.pending, b.proof))!.length ? "pending" : "expired";
-        break;
-      case "collect":
-        result =
-          step.as === "foreign"
-            ? await collect(pending, foreign.a.token, foreign.accountId)
-            : step.as === "b"
-              ? await collect(pending, b.token)
-              : await collect({ ...pending, generation: step.generation ?? a.proof.generation });
-        if (typeof result === "object") result = "approved";
-        break;
-      case "rotate":
-        result = await fixture.rotate(a, [a, b]);
-        break;
-      case "signals":
-        result = await t.run(async ({ db }) => ((await db.query("operations").first()) ? ["change"] : []));
-        break;
-      default:
-        throw Error(step.action);
+  const outcome = record("protocol", name);
+  try {
+    for (const [i, step] of trace(name).steps.entries()) {
+      let result: unknown;
+      switch (step.action) {
+        case "pair":
+          pending = await request();
+          result = await collect(pending);
+          break;
+        case "requests":
+          result = online
+            ? (await t.query(api.vault.pending, b.proof))!.map((row) =>
+                row.requestId === pending.requestId ? "pair" : row,
+              )
+            : "ignored";
+          break;
+        case "approve":
+          result = await approve(b, pending.requestId, pending.deviceId, pending.client.pairing.publicKey);
+          if (step.loseReply) {
+            online = false;
+            result = "offline";
+          }
+          break;
+        case "reconnect":
+          online = true;
+          result = (await t.query(api.sync.changes, { ...b.proof, cursor: 0 }))!.operations;
+          break;
+        case "expirePair":
+          vi.setSystemTime(Date.now() + 300_001);
+          result = (await t.query(api.vault.pending, b.proof))!.length ? "pending" : "expired";
+          break;
+        case "collect":
+          result =
+            step.as === "foreign"
+              ? await collect(pending, foreign.a.token, foreign.accountId)
+              : step.as === "b"
+                ? await collect(pending, b.token)
+                : await collect({ ...pending, generation: step.generation ?? a.proof.generation });
+          if (typeof result === "object") result = "approved";
+          break;
+        case "rotate":
+          result = await fixture.rotate(a, [a, b]);
+          break;
+        case "signals":
+          result = await t.run(async ({ db }) => ((await db.query("operations").first()) ? ["change"] : []));
+          break;
+        default:
+          throw Error(step.action);
+      }
+      expect(outcome.step(i, result), step.action).toEqual(step.expect);
     }
-    expect(result, step.action).toEqual(step.expect);
+  } finally {
+    outcome.write();
   }
 });
 

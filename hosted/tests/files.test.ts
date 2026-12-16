@@ -21,6 +21,7 @@ import {
   type Backend,
   type Proof,
 } from "./backend";
+import { record } from "./conformance";
 
 beforeEach(() => {
   vi.stubEnv("XENON_RP_ID", rp);
@@ -141,8 +142,13 @@ test.each(lifecycle.traces.map((trace) => [trace.name, trace] as const))("file l
     throw Error("Unknown action " + step.action);
   }
 
-  for (const [i, step] of (trace.steps as Step[]).entries())
-    expect(await run(step), `step ${i}: ${JSON.stringify(step)}`).toEqual(step.expect);
+  const outcome = record("files", trace.name);
+  try {
+    for (const [i, step] of (trace.steps as Step[]).entries())
+      expect(outcome.step(i, await run(step)), `step ${i}: ${JSON.stringify(step)}`).toEqual(step.expect);
+  } finally {
+    outcome.write();
+  }
 });
 
 // A three-chunk point and the client calls that move it.

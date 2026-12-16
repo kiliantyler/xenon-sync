@@ -3594,8 +3594,3 @@ async fn failed_commit_and_replayed_upload_emit_only_one_hint(pool: PgPool) {
 async fn last_accepted_transition_wins(pool: PgPool) {
     uploads::ordered_tombstones(&server_for(pool)).await;
 }
-
-#[sqlx::test(migrations = "./migrations")]
-async fn portable_offline_delete_survives_move_and_compaction(pool: PgPool) {
-    uploads::portable_offline_delete(AppState::new(pool, test_config())).await;
-}

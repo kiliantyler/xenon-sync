@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
-import vectors from "../../web/src/vault/fixtures/protocol-v1.json";
 import { api, internal } from "../convex/_generated/api";
 import { backend, stored, trace as fixture } from "./backend";
 
@@ -106,118 +105,6 @@ async function compact({ t, a, b }: Setup, cursor: number) {
   for (const device of [a, b]) expect(await t.mutation(api.sync.acknowledge, { ...device, cursor })).toBe(cursor);
   return t.mutation(api.sync.compact, a);
 }
-
-const traces = [
-  "offline delete survives tie, move and stale replay",
-  "later arrival loses a Lamport tie to the offline delete",
-  "reconnect after missed and reordered hints",
-  "restart replays only unapplied changes and recovers past compaction",
-];
-test.each(traces)("portable replication: %s", async (name) => {
-  const { t, a, b } = await replicas();
-  const trace = fixture(name);
-  const objectId = operation().objectId;
-  const ops = Object.entries(vectors.operations).map(([alias, spec]) => ({
-    alias,
-    device: spec.device === "a" ? a : b,
-    op: { ...operation(spec.sequence, "bookmark", spec.kind, objectId), lamportTimestamp: spec.lamport },
-  }));
-  const identify = (id: string) => ops.find((row) => row.op.operationId === id)!.alias;
-  let applied = 0,
-    fetched = 0,
-    head = 0;
-  let listener = await t.mutation(api.live.open, b);
-  for (const step of trace.steps) {
-    const { action, expect: expected } = step;
-    switch (action) {
-      case "append": {
-        const { op, device } = ops.find((row) => row.alias === step.op)!;
-        const result = await t.mutation(api.sync.append, { ...device, operations: [op] });
-        expect(
-          result?.accepted.length ? "accepted" : result?.duplicate.length ? "duplicate" : result?.rejected,
-        ).toEqual(expected);
-        head = result!.serverCursor;
-        break;
-      }
-      case "disconnect":
-        expect(await t.mutation(api.live.close, { ...b, listener: listener! })).toBe(expected);
-        listener = null;
-        break;
-      case "restart":
-      case "reconnect":
-      case "pull":
-      case "hint": {
-        if (action === "restart" || action === "reconnect") {
-          listener = await t.mutation(api.live.open, b);
-          fetched = applied;
-        }
-        expect((await t.query(api.live.watch, { ...b, listener: listener! }))?.head).toBe(head);
-        const page = await t.query(api.sync.changes, { ...b, cursor: applied });
-        expect(page?.error ?? page?.operations.map((op) => identify(op.operationId))).toEqual(expected);
-        fetched = page!.nextCursor;
-        break;
-      }
-      case "apply":
-        expect(await t.mutation(api.sync.acknowledge, { ...b, cursor: fetched })).toBe(expected);
-        applied = fetched;
-        break;
-      case "compact":
-        expect(await compact({ t, a, b }, head)).toBe(expected);
-        break;
-      case "usage": {
-        // Hosted snapshots retain the authenticated layers, not the model's
-        // synthetic fixed-size replacement file.
-        const used = ops.reduce((sum, item) => sum + JSON.stringify(item.op.payload).length, 0);
-        expect((await t.query(api.sync.usage, b))?.used).toBe(used);
-        break;
-      }
-      case "snapshot": {
-        if (!(await t.query(api.sync.readSnapshot, b))?.snapshotCursor) await compact({ t, a, b }, head);
-        const page = (await t.query(api.sync.readSnapshot, b))!;
-        const [item] = page.objects;
-        expect([page.snapshotCursor, item.deleted ? "deleted" : identify(item.layers.at(-1)!.operationId)]).toEqual(
-          expected,
-        );
-        applied = fetched = page.snapshotCursor;
-        break;
-      }
-      default:
-        throw Error(action);
-    }
-  }
-});
-
-test("an aborted commit and lost acknowledgement produce one head change", async () => {
-  const { t, a, b } = await replicas();
-  const listener = (await t.mutation(api.live.open, b))!;
-  const watch = () => t.query(api.live.watch, { ...b, listener });
-  const op = operation();
-  const args = { ...a, operations: [op] };
-  const trace = fixture("rollback and lost append response");
-  const abort = Error("abort commit");
-  expect(await watch()).toEqual({ head: 0, tab: null });
-  await expect(
-    t.run(async (ctx) => {
-      const pending = await ctx.runMutation(api.sync.append, args);
-      expect(pending?.accepted).toEqual([op.operationId]);
-      throw abort;
-    }),
-  ).rejects.toThrow(abort);
-  expect(await watch()).toEqual({ head: 0, tab: null });
-  expect((await t.query(api.sync.changes, { ...b, cursor: 0 }))?.operations).toEqual([]);
-  expect((await t.query(api.sync.usage, b))?.used).toBe(0);
-  const signals = [];
-  let seen = 0;
-  for (const step of trace.steps.filter((step) => step.action === "append" && step.op === "create" && !step.abort)) {
-    const result = await t.mutation(api.sync.append, args);
-    expect(result?.accepted.length ? "accepted" : result?.duplicate.length ? "duplicate" : null).toBe(step.expect);
-    const head = (await watch())!.head;
-    if (head !== seen) signals.push(head);
-    seen = head;
-  }
-  expect(signals).toEqual(trace.steps.filter((s) => s.action === "signals")[1].expect);
-  expect((await t.query(api.sync.usage, b))?.used).toBe(JSON.stringify(op.payload).length);
-});
 
 test.each(["ACCOUNT_BYTES", "GLOBAL_BYTES"])("concurrent writers share the last %s reservation", async (key) => {
   const { t, a, b } = await replicas();
