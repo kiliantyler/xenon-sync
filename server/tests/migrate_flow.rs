@@ -5,6 +5,8 @@
 //! duplicate or resurrected operations, revoked devices still revoked.
 
 mod common;
+#[path = "common/conformance.rs"]
+mod conformance;
 #[path = "common/installation.rs"]
 mod installation;
 #[path = "common/s3.rs"]
@@ -365,8 +367,9 @@ async fn observe(state: &AppState, client: &Client) -> Value {
 
 /// An old client reconnects: it gets nothing twice, its replayed uploads
 /// change nothing, its revoked device stays out, and new work continues
-/// from its cursor.
-async fn converge(state: &AppState, client: &mut Client) {
+/// from its cursor. Returns those four results, as the `pull`, `replay`,
+/// `revoked` and `append` steps of `fixtures/migration-v1.json` name them.
+async fn rejoin(state: &AppState, client: &mut Client) -> [Value; 4] {
     let server = server_for(state.clone(), false);
     let pending = server
         .get(&format!(
@@ -376,8 +379,11 @@ async fn converge(state: &AppState, client: &mut Client) {
         .authorization_bearer(&client.token)
         .await
         .json::<Value>();
-    assert_eq!(pending["operations"], json!([]), "{pending}");
-    assert_eq!(pending["nextCursor"], client.cursor);
+    let pull = if pending["nextCursor"] == client.cursor {
+        pending["operations"].clone()
+    } else {
+        pending
+    };
     let replay = server
         .post("/api/xenon/v1/sync/operations")
         .add_header("x-protocol-version", "1")
@@ -385,21 +391,44 @@ async fn converge(state: &AppState, client: &mut Client) {
         .json(&json!({ "operations": client.ops }))
         .await
         .json::<Value>();
-    assert_eq!(replay["accepted"], json!([]), "{replay}");
-    assert_eq!(
-        replay["duplicate"].as_array().unwrap().len(),
-        client.ops.len()
-    );
-    assert_eq!(replay["serverCursor"], client.cursor);
-    server
+    let replay = if replay["accepted"] == json!([])
+        && replay["duplicate"].as_array().map(Vec::len) == Some(client.ops.len())
+        && replay["serverCursor"] == client.cursor
+    {
+        json!("duplicate")
+    } else {
+        replay
+    };
+    let revoked = match server
         .get("/api/xenon/v1/sync/snapshot")
         .authorization_bearer(&client.revoked)
         .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .status_code()
+    {
+        StatusCode::UNAUTHORIZED => json!("denied"),
+        other => json!(other.as_u16()),
+    };
     let cursor = client.cursor;
     let next = client.next_op(1, "after the move".into());
     client.upload(&server, vec![next]).await;
-    assert_eq!(client.cursor, cursor + 1);
+    let append = if client.cursor == cursor + 1 {
+        json!("accepted")
+    } else {
+        json!(client.cursor)
+    };
+    [pull, replay, revoked, append]
+}
+
+async fn converge(state: &AppState, client: &mut Client) {
+    assert_eq!(
+        rejoin(state, client).await,
+        [
+            json!([]),
+            json!("duplicate"),
+            json!("denied"),
+            json!("accepted")
+        ]
+    );
 }
 
 fn state_on(pool: PgPool, files: Files) -> AppState {
@@ -685,6 +714,92 @@ async fn files_move_between_every_pair_of_stores(pool: PgPool) {
     converge(&state, &mut source.client).await;
     state.db.close().await;
     source.finish().await;
+}
+
+/// The conformance gate's migration suite (docs/testing.md): the library
+/// moves from PostgreSQL with inline files through every other self-hosted
+/// configuration in `fixtures/migration-v1.json`'s cycle and back, and each
+/// move is checked the way an old client sees it.
+#[sqlx::test(migrations = "./migrations")]
+async fn a_library_moves_through_every_configuration(pool: PgPool) {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/migration-v1.json")).unwrap();
+    assert_eq!(fixture["schema"], 1);
+    let trace = &fixture["traces"][0];
+    let name = trace["name"].as_str().unwrap();
+    let cycle: Vec<&str> = fixture["cycle"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    assert_eq!(cycle[0], "postgres-database");
+    let mut source = Source::new(&pool, None).await;
+    pool.close().await;
+    let endpoint = s3::serve(&source.dir.0).await;
+    let mut from = source.origin.clone();
+    for (n, &configuration) in cycle.iter().enumerate().skip(1).chain([(0, &cycle[0])]) {
+        let (database, files) = configuration.split_once('-').unwrap();
+        let store = match files {
+            "database" => None,
+            "filesystem" => Some(Store::Dir(source.dir.0.join(format!("files-{n}")))),
+            "s3" => Some(Store::Bucket(endpoint.clone(), format!("prefix-{n}"))),
+            other => panic!("unknown file store {other}"),
+        };
+        let db = match database {
+            "postgres" => Db::Postgres(Box::new(source.cluster.empty().await)),
+            "sqlite" => Db::Sqlite(source.dir.0.join(format!("moved-{n}.db"))),
+            other => panic!("unknown database {other}"),
+        };
+        let to = Place { db, store };
+        let id = conformance::configuration(matches!(to.db, Db::Sqlite(_)), files);
+        assert_eq!(id, configuration);
+        let mut record = conformance::Record::new(id, "migration", name);
+        let mut observed = Vec::new();
+        let fingerprint = match migrate::copy(&from.side(), &to.side()).await {
+            Ok(report) => {
+                observed.push(json!("copied"));
+                Some(report.fingerprint)
+            }
+            Err(error) => {
+                observed.push(json!(format!("{error:#}")));
+                None
+            }
+        };
+        if let Some(fingerprint) = fingerprint {
+            let verified = migrate::verify(&from.side(), &to.side()).await;
+            observed.push(match verified {
+                Ok(found) if found == fingerprint => json!("matched"),
+                Ok(_) => json!("another fingerprint"),
+                Err(error) => json!(format!("{error:#}")),
+            });
+            let state = to.start().await;
+            let seen = observe(&state, &source.client).await;
+            observed.push(if seen == source.expected {
+                json!("unchanged")
+            } else {
+                seen
+            });
+            observed.extend(rejoin(&state, &mut source.client).await);
+            source.expected = observe(&state, &source.client).await;
+            state.db.close().await;
+        }
+        for (index, value) in observed.iter().enumerate() {
+            record.step(index, value);
+        }
+        let expected: Vec<&Value> = trace["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| &step["expect"])
+            .collect();
+        assert_eq!(
+            observed.iter().collect::<Vec<_>>(),
+            expected,
+            "into {configuration}"
+        );
+        from = to;
+    }
+    source.cluster.drop_all().await;
 }
 
 #[sqlx::test(migrations = "./migrations")]

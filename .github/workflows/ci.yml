@@ -80,6 +80,7 @@ jobs:
       hosted: ${{ steps.suites.outputs.hosted || steps.given.outputs.hosted }}
       web: ${{ steps.suites.outputs.web || steps.given.outputs.web }}
       js: ${{ steps.suites.outputs.js || steps.given.outputs.js }}
+      conformance: ${{ steps.suites.outputs.conformance || steps.given.outputs.conformance }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,11 +110,13 @@ jobs:
               echo "predates_rules=true" >> "$GITHUB_OUTPUT"
             fi
           fi
+          # The conformance gate reads the outcomes the server and hosted runs publish, so it brings both.
           jq -r --argjson given "$SUITES" '
             .suites | keys_unsorted as $all
             | if ($given | type) != "array" or ($given | length) == 0 then error("suites is a non-empty JSON list")
               elif ($given - $all | length) > 0 then error("not a suite in ci-suites.json: \($given - $all | join(", "))")
-              else ($all[] as $s | "\($s)=\($given | any(.[]; . == $s))"), "suites=\($given | tojson)"
+              else ($given + if any($given[]; . == "conformance") then ["server", "hosted"] else [] end | unique) as $run
+                | ($all[] as $s | "\($s)=\($run | any(.[]; . == $s))"), "suites=\($run | tojson)"
               end' .github/ci-suites.json | tee -a "$GITHUB_OUTPUT"
 
   # Keep the Node-based rule scan off the Rust and SQLx runner.
@@ -217,6 +220,31 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       - run: cargo nextest run --locked
+        env:
+          XENON_CONFORMANCE_DIR: /tmp/xenon-conformance
+      # Self-hosted profiles send no unrequested managed traffic: every connection the six configurations open goes
+      # to loopback (the test PostgreSQL, the in-process S3 service), and none looks up a name (docs/testing.md).
+      - name: Check self-hosted conformance reaches only configured services
+        run: |
+          command -v strace >/dev/null || sudo apt-get install -y --no-install-recommends strace
+          log="$RUNNER_TEMP/connect.log"
+          strace -f -qq -e trace=connect -o "$log" \
+            cargo nextest run --locked --test conformance_flow --test files_flow --test migrate_flow
+          if grep -E 'AF_INET' "$log" | grep -vE 'inet_addr\("127\.0\.0\.1"\)|inet_pton\(AF_INET6, "::1"' ||
+            grep -E 'AF_INET.*htons\(53\)' "$log"; then
+            echo "::error::A self-hosted configuration connected to a service it was not configured with" >&2
+            exit 1
+          fi
+          echo "$(grep -c 'AF_INET' "$log") connections, all to loopback"
+      - &upload-conformance
+        name: Publish conformance outcomes
+        if: always() && needs.changes.outputs.conformance == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-${{ github.job }}
+          path: /tmp/xenon-conformance
+          if-no-files-found: ignore # the gate reports every missing configuration
+          retention-days: 14
       # Nextest runs unit and integration tests. Cargo owns rustdoc examples.
       - run: cargo test --locked --doc
 
@@ -325,6 +353,8 @@ jobs:
     env:
       # The suite must own its deployment defaults even on a configured host.
       XENON_MAX_DEVICES: "1"
+      # Outcomes the conformance gate compares, as the server job writes them.
+      XENON_CONFORMANCE_DIR: /tmp/xenon-conformance
     needs: changes
     if: needs.changes.outputs.hosted == 'true'
     runs-on: ubuntu-24.04
@@ -338,6 +368,40 @@ jobs:
       - *setup-node
       - *suite-rules
       - *vitest-checks
+      - *upload-conformance
+
+  # One scenario definition, seven configurations: the server job publishes the six self-hosted outcomes and the
+  # hosted job the Convex ones. The gate fails on a missing configuration, an unrun step or a mismatch outside the
+  # differences conformance/profiles.json declares (docs/testing.md).
+  conformance:
+    name: conformance / gate (seven configurations)
+    needs: [changes, server, hosted]
+    if: always() && needs.changes.outputs.conformance == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout-suite
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: node --test conformance/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-*
+          path: ${{ runner.temp }}/conformance
+          merge-multiple: true
+      - run: node conformance/gate.mjs "$RUNNER_TEMP/conformance" --report "$RUNNER_TEMP/conformance-report.json"
+        env:
+          # The commit the suites tested; a pull request's GITHUB_SHA is its merge commit.
+          XENON_CONFORMANCE_REVISION: ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}
+      # Machine-readable per-configuration outcomes for the revision, for the browser interoperability check.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xenon-conformance-report
+          path: ${{ runner.temp }}/conformance-report.json
+          if-no-files-found: ignore
+          retention-days: 90
 
   # oxlint and oxfmt over the workspace, configured once at the repository root.
   lint:
@@ -382,7 +446,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [changes, server, server-rules, server-audit, extension, web, hosted, lint, pnpm-audit]
+    needs: [changes, server, server-rules, server-audit, extension, web, hosted, conformance, lint, pnpm-audit]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -394,4 +458,4 @@ jobs:
           jobs: >-
             {"server": ["server"], "server-rules": ["server"], "server-audit": ["server"],
             "extension": ["extension"], "web": ["web"], "hosted": ["hosted"],
-            "lint": ["js"], "pnpm-audit": ["js"]}
+            "conformance": ["conformance"], "lint": ["js"], "pnpm-audit": ["js"]}

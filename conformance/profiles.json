@@ -1,0 +1,117 @@
+{
+  "_comment": "The seven backend configurations the conformance gate requires, the suites they run and every intentional difference. See docs/testing.md, Conformance across configurations.",
+  "schema": 1,
+  "configurations": [
+    {
+      "id": "hosted",
+      "profile": "hosted",
+      "database": "convex",
+      "files": "convex-file-storage",
+      "notifications": "subscription"
+    },
+    {
+      "id": "postgres-database",
+      "profile": "custom",
+      "database": "postgres",
+      "files": "database",
+      "notifications": "websocket"
+    },
+    {
+      "id": "postgres-filesystem",
+      "profile": "custom",
+      "database": "postgres",
+      "files": "filesystem",
+      "notifications": "websocket"
+    },
+    {
+      "id": "postgres-s3",
+      "profile": "custom",
+      "database": "postgres",
+      "files": "s3",
+      "notifications": "websocket"
+    },
+    {
+      "id": "sqlite-database",
+      "profile": "custom",
+      "database": "sqlite",
+      "files": "database",
+      "notifications": "websocket"
+    },
+    {
+      "id": "sqlite-filesystem",
+      "profile": "custom",
+      "database": "sqlite",
+      "files": "filesystem",
+      "notifications": "websocket"
+    },
+    {
+      "id": "sqlite-s3",
+      "profile": "custom",
+      "database": "sqlite",
+      "files": "s3",
+      "notifications": "websocket"
+    }
+  ],
+  "suites": {
+    "protocol": "web/src/vault/fixtures/protocol-v1.json",
+    "files": "server/tests/fixtures/file-lifecycle-v1.json",
+    "migration": "server/tests/fixtures/migration-v1.json"
+  },
+  "differences": [
+    {
+      "suite": "protocol",
+      "trace": "disconnect fences polling and stale callbacks across reconnect",
+      "profiles": ["hosted", "custom"],
+      "reason": "Listener fencing and stale callbacks are client behaviour. The web reference model runs it here; the extension and Browser adapters own it."
+    },
+    {
+      "suite": "protocol",
+      "trace": "periodic reconciliation runs only during an opted-in session",
+      "profiles": ["hosted", "custom"],
+      "reason": "Opt-in and polling are client behaviour. The web reference model runs it here; the extension and Browser adapters own it."
+    },
+    {
+      "suite": "protocol",
+      "trace": "expiry discards buffered tabs and stops listener work",
+      "profiles": ["hosted", "custom"],
+      "reason": "Discarding buffered tabs on expiry is client behaviour. The web reference model runs it here; the extension and Browser adapters own it."
+    },
+    {
+      "suite": "protocol",
+      "trace": "switching accounts isolates acknowledgements and pending callbacks",
+      "profiles": ["hosted", "custom"],
+      "reason": "Account switching is client behaviour. The web reference model runs it here; the extension and Browser adapters own it."
+    },
+    {
+      "suite": "protocol",
+      "trace": "interrupted file and publication retry",
+      "profiles": ["hosted", "custom"],
+      "reason": "The reference model charges files and operations from one budget. Each provider keeps a separate file budget, so the files suite is the provider contract for interrupted, damaged and repeated uploads."
+    },
+    {
+      "suite": "protocol",
+      "trace": "account isolation and device revocation",
+      "profiles": ["custom"],
+      "reason": "Reserve, write and publish are the hosted staged-file calls, and a custom device token names its own account, so another account cannot address it. The files suite's account isolation and revoked access trace covers the same boundary on every custom configuration."
+    },
+    {
+      "suite": "protocol",
+      "trace": "offline delete survives tie, move and stale replay",
+      "step": 5,
+      "profiles": ["hosted", "custom"],
+      "reason": "Usage after compaction is the physical charge of what the provider retains, not the model's fixed snapshot size. Configurations of one profile must still agree."
+    },
+    {
+      "suite": "protocol",
+      "trace": "revocation ends live delivery and rejects resubscription",
+      "step": 6,
+      "profiles": ["custom"],
+      "reason": "A custom WebSocket is bound to the token that opened it, so one device has no way to name another device's subscription."
+    },
+    {
+      "suite": "migration",
+      "profiles": ["hosted"],
+      "reason": "The managed service has no operator move between databases or file stores."
+    }
+  ]
+}

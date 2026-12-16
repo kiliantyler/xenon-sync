@@ -1,0 +1,26 @@
+{
+  "_comment": "Synthetic only. A library built on the first configuration of the cycle moves to each next one, and back to the first. Each move is recorded under its destination. See docs/testing.md.",
+  "schema": 1,
+  "cycle": [
+    "postgres-database",
+    "postgres-filesystem",
+    "postgres-s3",
+    "sqlite-database",
+    "sqlite-filesystem",
+    "sqlite-s3"
+  ],
+  "traces": [
+    {
+      "name": "a stopped installation moves in from the previous configuration",
+      "steps": [
+        { "action": "copy", "expect": "copied" },
+        { "action": "verify", "expect": "matched" },
+        { "action": "read", "expect": "unchanged" },
+        { "action": "pull", "expect": [] },
+        { "action": "replay", "expect": "duplicate" },
+        { "action": "revoked", "expect": "denied" },
+        { "action": "append", "expect": "accepted" }
+      ]
+    }
+  ]
+}

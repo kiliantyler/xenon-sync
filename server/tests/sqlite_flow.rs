@@ -23,6 +23,10 @@ fn only_explicit_initialization_can_create_a_database() {
 }
 
 #[path = "common/uploads.rs"]
+#[allow(
+    dead_code,
+    reason = "this suite reads changes without acknowledging them"
+)]
 mod uploads;
 use axum_test::{TestResponse, TestServer};
 use uploads::{assert_quota_decision, sample_bookmark_op};
@@ -717,11 +721,4 @@ async fn interrupted_directory_claim_is_retryable() {
     connection.unwrap().close().await;
     assert!(!partial.exists(), "unpublished owner survived retry");
     dir.start().await.db.close().await;
-}
-
-#[tokio::test]
-async fn portable_offline_delete_survives_move_and_compaction() {
-    let dir = Installation::new();
-    dir.init();
-    uploads::portable_offline_delete(dir.start().await).await;
 }

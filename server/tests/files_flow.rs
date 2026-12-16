@@ -29,6 +29,8 @@ use xenon_sync_server::housekeeping;
 use xenon_sync_server::state::AppState;
 use xenon_sync_server::sync::compaction;
 
+#[path = "common/conformance.rs"]
+mod conformance;
 #[path = "common/installation.rs"]
 mod installation;
 #[path = "common/s3.rs"]
@@ -421,6 +423,15 @@ impl Adapter {
             .to_string();
     }
 
+    fn configuration(&self) -> &'static str {
+        let files = match self.store.as_ref().map(|store| &store.backend) {
+            None => "database",
+            Some(Backend::Filesystem(..)) => "filesystem",
+            Some(Backend::S3 { .. }) => "s3",
+        };
+        conformance::configuration(matches!(self.probe, Probe::Sqlite(_)), files)
+    }
+
     fn token(&self, step: &Value) -> &str {
         &self.principals[step["as"].as_str().unwrap_or("a")].1
     }
@@ -733,13 +744,12 @@ async fn run_trace(pool: PgPool, provider: Provider, name: &str) {
 }
 
 async fn check_trace(adapter: &mut Adapter, trace: &Value) {
+    let name = trace["name"].as_str().unwrap();
+    let mut record = conformance::Record::new(adapter.configuration(), "files", name);
     for (index, step) in trace["steps"].as_array().unwrap().iter().enumerate() {
-        assert_eq!(
-            adapter.run(step).await,
-            step["expect"],
-            "{}, step {index}: {step}",
-            trace["name"]
-        );
+        let observed = adapter.run(step).await;
+        record.step(index, &observed);
+        assert_eq!(observed, step["expect"], "{name}, step {index}: {step}");
     }
 }
 
