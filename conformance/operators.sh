@@ -30,11 +30,12 @@ revision=${XENON_CONFORMANCE_REVISION:-$(git -C "$root" rev-parse HEAD)}
 quota=65536
 port=${XENON_SYNC_PORT:-18280}
 work=$(mktemp -d)
-projects=()
+quick_project=xenon-readiness-quick-$$
+compose_project=xenon-readiness-compose-$$
+# Each installation comes down through its own Compose files, so its named volumes go with it.
 cleanup() {
-    for project in ${projects[@]+"${projects[@]}"}; do
-        docker compose -p "$project" down -v --remove-orphans >/dev/null 2>&1 || true
-    done
+    quick down -v --remove-orphans >/dev/null 2>&1 || true
+    stack down -v --remove-orphans >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -95,8 +96,6 @@ if XENON_SYNC_IMAGE=$image XENON_SYNC_PORT=$port "$root/standalone/check.sh" "$w
 else
     record guide failed "$(tail -1 "$work/$guide.log")"
 fi
-project=xenon-readiness-quick-$$
-projects+=("$project")
 cat >"$work/quota.yml" <<EOF
 services:
   xenon-sync:
@@ -105,7 +104,7 @@ services:
 EOF
 quick() {
     XENON_SYNC_IMAGE=$image XENON_SYNC_PORT=$((port + 10)) \
-        docker compose -p "$project" -f "$root/docker-compose.standalone.yml" -f "$work/quota.yml" "$@"
+        docker compose -p "$quick_project" -f "$root/docker-compose.standalone.yml" -f "$work/quota.yml" "$@"
 }
 origin=http://127.0.0.1:$((port + 10))
 if quick up -d --quiet-pull >/dev/null 2>&1 && ready "$origin"; then
@@ -129,8 +128,6 @@ finish "$(docker image inspect -f '{{.Id}}' "$image")"
 guide=compose-postgres
 : >"$work/$guide.checks"
 : >"$work/$guide.server"
-project=xenon-readiness-compose-$$
-projects+=("$project")
 # The guide's configuration command, writing to a scratch file instead of the checkout's .env.
 (
     set -eC
@@ -143,7 +140,7 @@ projects+=("$project")
 # Then the two settings this run changes: the storage cap and a loopback-only port.
 sed -i.orig -e "s|^MAX_ACCOUNT_STORAGE_BYTES=.*|MAX_ACCOUNT_STORAGE_BYTES=$quota|" \
     -e "s|^WEB_PORT=.*|WEB_PORT=127.0.0.1:$((port + 20))|" "$work/.env"
-stack() { docker compose -p "$project" -f "$root/docker-compose.yml" --env-file "$work/.env" "$@"; }
+stack() { docker compose -p "$compose_project" -f "$root/docker-compose.yml" --env-file "$work/.env" "$@"; }
 origin=http://127.0.0.1:$((port + 20))
 if stack up -d --build >"$work/$guide.log" 2>&1 && ready "$origin"; then
     record guide passed
