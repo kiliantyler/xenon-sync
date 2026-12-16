@@ -657,7 +657,7 @@
       "retentionMeta": "A 90 napnál régebbi, nem rögzített pontok törlődnek, a legújabb soha. A rögzített pontok addig maradnak, amíg el nem távolítod őket.",
       "operator": "A szolgáltatás mentései",
       "operatorTitle": "Katasztrófa-helyreállítási másolatok",
-      "operatorMeta": "A szolgáltatás legfeljebb 35 napig korlátozott hozzáférésű, titkosított másolatokat őriz, hogy egy leállás után helyreálljon. Ezekkel nem lehet helyetted visszaállítani az adataidat, és egyik mentés sem tartalmazza a kulcsaidat."
+      "operatorMeta": "A napi biztonsági mentések a titkosított fájlokat is tartalmazzák, és 7 nap után lejárnak. A szolgáltatás helyreállítására használhatók, az adataid visszafejtésére nem."
     },
     "privacy": {
       "title": "Mit tud rólam a Xenon",
@@ -666,9 +666,9 @@
       "accountId": "Fiókazonosító",
       "accountIdMeta": "Véletlenszerű. Nincs a nevedhez kötve. A fiók törléséig megmarad.",
       "passkeys": "Hozzáférési kulcsok: {{n}}",
-      "passkeysMeta": "Minden hozzáférési kulcs azonosítója és nyilvános kulcsa, a privát kulcsa soha. A kulccsal vagy a fiókkal együtt törlődik.",
+      "passkeysMeta": "A nyilvános kulcs és a hitelesítő azonosítójának kivonata. A jelkulcs vagy a fiók törlésekor ezek is törlődnek.",
       "emailKept": "E-mail-ujjlenyomat",
-      "emailKeptMeta": "A címed kulcsolt ujjlenyomata, nem maga a cím. A kódokat a Resend küldi ki, amely a címet csak a küldéshez kapja meg.",
+      "emailKeptMeta": "A szolgáltatás a címedre küldi a kódot. A cím kulccsal képzett lenyomatát a cím vagy a fiók törléséig őrzi meg.",
       "emailNone": "Nincs e-mail",
       "emailNoneMeta": "Sem cím, sem ujjlenyomat nincs tárolva.",
       "sessions": "Bejelentkezési munkamenetek",
@@ -680,17 +680,17 @@
       "pointsMeta": "Titkosított könyvjelző-pillanatképek. Lejáratkor, általad vagy a fiókkal együtt törlődnek.",
       "unknown": "Amit a szolgáltatás soha nem lát",
       "unknownTitle": "Az olvasható adataid",
-      "unknownMeta": "A böngészési tartalmaid, a könyvjelzők címei, az eszközök nevei, az olvasható e-mail-címed, a kulcsaid és a helyreállítási csomagod. Ez az oldal nem használ analitikát vagy külső szkripteket.",
+      "unknownMeta": "A böngészett tartalom, a könyvjelzők címe, az eszköznevek, a privát kulcsaid és a helyreállítási készleted. Az oldal nem használ elemzést vagy külső szkripteket.",
       "providers": "Ki tárolja",
       "provider": {
         "convex": "Convex",
-        "convexMeta": "Ez futtatja a fiókszolgáltatást, és tárolja a rekordjait és titkosított fájljait. A korlátozott hozzáférésű mentések 35 nap után lejárnak.",
+        "convexMeta": "A fiókadatokat és a titkosított fájlokat az USA-ban tárolja. A véletlenszerű azonosítókat 35 napig őrzi meg, hogy a törölt adatok ne kerüljenek vissza helyreállításkor.",
         "resend": "Resend",
-        "resendMeta": "Elküldi a bejelentkezési kódokat, ha e-mailt használsz. A címet csak a küldéshez kapja meg.",
+        "resendMeta": "Az üzeneteket és a kézbesítési naplókat 30 napig tárolja az USA-ban. A visszapattanás vagy panasz miatt letiltott címek az eltávolításukig a listán maradnak.",
         "vercel": "Vercel",
-        "vercelMeta": "Kiszolgálja a weboldal fájljait. A fiókkérések közvetlenül a fiókszolgáltatáshoz mennek.",
+        "vercelMeta": "Kiszolgálja ezt a webhelyet és kezeli a kapcsolati adatokat, például az IP-címedet. A fiókkéréseket közvetlenül a Convex kapja.",
         "posthog": "PostHog",
-        "posthogMeta": "Megkapja a szolgáltatás napi összesítéseit, tízesekre lefelé kerekítve. Semmi sem azonosít bennük téged, a fiókodat vagy az eszközeidet."
+        "posthogMeta": "A kerekített napi összesítéseket 12 hónapig tárolja az USA-ban, fiók- és eszközazonosítók nélkül."
       }
     },
     "errors": {

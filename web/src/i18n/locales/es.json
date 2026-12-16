@@ -657,7 +657,7 @@
       "retentionMeta": "Los puntos sin fijar de más de 90 días se quitan, nunca el más reciente. Los puntos fijados se quedan hasta que los quites.",
       "operator": "Copias del servicio",
       "operatorTitle": "Copias para recuperación ante desastres",
-      "operatorMeta": "El servicio guarda copias cifradas de acceso restringido hasta 35 días para recuperarse de una caída. No pueden restaurar tus datos por ti y ninguna copia contiene tus claves."
+      "operatorMeta": "Las copias diarias incluyen archivos cifrados y caducan a los 7 días. Permiten restaurar el servicio tras una interrupción, pero no descifrar tus datos."
     },
     "privacy": {
       "title": "Qué sabe Xenon de mí",
@@ -666,9 +666,9 @@
       "accountId": "ID de cuenta",
       "accountIdMeta": "Aleatorio. No está vinculado a tu nombre. Se guarda hasta que elimines la cuenta.",
       "passkeys": "Llaves de acceso: {{n}}",
-      "passkeysMeta": "El ID de credencial y la clave pública de cada llave de acceso, nunca su clave privada. Se quitan con la llave o con la cuenta.",
+      "passkeysMeta": "La clave pública y un hash del identificador de cada credencial. Se eliminan junto con la llave de acceso o la cuenta.",
       "emailKept": "Huella del correo",
-      "emailKeptMeta": "Una huella cifrada con clave de tu dirección, no la dirección. Los códigos se envían a través de Resend, que recibe la dirección solo para enviar el mensaje.",
+      "emailKeptMeta": "El servicio usa tu dirección para enviar un código y conserva una huella con clave hasta que elimines la dirección o tu cuenta.",
       "emailNone": "Sin correo",
       "emailNoneMeta": "No se guarda ninguna dirección ni huella.",
       "sessions": "Sesiones",
@@ -680,17 +680,17 @@
       "pointsMeta": "Instantáneas cifradas de marcadores. Se quitan por caducidad, por ti o con la cuenta.",
       "unknown": "Lo que el servicio nunca ve",
       "unknownTitle": "Tus datos legibles",
-      "unknownMeta": "Tu contenido de navegación, títulos de marcadores, nombres de dispositivos, tu dirección de correo legible, tus claves y tu kit de recuperación. Este sitio no usa analíticas ni scripts de terceros.",
+      "unknownMeta": "El contenido de tu navegación, los títulos de tus marcadores, los nombres de tus dispositivos, tus claves privadas y tu kit de recuperación. Este sitio no usa analítica ni scripts de terceros.",
       "providers": "Quién lo guarda",
       "provider": {
         "convex": "Convex",
-        "convexMeta": "Ejecuta el servicio de cuentas y guarda sus registros y archivos cifrados. Las copias de acceso restringido caducan a los 35 días.",
+        "convexMeta": "Guarda registros de cuentas y archivos cifrados en EE. UU. Conserva identificadores aleatorios durante 35 días para evitar que se restauren los datos eliminados.",
         "resend": "Resend",
-        "resendMeta": "Envía los códigos de inicio de sesión cuando usas el correo. Recibe la dirección solo para enviar el mensaje.",
+        "resendMeta": "Conserva mensajes y registros de entrega en EE. UU. durante 30 días. Las direcciones bloqueadas por rebotes o quejas permanecen en la lista hasta que se retiren.",
         "vercel": "Vercel",
-        "vercelMeta": "Sirve los archivos de este sitio web. Las solicitudes de la cuenta van directamente al servicio de cuentas.",
+        "vercelMeta": "Aloja este sitio y procesa datos de conexión como tu dirección IP. Las solicitudes de la cuenta van directamente a Convex.",
         "posthog": "PostHog",
-        "posthogMeta": "Recibe los totales diarios del servicio, redondeados a la decena inferior. Nada en ellos te identifica a ti, a tu cuenta ni a tus dispositivos."
+        "posthogMeta": "Conserva totales diarios redondeados en EE. UU. durante 12 meses, sin identificadores de cuentas ni dispositivos."
       }
     },
     "errors": {

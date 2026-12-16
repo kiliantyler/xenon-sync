@@ -112,6 +112,26 @@ on aggregate refusals, contention and cleanup lag. Check infrastructure
 log retention and access separately from application storage. Keep request
 bodies, authorization headers and individual activity out of diagnostics.
 
+#### Prelaunch resource checks
+
+The default 100 cumulative signups at 10 MiB each can consume 1,000 MiB
+before restore points and other charges. The shared 1 GiB budget can
+therefore stop admission of writes before every account fills its own
+quota. The 10 million receipt slots and the device limit are independent.
+Provider storage also includes metadata, indexes and backup copies.
+The 120 account requests per minute share one budget. Do not size email
+delivery from that number. Check the mail team's daily and monthly limits
+separately before enabling it.
+
+In each deployment review `npx convex deployment usage --json` and
+`npx convex deployment usage-limits list --json` with the explicit
+`--deployment` selector. A daily warning at 15,000 function calls is a
+prelaunch signal, not a hard cap. Check delivery with a temporary staging
+warning just above current usage and remove it after receipt. Review
+[team allowances](https://www.convex.dev/pricing), database I/O, egress,
+actions, storage, backup growth and failed jobs before raising admission.
+Verify cleanup lag and the independent ledger checkpoint separately.
+
 ### Account portal
 
 The account portal is the dashboard's hosted build (`web/src/hosted/`). It
@@ -136,11 +156,12 @@ at `https://account.xenonbrowser.com`:
 4. Leave Vercel Web Analytics, Speed Insights and toolbar injection off.
    The portal sends nothing to a third party.
 
-The portal states the default restore point and backup retention (90 and
-35 days). If the deployment changes `XENON_POINT_RETENTION_DAYS` or
-`XENON_BACKUP_RETENTION_DAYS`, change `hosted.backups` and
-`hosted.privacy.provider` in every locale of `web/src/i18n/locales/` in the
-same release. `pnpm --dir web run design:check` builds the portal and serves
+The production backup schedule is daily with File Storage and 7-day
+retention. The 35-day deletion fence is independent of the provider
+schedule. Unpinned restore points use a separate 90-day policy. When
+changing these policies, update the public policy and launch site along
+with `hosted.backups` and `hosted.privacy.provider` in every locale of
+`web/src/i18n/locales/` in the same release. `pnpm --dir web run design:check` builds the portal and serves
 it under `vercel.json` against a synthetic account service and a synthetic
 installed client, so the configuration is checked without a deployment.
 
@@ -189,6 +210,40 @@ build:status` builds the page locally into `web/status/dist`.
 Publishing the page, its DNS and its refresh schedule are launch decisions,
 like opening registration.
 
+### Independent deletion ledger
+
+Use a separate non-default Convex deployment for each account environment.
+The account deployment pushes its deletion and revocation records to this
+ledger every six hours. An account restore must never replace the ledger.
+Keep access to both deployments limited to recovery operators. Use the same
+region as the account service. Do not enable backups or log drains on the
+ledger. Only authenticated writes are available over HTTP.
+
+1. From `hosted/`, create a named deployment with
+   `npx convex deployment create <team>:<project>:ledger --type prod --region aws-us-east-1`.
+   Omit `--default`. Confirm the project, reference and cloud hostname.
+2. Run `node_modules/.bin/tsc --noEmit -p ledger/convex/tsconfig.json`.
+   Deploy from `hosted/ledger/` with `../node_modules/.bin/convex deploy --codegen disable --typecheck disable`.
+   Supply a **deployment-scoped** `CONVEX_DEPLOY_KEY` by reference for that
+   ledger only. A project default would target the account service. The
+   separate type check uses the parent workspace's TypeScript installation.
+   Revoke a one-use deployment key immediately after the push.
+3. Generate a fresh 32-byte unpadded base64url secret per pair. Set
+   `XENON_LEDGER_KEY` on both via secret input. Set `XENON_LEDGER_ORIGIN`
+   on the account deployment to the verified ledger HTTP actions origin
+   (`https://<ledger-deployment>.convex.site`). Keep both absent on unpaired
+   deployments. Never log or put the key in a command argument.
+4. Run `npx convex run recovery:copyFences '{}' --deployment <account-deployment>`.
+   From `hosted/ledger/`, use `../node_modules/.bin/convex run ledger:read '{"since":0,"cursor":null}' --deployment <ledger-deployment>`.
+   Read only into a protected process. Verify a fresh `through` timestamp
+   even when there are no IDs. A partial pass cannot advance it. Retry a
+   failed pass in full. Check the source cron history and investigate any
+   checkpoint older than one interval.
+5. The receiver accepts the hosted 35-day window or shorter. It retains
+   each kind and random ID with its change time and original expiry. Expired
+   entries disappear from reads immediately and are swept every ten minutes.
+   Review this ceiling before lengthening backup retention.
+
 ### Incidents and restore
 
 A user's restore point is encrypted bookmark content that only the user's
@@ -205,16 +260,20 @@ other, and no operator backup can recover a user's content key.
    tables. Include file storage, or restore points come back without their
    bytes and read as `unavailable`. Keep code, environment configuration and
    job definitions separately. A backup does not restore scheduled work.
-3. Keep an independent, access-controlled record of what a backup must not
-   bring back, outside the deployment and its backups. At least daily, and
-   before any restore while the deployment is reachable, page through
+3. Stop writes. Run a final [ledger copy](#independent-deletion-ledger)
+   before restoring. Verify the independent checkpoint covers the last
+   accepted change. Leave copying disabled on the restore target. If the
+   source is lost and coverage is uncertain, keep traffic blocked.
+   Read every page of `ledger:read` since the backup cut and merge it
+   with the reachable account deployment's record. On that deployment use
    `npx convex run recovery:ledger '{"since": <ms>, "cursor": null}'`
    against the deployment, passing each `cursor` back until `done`. It
    lists the IDs of deleted accounts, removed devices, accounts whose kit
    was replaced and accounts that were reset since `since`. Merge the pages
    into one record with the four arrays `erasedAccounts`, `revokedDevices`,
-   `retiredKits` and `resetAccounts`. It holds random IDs only, no
-   credential or content.
+   `retiredKits` and `resetAccounts`. Pass only those four ID arrays to
+   reconciliation, omitting pagination
+   and checkpoint fields. Never put these IDs in an incident report.
 4. Restore into an isolated deployment with registration closed. Apply the
    matching code and settings. Run
    `npx convex run recovery:reconcile '<record>'` with the record of every
