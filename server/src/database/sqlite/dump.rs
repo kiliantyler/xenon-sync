@@ -24,7 +24,10 @@ use std::{
 
 // Parent tables first. Never execute SQL supplied by the backup or copy
 // its schema, triggers, or migration history into the running installation.
+// `unreferenced_files` comes first so a restore empties it last, after the
+// delete triggers have queued the replaced rows' files in it.
 pub(super) const TABLES: &[&str] = &[
+    "unreferenced_files",
     "users",
     "user_settings",
     "devices",

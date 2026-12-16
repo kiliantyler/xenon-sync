@@ -544,8 +544,9 @@ FILE_STORAGE=database
 DATABASE_MAX_CONNECTIONS=1
 ```
 
-SQLite keeps snapshot and restore point bytes in the database. Any other
-`FILE_STORAGE` stops startup.
+SQLite keeps snapshot and restore point bytes in the database with
+`FILE_STORAGE=database`, or in a directory or bucket with `filesystem` or
+`s3`, as [File storage](#file-storage) describes.
 
 From `server/`, run the first command once and the second on every start.
 
@@ -642,8 +643,8 @@ The PostgreSQL dump and recovery commands below apply only to PostgreSQL.
 `FILE_STORAGE` decides where the server keeps the bytes of snapshots and
 restore points. They are ciphertext the server cannot read. The choice
 changes neither the database nor anything a client sees: the API, its
-responses and the dashboard are the same with every provider. A file store
-takes PostgreSQL. SQLite keeps its files in the database.
+responses and the dashboard are the same with every provider, on PostgreSQL
+and on SQLite.
 
 - `database` (default) keeps the bytes in their database rows. One database
   backup holds everything.
@@ -967,7 +968,10 @@ matching destination: an old copy merged with a new one is complete, but
 keeps files the new database no longer needs.
 
 To restore, put the files back first, then the database, then start the
-server. Restore the complete set into the same path or prefix, or point
+server. On SQLite, `backup-now` and scheduled backups are the database
+copy, and `reconcile-sqlite` runs after `restore-backup` and before the
+start. An account it erases has its files queued for removal like any
+other erasure. Restore the complete set into the same path or prefix, or point
 `FILE_STORAGE_PATH` or `FILE_STORAGE_S3_PREFIX` at where you restored it.
 A file directory you restore must again be mode 0700. A restored reference whose file is missing or altered is never
 served: reading that restore point or snapshot answers `500` until you
@@ -1023,6 +1027,14 @@ migrations are append-only.
 for snapshots and restore points. It adds columns and one table and rewrites
 no existing row, so an upgrade does not copy a library. Bytes written under
 version 1 stay inline and read back unchanged.
+
+SQLite's [version 3](../server/sqlite-migrations/0003_file_storage.sql)
+makes the same change. SQLite cannot relax a constraint in place, so the
+upgrade rebuilds `sync_snapshots` and `bookmark_restore_points` and copies
+each row once, bytes and digests unchanged. Leave room for a second copy of
+those tables on the database volume for the first start of this release. A
+SQLite backup taken before the upgrade restores only with the release that
+wrote it.
 
 For pre-release development fixtures, create a new database explicitly
 and regenerate the fixtures. The server cannot import those databases or

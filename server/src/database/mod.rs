@@ -106,15 +106,12 @@ impl Database {
     }
 
     /// Selects where new snapshots and restore points keep their bytes.
-    /// SQLite keeps them in the database only.
+    /// Bytes already stored inline stay readable under every provider.
     pub fn with_files(self, files: Files) -> anyhow::Result<Self> {
-        match (self, files) {
-            (Self::Postgres(db), files) => Ok(Self::Postgres(db.with_files(files))),
-            (Self::Sqlite(db), Files::Database) => Ok(Self::Sqlite(db)),
-            (Self::Sqlite(_), Files::Store(_)) => {
-                anyhow::bail!("SQLite keeps snapshots and restore points in the database: set FILE_STORAGE=database")
-            }
-        }
+        Ok(match self {
+            Self::Postgres(db) => Self::Postgres(db.with_files(files)),
+            Self::Sqlite(db) => Self::Sqlite(db.with_files(files)),
+        })
     }
 
     pub(crate) fn pool_usage(&self) -> (u32, usize) {

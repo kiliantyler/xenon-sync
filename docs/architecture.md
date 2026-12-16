@@ -123,7 +123,8 @@ the default in Compose. [SQLite](deployment.md#sqlite) uses a separate
 [migration history](../server/sqlite-migrations), a unique partial index
 for the account cursor, and one connection per installation. A write
 transaction takes the database writer lock before checking account limits.
-SQLite stores files inline and has no separate file cleanup queue.
+SQLite has the same file references and cleanup queue as PostgreSQL. With
+a separate store, each snapshot part is its own file.
 Its snapshots consist of ordered, independently compressed JSON arrays at
 one cursor. Parts target 1 MiB before compression. A single larger object
 gets its own part under the existing 256 MiB decode cap. Publication is
@@ -203,8 +204,8 @@ can be advertised.
 | Custom, single Rust instance | PostgreSQL | Filesystem | WebSocket | Current |
 | Custom, single Rust instance | PostgreSQL | S3-compatible | WebSocket | Current |
 | Custom, single Rust instance | SQLite | Same database | WebSocket | Supported |
-| Custom, single Rust instance | SQLite | Filesystem | WebSocket | Planned |
-| Custom, single Rust instance | SQLite | S3-compatible | WebSocket | Planned |
+| Custom, single Rust instance | SQLite | Filesystem | WebSocket | Current |
+| Custom, single Rust instance | SQLite | S3-compatible | WebSocket | Current |
 
 Custom database and file choices are independent. A configured store that
 cannot open fails startup. Never silently switch store, create an empty
@@ -215,8 +216,8 @@ adapter. The custom service needs no managed dependency.
 
 `FILE_STORAGE` names the file provider and `DATABASE_URL` the database.
 Neither is derived from the other. This tree ships the `database`,
-`filesystem` and `s3` providers. SQLite accepts only `database` until its
-adapter can stage and sweep files. `server/src/files.rs` holds the interface
+`filesystem` and `s3` providers, and both databases accept each of them.
+`server/src/files.rs` holds the interface
 and the two separate stores, and the
 [file lifecycle fixture](testing.md#file-lifecycle-fixture) is the
 conformance test each provider must pass.
@@ -249,6 +250,11 @@ reference has been gone for an hour, so a read already in flight finishes,
 and only after checking that no row references them. Compaction reads a
 snapshot kept in a separate store back before it deletes the operations that
 snapshot covers, and keeps them when the file cannot be opened.
+`server/src/database/files.rs` holds staging, publication and the sweep for
+both SQL dialects. SQLite's one connection is the compaction transaction, so
+compaction there builds the snapshot, stages its parts with no transaction
+open, and builds it again in a second pass that publishes the staged files
+only when it produces the same bytes.
 
 ### Upgrades and disaster recovery
 
