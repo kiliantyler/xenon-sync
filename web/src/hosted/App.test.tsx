@@ -217,6 +217,61 @@ describe("Xenon Account portal", () => {
     expect(screen.getByText(/No Xenon app answered on this device/)).toBeInTheDocument();
   });
 
+  it("says the installed client didn't start when it declines the handoff", async () => {
+    const receiver = installHandoffReceiver({ actions: ["setup", "pair", "recover", "restore"], answer: "declined" });
+    try {
+      renderPortal();
+      const user = await signInWithPasskey();
+      await openPage(user, "Devices");
+
+      await user.click(await screen.findByRole("button", { name: "Add a device in Xenon" }));
+
+      expect(await screen.findByText(/Xenon didn't start this\./)).toBeInTheDocument();
+      expect(screen.queryByText(/Xenon is open/)).not.toBeInTheDocument();
+    } finally {
+      receiver.stop();
+    }
+  });
+
+  it("never asks an installed client to open an action it does not offer", async () => {
+    const receiver = installHandoffReceiver({ actions: ["setup"], answer: "opened" });
+    try {
+      renderPortal();
+      const user = await signInWithPasskey();
+      await openPage(user, "Devices");
+
+      await user.click(await screen.findByRole("button", { name: "Add a device in Xenon" }));
+
+      expect(await screen.findByText(/No Xenon app answered on this device/)).toBeInTheDocument();
+      expect(receiver.received.map((message) => message.type)).toEqual(["hello"]);
+    } finally {
+      receiver.stop();
+    }
+  });
+
+  it("says a browser without passkeys can't sign in, and asks the service for no session", async () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    renderPortal();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This browser can't use passkeys here.");
+    expect(callsTo("finish")).toEqual([]);
+  });
+
+  it("says a cancelled passkey prompt was cancelled, and asks the service for no session", async () => {
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { get: () => Promise.reject(new DOMException("The operation was aborted.", "NotAllowedError")) },
+    });
+    renderPortal();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The passkey request was cancelled or timed out.");
+    expect(callsTo("finish")).toEqual([]);
+  });
+
   it("ignores handoff replies from another origin", async () => {
     const forge = (event: MessageEvent) => {
       const message = event.data as { channel?: string; type?: string; nonce?: string };

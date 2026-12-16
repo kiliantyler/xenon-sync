@@ -242,11 +242,5 @@ node "$root/standalone/check-assets.mjs" "$base" "$shots" >/dev/null || die "das
 pass "dashboard styles, fonts and images load from the origin alone; the design manifest matches the pin"
 
 # --- independence from the managed service ------------------------------------------
-# Nothing in the image knows where the managed service, its providers or the
-# aggregate reporting live, so the server and dashboard cannot reach them.
-# (The dashboard shares translations with the account portal, so provider
-# names appear; their hosts must not.)
-managed=$(docker run --rm --entrypoint sh "$image" -c \
-    'grep -a -o -i -h -E "([a-z0-9-]+\.)*(convex\.(cloud|site|dev)|posthog\.com|resend\.(com|dev)|vercel\.(com|app)|xenonbrowser\.com)" -r /app /usr/local/bin 2>/dev/null | sort -u' || true)
-[ -z "$managed" ] || die "the image names a managed service: $managed"
+"$root/standalone/no-managed-hosts.sh" "$image" || die "the image names a managed service"
 pass "the image names no managed Xenon service, Convex, Vercel, Resend or PostHog host"
